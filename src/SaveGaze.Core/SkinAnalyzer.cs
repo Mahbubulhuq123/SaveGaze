@@ -165,6 +165,30 @@ public static class SkinAnalyzer
         return MobileClipIntimateRules.HasVisualContent(lumas) ? sum / lumas.Length : null;
     }
 
+    public static bool IsRegionMostlyDark(this ISkinImageSampler frame, int left, int top, int width, int height)
+    {
+        if (frame.Width < 8 || frame.Height < 8 || width < 8 || height < 8) return false;
+        int x0 = Math.Clamp(left, 0, frame.Width - 1);
+        int y0 = Math.Clamp(top, 0, frame.Height - 1);
+        int rw = Math.Min(width, frame.Width - x0);
+        int rh = Math.Min(height, frame.Height - y0);
+        if (rw < 8 || rh < 8) return false;
+
+        Span<float> lumas = stackalloc float[64];
+        int idx = 0;
+        for (int r = 1; r <= 8; r++)
+        {
+            int y = Math.Clamp(y0 + rh * r / 9, 0, frame.Height - 1);
+            for (int c = 1; c <= 8; c++)
+            {
+                int x = Math.Clamp(x0 + rw * c / 9, 0, frame.Width - 1);
+                var (red, green, blue) = frame.GetRgb(x, y);
+                lumas[idx++] = 0.299f * red + 0.587f * green + 0.114f * blue;
+            }
+        }
+        return !MobileClipIntimateRules.HasVisualContent(lumas);
+    }
+
     public static float FindMediaContainerBottom(
         this ISkinImageSampler frame,
         float minBottomY,

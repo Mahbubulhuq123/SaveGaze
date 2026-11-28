@@ -196,25 +196,38 @@ public static class ModelPathLocator
         }
     }
 
-    public static Bitmap? CreateCenterSquareClipCrop(Bitmap source, IReadOnlyList<BoundingBox> focusBoxes)
+    public static Bitmap? CreateCenterSquareClipCrop(
+        Bitmap source,
+        IReadOnlyList<BoundingBox> focusBoxes,
+        Rectangle? regionBounds = null,
+        float horizontalBias = 0.5f)
     {
         try
         {
-            int w = source.Width;
-            int h = source.Height;
+            var area = regionBounds is { Width: >= 32, Height: >= 32 } rb
+                ? Rectangle.Intersect(rb, new Rectangle(0, 0, source.Width, source.Height))
+                : new Rectangle(0, 0, source.Width, source.Height);
+            int w = area.Width;
+            int h = area.Height;
             if (w < 8 || h < 8) return null;
+
             int activeTop = w >= h * 1.45f ? (int)(h * 0.10f) : 0;
             int activeH = Math.Max(1, h - activeTop * 2);
             int cropSize = Math.Max(1, Math.Min(w, activeH));
 
-            var primary = focusBoxes.Count > 2
-                ? focusBoxes.OrderByDescending(b => b.Width * b.Height).Take(2).ToList()
-                : focusBoxes;
+            var localFocus = focusBoxes
+                .Where(b => b.CenterX >= area.Left && b.CenterX <= area.Right &&
+                            b.CenterY >= area.Top && b.CenterY <= area.Bottom)
+                .OrderByDescending(b => b.Width * b.Height)
+                .Take(2)
+                .ToList();
 
-            int cropX = primary.Count > 0 && w > cropSize
-                ? Math.Clamp((int)(primary.Average(b => b.CenterX) - cropSize * 0.5f), 0, w - cropSize)
-                : Math.Max(0, (w - cropSize) / 2);
-            int cropY = Math.Clamp(activeTop + (activeH - cropSize) / 2, 0, Math.Max(0, h - cropSize));
+            int cropX = localFocus.Count > 0 && w > cropSize
+                ? Math.Clamp((int)(localFocus.Average(b => b.CenterX) - cropSize * 0.5f), area.Left, area.Right - cropSize)
+                : w > cropSize
+                    ? Math.Clamp(area.Left + (int)((w - cropSize) * Math.Clamp(horizontalBias, 0f, 1f)), area.Left, area.Right - cropSize)
+                    : area.Left;
+            int cropY = Math.Clamp(area.Top + activeTop + (activeH - cropSize) / 2, area.Top, Math.Max(area.Top, area.Bottom - cropSize));
 
             using var square = source.Clone(new Rectangle(cropX, cropY, cropSize, cropSize), PixelFormat.Format32bppArgb);
             return cropSize == 256
@@ -275,7 +288,7 @@ public sealed class NudeNetOnnxDetector : IDisposable
 
             all.AddRange(RunInference(bitmap, 0f, 0f));
 
-            bool shouldTile = includeQuadrants || all.Count >= 2 || aspectRatio < 0.78f;
+            bool shouldTile = includeQuadrants || all.Count >= 2;
             if (shouldTile && aspectRatio > 1.30f && fullH > 600f)
             {
                 int stripH = Math.Max(1, (int)(fullH * 0.58f));
@@ -464,16 +477,36 @@ public sealed class IntimateSceneOnnxDetector : IDisposable
         _inputName = _session.InputMetadata.Keys.FirstOrDefault() ?? "image";
     }
 
-    public SceneSafetyScores? Classify(Bitmap bitmap)
+    public SceneSafetyScores? Classify(Bitmap bitmap, Rectangle? regionBounds = null)
     {
-        lock (_lock)
+        Bitmap? regionCrop = null;
+        try
         {
-            ModelPathLocator.FillImageNetChw(bitmap, _inputBuf, 224);
-            var tensor = new DenseTensor<float>(_inputBuf, [1, 3, 224, 224]);
-            using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_inputName, tensor)]);
-            var probs = results.First().AsTensor<float>();
-            if (probs.Length < 3) return null;
-            return new SceneSafetyScores(probs[0, 0], probs[0, 1], probs[0, 2]);
+            Bitmap target = bitmap;
+            if (regionBounds is { Width: >= 64, Height: >= 64 } rb)
+            {
+                var clipped = Rectangle.Intersect(rb, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+                if (clipped.Width >= 64 && clipped.Height >= 64 &&
+                    (clipped.Width < bitmap.Width - 20 || clipped.Height < bitmap.Height - 20))
+                {
+                    regionCrop = bitmap.Clone(clipped, PixelFormat.Format32bppArgb);
+                    target = regionCrop;
+                }
+            }
+
+            lock (_lock)
+            {
+                ModelPathLocator.FillImageNetChw(target, _inputBuf, 224);
+                var tensor = new DenseTensor<float>(_inputBuf, [1, 3, 224, 224]);
+                using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_inputName, tensor)]);
+                var probs = results.First().AsTensor<float>();
+                if (probs.Length < 3) return null;
+                return new SceneSafetyScores(probs[0, 0], probs[0, 1], probs[0, 2]);
+            }
+        }
+        finally
+        {
+            regionCrop?.Dispose();
         }
     }
 

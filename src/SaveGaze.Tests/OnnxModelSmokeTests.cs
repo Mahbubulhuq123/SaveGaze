@@ -49,6 +49,21 @@ public sealed class OnnxModelSmokeTests
         var clipScore = clip.Classify(clipBmp);
         Assert.NotNull(clipScore);
         Assert.InRange(clipScore!.IntimateProb, 0f, 1f);
+
+        // Verify windowed widescreen region crop and bias positioning work cleanly
+        using var wideDesktop = new Bitmap(1366, 768, PixelFormat.Format32bppArgb);
+        using (var wg = Graphics.FromImage(wideDesktop))
+        {
+            wg.Clear(Color.Black);
+            wg.FillRectangle(Brushes.Peru, 100, 120, 620, 400);
+        }
+        using var windowedCrop = ModelPathLocator.CreateCenterSquareClipCrop(
+            wideDesktop, [], new Rectangle(80, 100, 700, 440), horizontalBias: 0.30f);
+        Assert.NotNull(windowedCrop);
+        Assert.Equal(256, windowedCrop!.Width);
+        Assert.Equal(256, windowedCrop.Height);
+        var scoresRegion = scene.Classify(wideDesktop, new Rectangle(80, 100, 700, 440));
+        Assert.NotNull(scoresRegion);
     }
 
     [Fact]

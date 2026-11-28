@@ -245,6 +245,38 @@ public sealed class ContextExitController
         return (hwnd, procName, title, isFullscreen);
     }
 
+    public static Rectangle? TryGetForegroundLocalBounds(IntPtr hwnd, Rectangle virtualScreen, bool isFullscreen)
+    {
+        if (hwnd == IntPtr.Zero || virtualScreen.Width <= 0 || virtualScreen.Height <= 0) return null;
+        try
+        {
+            if (!NativeMethods.GetWindowRect(hwnd, out var rect)) return null;
+            var winRect = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            var inter = Rectangle.Intersect(winRect, virtualScreen);
+            if (inter.Width < 120 || inter.Height < 120) return null;
+
+            int lx = inter.Left - virtualScreen.Left;
+            int ly = inter.Top - virtualScreen.Top;
+            int lw = inter.Width;
+            int lh = inter.Height;
+            if (!isFullscreen)
+            {
+                int topTrim = (int)(lh * 0.06f);
+                int botTrim = (int)(lh * 0.08f);
+                if (lh - topTrim - botTrim >= 96)
+                {
+                    ly += topTrim;
+                    lh -= topTrim + botTrim;
+                }
+            }
+            return new Rectangle(lx, ly, lw, lh);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static string TryReadBrowserAddressBar(IntPtr hwnd)
     {
         try

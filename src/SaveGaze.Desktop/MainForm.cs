@@ -652,7 +652,8 @@ public sealed class MainForm : Form
                 _nudeDetector = new NudeNetOnnxDetector();
                 _genderDetector = new GenderPersonOnnxDetector();
                 _sceneDetector = new IntimateSceneOnnxDetector();
-                try { _clipDetector = new MobileClipIntimateOnnxDetector(); } catch { }
+                try { _clipDetector = new MobileClipIntimateOnnxDetector(); }
+                catch (Exception ex) { DiagLog.Write($"MobileCLIP init failed: {ex.Message}"); }
                 _audioDetector = new AudioIntimateOnnxDetector();
                 _audioMonitor = new WasapiAudioMonitor(_audioDetector);
                 _scanner = new ScreenScannerService(

@@ -5,6 +5,28 @@ using SaveGaze.Core;
 
 namespace SaveGaze.Desktop;
 
+internal static class DiagLog
+{
+    private static readonly object Sync = new();
+    private static readonly string LogPath = Path.Combine(AppContext.BaseDirectory, "savegaze-diag.log");
+
+    public static void Write(string message)
+    {
+        try
+        {
+            lock (Sync)
+            {
+                if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 262_144)
+                {
+                    File.WriteAllText(LogPath, "");
+                }
+                File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+}
+
 public sealed class ProtectionHealthSnapshot
 {
     public bool DetectorReady { get; init; }
@@ -60,6 +82,10 @@ public sealed class ScreenScannerService : IDisposable
     private volatile bool _staticClipEvaluated;
     private int _clipInferenceInFlight;
     private int _clipGeneration;
+    private int _clipSweepIndex;
+    private float? _stickyClipBias;
+    private int _blackOverlayHits;
+    private readonly HashSet<string> _warnedPlayerOverlayProcs = new(StringComparer.OrdinalIgnoreCase);
 
     private long _lastCommunityJumpMs;
     private string _lastSkippedSegmentKey = "";
@@ -217,6 +243,8 @@ public sealed class ScreenScannerService : IDisposable
         _consecutiveIntimateHits = 0;
         _consecutiveAudioHits = 0;
         _cleanFramesSinceSkip = 0;
+        _stickyClipBias = null;
+        _blackOverlayHits = 0;
     }
 
     private async Task ScanLoopAsync(CancellationToken ct)
@@ -428,6 +456,26 @@ public sealed class ScreenScannerService : IDisposable
         _nudeDetector.ConfidenceThreshold = cfg.Sensitivity;
         _genderDetector.ConfidenceThreshold = Math.Clamp(cfg.Sensitivity + 0.02f, 0.22f, 0.45f);
 
+        var fgLocalBounds = ContextExitController.TryGetForegroundLocalBounds(hwnd, vs, isFullscreen);
+        var darkCheckArea = fgLocalBounds ?? new Rectangle(0, 0, bmp.Width, bmp.Height);
+        if (isActiveVideoPlayback &&
+            sampler.IsRegionMostlyDark(darkCheckArea.Left, darkCheckArea.Top, darkCheckArea.Width, darkCheckArea.Height) &&
+            _lastAudioResult.Rms >= AudioIntimateRules.SilenceRmsGate)
+        {
+            _blackOverlayHits++;
+            if (_blackOverlayHits >= 4 && _warnedPlayerOverlayProcs.Add(fgProc))
+            {
+                DiagLog.Write($"Black capture detected while audio plays in {fgProc} (check VLC DirectDraw / hardware overlay)");
+                _overlay.ShowBlockBanner(
+                    "Player Video Capture Blocked",
+                    $"'{fgProc}' video appears solid black during audio. In VLC set Video Output to Direct3D11 or Automatic.");
+            }
+        }
+        else
+        {
+            _blackOverlayHits = 0;
+        }
+
         bool runTiles = isSceneCut || (_changedFrameCounter++ % 3 == 0);
         bool recentAudioActive = (now - _lastAudioScoredMs < 2000) && _lastAudioResult.Score >= 0.25f;
         bool runSceneClassifier = cfg.IntimateGuardEnabled &&
@@ -435,13 +483,21 @@ public sealed class ScreenScannerService : IDisposable
 
         var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: runTiles));
         var genderTask = Task.Run(() => _genderDetector.Detect(bmp, includeTiles: runTiles));
-        var sceneTask = Task.Run(() => runSceneClassifier ? _sceneDetector.Classify(bmp) : null);
+        var sceneTask = Task.Run(() => runSceneClassifier ? _sceneDetector.Classify(bmp, fgLocalBounds) : null);
         await Task.WhenAll(nudeTask, genderTask, sceneTask);
 
+        long evalNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var detections = nudeTask.Result;
         var personBoxes = genderTask.Result;
         var sceneSafety = sceneTask.Result;
-        if (sceneSafety != null) _lastSceneSafety = sceneSafety;
+        if (sceneSafety != null)
+        {
+            _lastSceneSafety = sceneSafety;
+            if (sceneSafety.Nsfw >= 0.25f)
+            {
+                DiagLog.Write($"SwiftFormer nsfw={sceneSafety.Nsfw:F3} nsfl={sceneSafety.Nsfl:F3} proc={fgProc}");
+            }
+        }
 
         if (_lastGenderFilter != null && _lastGenderFilter != cfg.GenderFilter)
         {
@@ -502,20 +558,32 @@ public sealed class ScreenScannerService : IDisposable
         if (cfg.IntimateGuardEnabled && !IsSelfOrIgnoredProcess(fgProc) && !_exitController.IsActionInProgress)
         {
             bool isSocialFeedBrowse = IntimateExitRules.IsSocialFeedBrowse(fgProc, fgTitle, null, isFullscreen);
+            var cropArea = fgLocalBounds ?? new Rectangle(0, 0, bmp.Width, bmp.Height);
             if (_clipDetector != null &&
                 (!isStatic || (isActiveVideoPlayback && !_staticClipEvaluated)) &&
                 !isSocialFeedBrowse &&
                 (activeContext != MediaAppContext.BrowserOrGeneral || isFullscreen) &&
-                now - _lastClipLaunchMs >= 400 &&
+                evalNow - _lastClipLaunchMs >= 400 &&
                 Interlocked.CompareExchange(ref _clipInferenceInFlight, 1, 0) == 0)
             {
                 if (isStatic) _staticClipEvaluated = true;
-                _lastClipLaunchMs = now;
+                _lastClipLaunchMs = evalNow;
                 int launchGen = Volatile.Read(ref _clipGeneration);
                 var focusBoxes = filtered.Faces.Count > 0
                     ? filtered.Faces.Select(f => f.Box).ToList()
                     : personBoxes.Select(p => p.Box).ToList();
-                var clipCrop = ModelPathLocator.CreateCenterSquareClipCrop(bmp, focusBoxes);
+                bool hasLocalFocus = focusBoxes.Any(b =>
+                    b.CenterX >= cropArea.Left && b.CenterX <= cropArea.Right &&
+                    b.CenterY >= cropArea.Top && b.CenterY <= cropArea.Bottom);
+                float clipBias = hasLocalFocus
+                    ? 0.5f
+                    : _stickyClipBias is { } sb
+                        ? sb
+                        : (cropArea.Width >= cropArea.Height * 1.45f)
+                            ? ((_clipSweepIndex++ % 3) switch { 1 => 0.30f, 2 => 0.70f, _ => 0.50f })
+                            : 0.5f;
+
+                var clipCrop = ModelPathLocator.CreateCenterSquareClipCrop(bmp, focusBoxes, fgLocalBounds, clipBias);
                 if (clipCrop != null)
                 {
                     _ = Task.Run(() =>
@@ -525,9 +593,18 @@ public sealed class ScreenScannerService : IDisposable
                             var score = _clipDetector.Classify(clipCrop);
                             if (score != null && Volatile.Read(ref _clipGeneration) == launchGen)
                             {
+                                _stickyClipBias = score.IntimateProb >= 0.65f ? clipBias : null;
                                 Volatile.Write(ref _lastClipScore, score);
                                 Volatile.Write(ref _lastClipScoredMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                                if (score.IntimateProb >= 0.45f)
+                                {
+                                    DiagLog.Write($"MobileCLIP prob={score.IntimateProb:F3} margin={score.Margin:F4} pos={score.MaxPosSim:F3} neg={score.MaxNegSim:F3} bias={clipBias:F2} proc={fgProc}");
+                                }
                             }
+                        }
+                        catch (Exception ex)
+                        {
+                            DiagLog.Write($"MobileCLIP error: {ex.Message}");
                         }
                         finally
                         {
@@ -543,15 +620,15 @@ public sealed class ScreenScannerService : IDisposable
             }
 
             bool audioActive = cfg.IntimateAudioEnabled || (cfg.AutoMovieAudioEnabled && _audioMonitor.IsCapturing);
-            float audioScore = (now - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.Score : 0f;
-            string audioLabel = (now - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.TopLabel : "";
+            float audioScore = (evalNow - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.Score : 0f;
+            string audioLabel = (evalNow - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.TopLabel : "";
             var evalSafety = sceneSafety ?? ((!isStatic && !isActiveVideoPlayback) ? null : _lastSceneSafety);
             long clipScoredAt = Volatile.Read(ref _lastClipScoredMs);
-            var freshClip = !isSocialFeedBrowse && now - clipScoredAt < 2200 ? Volatile.Read(ref _lastClipScore) : null;
+            var freshClip = !isSocialFeedBrowse && evalNow - clipScoredAt < 2800 ? Volatile.Read(ref _lastClipScore) : null;
             bool hasFreshVisual = evalSafety != null || freshClip != null;
             bool continuingIntimateScene = isActiveVideoPlayback &&
                 _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
-                (now - _exitController.LastActionMs <= 5500);
+                (evalNow - _exitController.LastActionMs <= 5500);
 
             var rawSignals = IntimateSceneRules.Evaluate(
                 detections: detections,
@@ -582,8 +659,9 @@ public sealed class ScreenScannerService : IDisposable
                     if (isClipTrigger && freshClip != null) _lastEvaluatedClipMs = clipScoredAt;
                     _consecutiveIntimateHits++;
                     int needed = signals.Instant ? 1 : 2;
-                    if (_consecutiveIntimateHits >= needed && now - _exitController.LastActionMs >= 1400)
+                    if (_consecutiveIntimateHits >= needed && evalNow - _exitController.LastActionMs >= 1400)
                     {
+                        DiagLog.Write($"TRIGGER {signals.Reason} conf={signals.Confidence:F3} instant={signals.Instant} proc={fgProc}");
                         _consecutiveIntimateHits = 0;
                         _cleanFramesSinceSkip = 0;
                         _exitController.TriggerIntimateAction(signals, onResetAfterAction: ResetPostActionWindows);
@@ -598,8 +676,8 @@ public sealed class ScreenScannerService : IDisposable
                 {
                     _cleanFramesSinceSkip++;
                 }
-                if ((_cleanFramesSinceSkip >= 2 && now - _exitController.LastActionMs >= 1800) ||
-                    now - _exitController.LastActionMs >= 6000)
+                if ((_cleanFramesSinceSkip >= 2 && evalNow - _exitController.LastActionMs >= 1800) ||
+                    evalNow - _exitController.LastActionMs >= 6000)
                 {
                     _exitController.ResetVideoSkipStreak();
                     _cleanFramesSinceSkip = 0;
