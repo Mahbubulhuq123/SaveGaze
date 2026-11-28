@@ -29,7 +29,7 @@ public static class ModelPathLocator
     {
         return new SessionOptions
         {
-            IntraOpNumThreads = threads,
+            IntraOpNumThreads = Environment.ProcessorCount <= 4 ? 1 : threads,
             InterOpNumThreads = 1,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
         };

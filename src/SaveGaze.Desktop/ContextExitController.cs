@@ -180,6 +180,12 @@ public sealed class ContextExitController
 
     private static void DispatchForwardSeek(string procName, string title)
     {
+        if (procName.Equals("vlc", StringComparison.OrdinalIgnoreCase))
+        {
+            // VLC's built-in short forward jump (+10s) hotkey works even when toolbar widgets hold focus
+            NativeMethods.SendKeyCombo(NativeMethods.VK_MENU, NativeMethods.VK_RIGHT, extendedKey: true);
+            return;
+        }
         NativeMethods.SendKey(NativeMethods.VK_RIGHT, extended: true);
         if (ContentGuardLists.DesktopBrowserProcesses.Contains(procName) &&
             title.Contains("youtube", StringComparison.OrdinalIgnoreCase))

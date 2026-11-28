@@ -87,6 +87,13 @@ public sealed class ScreenScannerService : IDisposable
     private int _blackOverlayHits;
     private readonly HashSet<string> _warnedPlayerOverlayProcs = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly object _evalLock = new();
+    private IReadOnlyList<Detection> _lastDetections = [];
+    private IReadOnlyList<PersonGenderBox> _lastPersonBoxes = [];
+    private IReadOnlyList<BoundingBox> _lastFocusBoxes = [];
+    private int _lastFrameW = 1366;
+    private int _lastFrameH = 768;
+
     private long _lastCommunityJumpMs;
     private string _lastSkippedSegmentKey = "";
     private string? _lastPublishedSkipInfo;
@@ -229,6 +236,16 @@ public sealed class ScreenScannerService : IDisposable
     private void ResetPostActionWindows()
     {
         _audioMonitor.ResetWindow();
+        lock (_evalLock)
+        {
+            _lastDetections = [];
+            _lastPersonBoxes = [];
+            _lastFocusBoxes = [];
+            _lastSceneSafety = null;
+            _lastEvaluatedClipMs = 0L;
+            _consecutiveIntimateHits = 0;
+            _cleanFramesSinceSkip = 0;
+        }
         _trackedBoxes.Clear();
         _activeBlurBoxes = [];
         _lastSignature = null;
@@ -236,13 +253,9 @@ public sealed class ScreenScannerService : IDisposable
         Interlocked.Increment(ref _clipGeneration);
         Volatile.Write(ref _lastClipScore, null);
         Volatile.Write(ref _lastClipScoredMs, 0L);
-        _lastEvaluatedClipMs = 0L;
         _lastClipLaunchMs = 0L;
-        _lastSceneSafety = null;
         _lastAudioScoredMs = 0L;
-        _consecutiveIntimateHits = 0;
         _consecutiveAudioHits = 0;
-        _cleanFramesSinceSkip = 0;
         _stickyClipBias = null;
         _blackOverlayHits = 0;
     }
@@ -476,27 +489,92 @@ public sealed class ScreenScannerService : IDisposable
             _blackOverlayHits = 0;
         }
 
-        bool runTiles = isSceneCut || (_changedFrameCounter++ % 3 == 0);
+        bool verifyingPostSkip = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
+            now - _exitController.LastActionMs <= 5500;
+        int tileCadence = Environment.ProcessorCount <= 4 ? 5 : 3;
+        bool runTiles = !verifyingPostSkip && (isSceneCut || (_changedFrameCounter++ % tileCadence == 0));
         bool recentAudioActive = (now - _lastAudioScoredMs < 2000) && _lastAudioResult.Score >= 0.25f;
         bool runSceneClassifier = cfg.IntimateGuardEnabled &&
             (!isStatic || isActiveVideoPlayback || _activeBlurBoxes.Count > 0 || recentAudioActive);
+
+        bool isSocialFeedBrowse = IntimateExitRules.IsSocialFeedBrowse(fgProc, fgTitle, null, isFullscreen);
+        var cropArea = fgLocalBounds ?? new Rectangle(0, 0, bmp.Width, bmp.Height);
+        if (cfg.IntimateGuardEnabled &&
+            _clipDetector != null &&
+            !IsSelfOrIgnoredProcess(fgProc) &&
+            !_exitController.IsActionInProgress &&
+            (!isStatic || (isActiveVideoPlayback && !_staticClipEvaluated)) &&
+            !isSocialFeedBrowse &&
+            (activeContext != MediaAppContext.BrowserOrGeneral || isFullscreen) &&
+            now - _lastClipLaunchMs >= 300 &&
+            Interlocked.CompareExchange(ref _clipInferenceInFlight, 1, 0) == 0)
+        {
+            if (isStatic) _staticClipEvaluated = true;
+            _lastClipLaunchMs = now;
+            int launchGen = Volatile.Read(ref _clipGeneration);
+            IReadOnlyList<BoundingBox> focusBoxes;
+            lock (_evalLock) focusBoxes = _lastFocusBoxes;
+            bool hasLocalFocus = focusBoxes.Any(b =>
+                b.CenterX >= cropArea.Left && b.CenterX <= cropArea.Right &&
+                b.CenterY >= cropArea.Top && b.CenterY <= cropArea.Bottom);
+            float clipBias = hasLocalFocus
+                ? 0.5f
+                : _stickyClipBias is { } sb
+                    ? sb
+                    : (cropArea.Width >= cropArea.Height * 1.45f)
+                        ? ((_clipSweepIndex++ % 3) switch { 1 => 0.30f, 2 => 0.70f, _ => 0.50f })
+                        : 0.5f;
+
+            var clipCrop = ModelPathLocator.CreateCenterSquareClipCrop(bmp, focusBoxes, fgLocalBounds, clipBias);
+            if (clipCrop != null)
+            {
+                int capW = bmp.Width;
+                int capH = bmp.Height;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        var score = _clipDetector.Classify(clipCrop);
+                        if (score != null && Volatile.Read(ref _clipGeneration) == launchGen)
+                        {
+                            _stickyClipBias = score.IntimateProb >= 0.65f ? clipBias : null;
+                            Volatile.Write(ref _lastClipScore, score);
+                            Volatile.Write(ref _lastClipScoredMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                            if (score.IntimateProb >= 0.45f)
+                            {
+                                DiagLog.Write($"MobileCLIP prob={score.IntimateProb:F3} margin={score.Margin:F4} pos={score.MaxPosSim:F3} neg={score.MaxNegSim:F3} bias={clipBias:F2} proc={fgProc}");
+                            }
+                            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, capW, capH, sceneSafetyFromPass: null);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DiagLog.Write($"MobileCLIP error: {ex.Message}");
+                    }
+                    finally
+                    {
+                        clipCrop.Dispose();
+                        Volatile.Write(ref _clipInferenceInFlight, 0);
+                    }
+                });
+            }
+            else
+            {
+                Volatile.Write(ref _clipInferenceInFlight, 0);
+            }
+        }
 
         var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: runTiles));
         var genderTask = Task.Run(() => _genderDetector.Detect(bmp, includeTiles: runTiles));
         var sceneTask = Task.Run(() => runSceneClassifier ? _sceneDetector.Classify(bmp, fgLocalBounds) : null);
         await Task.WhenAll(nudeTask, genderTask, sceneTask);
 
-        long evalNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var detections = nudeTask.Result;
         var personBoxes = genderTask.Result;
         var sceneSafety = sceneTask.Result;
-        if (sceneSafety != null)
+        if (sceneSafety != null && sceneSafety.Nsfw >= 0.25f)
         {
-            _lastSceneSafety = sceneSafety;
-            if (sceneSafety.Nsfw >= 0.25f)
-            {
-                DiagLog.Write($"SwiftFormer nsfw={sceneSafety.Nsfw:F3} nsfl={sceneSafety.Nsfl:F3} proc={fgProc}");
-            }
+            DiagLog.Write($"SwiftFormer nsfw={sceneSafety.Nsfw:F3} nsfl={sceneSafety.Nsfl:F3} proc={fgProc}");
         }
 
         if (_lastGenderFilter != null && _lastGenderFilter != cfg.GenderFilter)
@@ -509,6 +587,18 @@ public sealed class ScreenScannerService : IDisposable
 
         var filtered = NudeNetFilterEngine.FilterDetectionsPure(
             detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler);
+
+        lock (_evalLock)
+        {
+            _lastDetections = detections;
+            _lastPersonBoxes = personBoxes;
+            _lastFocusBoxes = filtered.Faces.Count > 0
+                ? filtered.Faces.Select(f => f.Box).ToList()
+                : personBoxes.Select(p => p.Box).ToList();
+            _lastFrameW = bmp.Width;
+            _lastFrameH = bmp.Height;
+            if (sceneSafety != null) _lastSceneSafety = sceneSafety;
+        }
 
         // Offset local bitmap boxes back into virtual-screen coordinates
         var screenCandidateBoxes = filtered.MergedBlurBoxes
@@ -557,87 +647,50 @@ public sealed class ScreenScannerService : IDisposable
 
         if (cfg.IntimateGuardEnabled && !IsSelfOrIgnoredProcess(fgProc) && !_exitController.IsActionInProgress)
         {
-            bool isSocialFeedBrowse = IntimateExitRules.IsSocialFeedBrowse(fgProc, fgTitle, null, isFullscreen);
-            var cropArea = fgLocalBounds ?? new Rectangle(0, 0, bmp.Width, bmp.Height);
-            if (_clipDetector != null &&
-                (!isStatic || (isActiveVideoPlayback && !_staticClipEvaluated)) &&
-                !isSocialFeedBrowse &&
-                (activeContext != MediaAppContext.BrowserOrGeneral || isFullscreen) &&
-                evalNow - _lastClipLaunchMs >= 400 &&
-                Interlocked.CompareExchange(ref _clipInferenceInFlight, 1, 0) == 0)
-            {
-                if (isStatic) _staticClipEvaluated = true;
-                _lastClipLaunchMs = evalNow;
-                int launchGen = Volatile.Read(ref _clipGeneration);
-                var focusBoxes = filtered.Faces.Count > 0
-                    ? filtered.Faces.Select(f => f.Box).ToList()
-                    : personBoxes.Select(p => p.Box).ToList();
-                bool hasLocalFocus = focusBoxes.Any(b =>
-                    b.CenterX >= cropArea.Left && b.CenterX <= cropArea.Right &&
-                    b.CenterY >= cropArea.Top && b.CenterY <= cropArea.Bottom);
-                float clipBias = hasLocalFocus
-                    ? 0.5f
-                    : _stickyClipBias is { } sb
-                        ? sb
-                        : (cropArea.Width >= cropArea.Height * 1.45f)
-                            ? ((_clipSweepIndex++ % 3) switch { 1 => 0.30f, 2 => 0.70f, _ => 0.50f })
-                            : 0.5f;
+            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, bmp.Width, bmp.Height, sceneSafety);
+        }
 
-                var clipCrop = ModelPathLocator.CreateCenterSquareClipCrop(bmp, focusBoxes, fgLocalBounds, clipBias);
-                if (clipCrop != null)
-                {
-                    _ = Task.Run(() =>
-                    {
-                        try
-                        {
-                            var score = _clipDetector.Classify(clipCrop);
-                            if (score != null && Volatile.Read(ref _clipGeneration) == launchGen)
-                            {
-                                _stickyClipBias = score.IntimateProb >= 0.65f ? clipBias : null;
-                                Volatile.Write(ref _lastClipScore, score);
-                                Volatile.Write(ref _lastClipScoredMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                                if (score.IntimateProb >= 0.45f)
-                                {
-                                    DiagLog.Write($"MobileCLIP prob={score.IntimateProb:F3} margin={score.Margin:F4} pos={score.MaxPosSim:F3} neg={score.MaxNegSim:F3} bias={clipBias:F2} proc={fgProc}");
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            DiagLog.Write($"MobileCLIP error: {ex.Message}");
-                        }
-                        finally
-                        {
-                            clipCrop.Dispose();
-                            Volatile.Write(ref _clipInferenceInFlight, 0);
-                        }
-                    });
-                }
-                else
-                {
-                    Volatile.Write(ref _clipInferenceInFlight, 0);
-                }
-            }
+        PublishHealth(_activeBlurBoxes.Count);
+    }
 
+    private void EvaluateAndTrigger(
+        AppConfig cfg,
+        string fgProc,
+        bool isStatic,
+        bool isActiveVideoPlayback,
+        bool isSocialFeedBrowse,
+        int screenW,
+        int screenH,
+        SceneSafetyScores? sceneSafetyFromPass)
+    {
+        if (!cfg.ProtectionEnabled || !cfg.IntimateGuardEnabled || IsSelfOrIgnoredProcess(fgProc) || _exitController.IsActionInProgress)
+        {
+            return;
+        }
+
+        lock (_evalLock)
+        {
+            if (_exitController.IsActionInProgress) return;
+            long evalNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             bool audioActive = cfg.IntimateAudioEnabled || (cfg.AutoMovieAudioEnabled && _audioMonitor.IsCapturing);
             float audioScore = (evalNow - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.Score : 0f;
             string audioLabel = (evalNow - _lastAudioScoredMs < 2000 && audioActive) ? _lastAudioResult.TopLabel : "";
-            var evalSafety = sceneSafety ?? ((!isStatic && !isActiveVideoPlayback) ? null : _lastSceneSafety);
+            var evalSafety = sceneSafetyFromPass ?? ((!isStatic && !isActiveVideoPlayback) ? null : _lastSceneSafety);
             long clipScoredAt = Volatile.Read(ref _lastClipScoredMs);
-            var freshClip = !isSocialFeedBrowse && evalNow - clipScoredAt < 2800 ? Volatile.Read(ref _lastClipScore) : null;
+            var freshClip = !isSocialFeedBrowse && evalNow - clipScoredAt < 3500 ? Volatile.Read(ref _lastClipScore) : null;
             bool hasFreshVisual = evalSafety != null || freshClip != null;
             bool continuingIntimateScene = isActiveVideoPlayback &&
                 _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
                 (evalNow - _exitController.LastActionMs <= 5500);
 
             var rawSignals = IntimateSceneRules.Evaluate(
-                detections: detections,
-                personBoxes: personBoxes,
+                detections: _lastDetections,
+                personBoxes: _lastPersonBoxes,
                 sceneSafety: evalSafety,
                 audioScore: audioScore,
                 audioLabel: audioLabel,
-                screenW: bmp.Width,
-                screenH: bmp.Height,
+                screenW: screenW > 0 ? screenW : _lastFrameW,
+                screenH: screenH > 0 ? screenH : _lastFrameH,
                 sensitivity: cfg.Sensitivity,
                 clipKissProb: freshClip?.IntimateProb ?? 0f,
                 clipMargin: freshClip?.Margin ?? 0f,
@@ -672,7 +725,7 @@ public sealed class ScreenScannerService : IDisposable
             {
                 _consecutiveIntimateHits = Math.Max(0, _consecutiveIntimateHits - 1);
                 if (_exitController.ConsecutiveSkipsOnSameVideo > 0 &&
-                    (freshClip != null || (!isActiveVideoPlayback && sceneSafety != null)))
+                    (freshClip != null || (!isActiveVideoPlayback && sceneSafetyFromPass != null)))
                 {
                     _cleanFramesSinceSkip++;
                 }
@@ -684,8 +737,6 @@ public sealed class ScreenScannerService : IDisposable
                 }
             }
         }
-
-        PublishHealth(_activeBlurBoxes.Count);
     }
 
     private List<BoundingBox> UpdateTrackedBoxes(
