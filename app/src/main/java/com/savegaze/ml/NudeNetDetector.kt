@@ -205,12 +205,15 @@ class NudeNetDetector(
                     when (det.label) {
                         NudeLabel.FEMALE_BREAST_COVERED ->
                             (det.confidence >= 0.48f && (nearPerson || bitmap.hasHumanSkin(contextBox, 0.06f, nearFace))) ||
-                                (det.confidence >= 0.28f && bitmap.getSkinFraction(det.box) >= 0.12f)
+                                (det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.18f)
                         NudeLabel.MALE_BREAST_EXPOSED -> bitmap.getSkinFraction(det.box) >= 0.22f
+                        NudeLabel.ARMPITS_EXPOSED ->
+                            det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.18f
                         NudeLabel.BUTTOCKS_COVERED,
                         NudeLabel.FEMALE_GENITALIA_COVERED,
                         NudeLabel.ANUS_COVERED ->
-                            det.confidence >= 0.30f && (nearPerson || bitmap.hasHumanSkin(contextBox, 0.05f, nearFace))
+                            (det.confidence >= 0.42f && (nearPerson || bitmap.hasHumanSkin(contextBox, 0.06f, nearFace))) ||
+                                (det.confidence >= 0.32f && bitmap.getSkinFraction(contextBox) >= 0.10f)
                         else -> true
                     }
                 }
@@ -740,9 +743,8 @@ class NudeNetDetector(
             // 1. Global letterboxed pass
             allDetections.addAll(runInference(bitmap, 0f, 0f))
 
-            // 2. Aspect-preserving 2-tile split (portrait vertical halves for grids, landscape horizontal halves for 21:9 movies)
-            val shouldRunTiles = includeQuadrants || allDetections.size >= 2 || (aspectRatio < 0.78f)
-            if (shouldRunTiles && aspectRatio > 1.30f && originalHeight > 600f) {
+            // 2. Aspect-preserving 2-tile split (portrait halves for grids when includeQuadrants=true; landscape halves for 21:9 movies)
+            if (includeQuadrants && aspectRatio > 1.30f && originalHeight > 600f) {
                 val stripH = (originalHeight * 0.58f).toInt().coerceAtLeast(1)
                 val botY = (originalHeight * 0.42f).toInt().coerceIn(0, bitmap.height - 1)
                 val tiles = listOf(
@@ -761,7 +763,7 @@ class NudeNetDetector(
                         Log.w(TAG, "Portrait tile skipped at y=${t[1]}", e)
                     }
                 }
-            } else if (shouldRunTiles && aspectRatio < 0.78f && originalWidth > 600f) {
+            } else if (aspectRatio < 0.78f && originalWidth > 600f) {
                 val stripW = (originalWidth * 0.58f).toInt().coerceAtLeast(1)
                 val rightX = (originalWidth * 0.42f).toInt().coerceIn(0, bitmap.width - 1)
                 val tiles = listOf(

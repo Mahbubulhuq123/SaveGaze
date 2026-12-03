@@ -191,7 +191,8 @@ object IntimateSceneRules {
                     (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f) ||
                     (darkMovieBedClip && clipKissProb >= 0.87f && clipMargin >= 0.038f)
             } else {
-                closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f
+                (closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f) ||
+                    (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f)
             }
             return IntimateSignals(
                 triggered = true,

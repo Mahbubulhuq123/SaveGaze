@@ -167,7 +167,7 @@ class GenderPersonDetector(
         Log.d(TAG, "PordaV4x3 ONNX model loaded successfully")
     }
 
-    suspend fun detect(bitmap: Bitmap): List<PersonGenderBox> = withContext(Dispatchers.Default) {
+    suspend fun detect(bitmap: Bitmap, includeTiles: Boolean = true): List<PersonGenderBox> = withContext(Dispatchers.Default) {
         mutex.withLock {
             if (isClosed) return@withContext emptyList()
 
@@ -179,8 +179,9 @@ class GenderPersonDetector(
             // 1. Global letterboxed pass
             all.addAll(runInference(bitmap, 0f, fullW, fullH))
 
-            // 2. Portrait mobile halves (58% overlapping strips) keep grids sharp at ~40% lower latency than 4 strips
-            if (aspectRatio > 1.35f && fullH > 600f) {
+            // 2. Portrait mobile halves (56% overlapping strips) for multi-card feeds/grids;
+            // skipped on full-screen Reels/videos to cut latency ~3x and prevent headless lower-half misclassifications.
+            if (includeTiles && aspectRatio > 1.35f && fullH > 600f) {
                 val stripH = (fullH * 0.56f).toInt().coerceAtLeast(1)
                 val offsets = intArrayOf(
                     0,

@@ -603,6 +603,124 @@ class IntimateGuardRulesTest {
             isLandscape = false
         )
         assertEquals(MediaAppContext.REELS_SHORT, fbActualReelsViewer)
+
+        // Facebook Litho Reels with stripped viewIds detected via right-edge action rail or Reel labels
+        val fbLithoReels = IntimateExitRules.classifyContext(
+            packageName = "com.facebook.katana",
+            treeHints = setOf("reel_right_action_stack", "reels"),
+            hasSeekBarOrPlayerControls = false,
+            isLandscape = false
+        )
+        assertEquals(MediaAppContext.REELS_SHORT, fbLithoReels)
+        assertEquals(
+            ExitActionType.NEXT_REEL_SWIPE,
+            IntimateExitRules.chooseAction(fbLithoReels, IntimateActionMode.SMART_CONTEXT, 0)
+        )
+
+        val fbCommentOnReel = IntimateExitRules.classifyContext(
+            packageName = "com.facebook.katana",
+            treeHints = setOf("comment on reel", "original audio"),
+            hasSeekBarOrPlayerControls = false,
+            isLandscape = false
+        )
+        assertEquals(MediaAppContext.REELS_SHORT, fbCommentOnReel)
+
+        // Facebook Home Feed with composer must stay BROWSER_OR_GENERAL even if a post says "original audio"
+        val fbHomeWithComposer = IntimateExitRules.classifyContext(
+            packageName = "com.facebook.katana",
+            treeHints = setOf("social_home_composer", "original audio", "reels"),
+            hasSeekBarOrPlayerControls = false,
+            isLandscape = false
+        )
+        assertEquals(MediaAppContext.BROWSER_OR_GENERAL, fbHomeWithComposer)
+
+        // Side-profile kissing Reel with 1 detected face + strong CLIP triggers instant swipe on Reels
+        val reelFace = Detection(NudeLabel.FACE_FEMALE, 0.85f, BoundingBox(380f, 520f, 620f, 780f))
+        val reelSideProfileKiss = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.08f, sfw = 0.92f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.88f,
+            clipMargin = 0.040f,
+            allowDarkClipFallback = false
+        )
+        assertTrue(reelSideProfileKiss.triggered)
+        assertTrue(reelSideProfileKiss.instant)
+    }
+
+    @Test
+    fun cleanWindowCaptureTracksShrinkAndClearsImmediatelyOnReelSwipeOrCut() {
+        val tracked = mutableListOf<BlurTrackerRules.TrackedBox>()
+        val closeUpBody = BoundingBox(150f, 400f, 920f, 1700f)
+        val furtherBody = BoundingBox(350f, 620f, 730f, 1360f)
+
+        val f1 = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = listOf(closeUpBody),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_000L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertEquals(1, f1.size)
+
+        // With clean window capture (no overlay in screenshot), moving further away shrinks the box cleanly
+        val f2 = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = listOf(furtherBody),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_340L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertEquals(1, f2.size)
+        assertTrue("Clean window capture must allow shrinking to match real subject", f2[0].width < closeUpBody.width * 0.7f)
+
+        // Single missed frame (340ms < 480ms hold) stays rock-solid with zero flicker
+        val f3SingleMiss = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_680L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertEquals(1, f3SingleMiss.size)
+
+        // Swiping to a clean Reel drops the old box immediately (zero ghost box!)
+        val f4SwipeClean = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_750L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = true,
+            isCleanWindowCapture = true
+        )
+        assertTrue(f4SwipeClean.isEmpty())
     }
 
     @Test

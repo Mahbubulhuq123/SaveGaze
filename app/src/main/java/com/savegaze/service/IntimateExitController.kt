@@ -112,7 +112,10 @@ object IntimateExitRules {
 
     private val REEL_VIEW_HINTS = listOf(
         "clips_viewer", "clips_pager", "reel_recycler", "reel_viewer", "reels_viewer",
-        "fb_shorts", "short_video", "shorts_player", "reels_fragment", "reel_player", "reels_playback"
+        "fb_shorts", "fbshorts", "short_video", "shorts_player", "reels_fragment",
+        "reel_player", "reels_playback", "reel_right_action_stack",
+        "comment on reel", "like reel", "share reel", "save reel",
+        "original audio", "use audio", "remix this reel"
     )
 
     fun isSocialFeedApp(packageName: String): Boolean {
@@ -151,8 +154,14 @@ object IntimateExitRules {
         }
 
         if (pkg in INSTAGRAM_PACKAGES || pkg in FACEBOOK_PACKAGES) {
-            val looksLikeReel = loweredHints.any { h -> REEL_VIEW_HINTS.any { h.contains(it) } }
-            return if (looksLikeReel) MediaAppContext.REELS_SHORT else MediaAppContext.BROWSER_OR_GENERAL
+            val hasHomeComposer = loweredHints.any { it.contains("social_home_composer") }
+            val hasRightActionStack = loweredHints.any { it.contains("reel_right_action_stack") }
+            val looksLikeReel = hasRightActionStack ||
+                (!hasHomeComposer && loweredHints.any { h -> REEL_VIEW_HINTS.any { h.contains(it) } })
+            if (looksLikeReel) return MediaAppContext.REELS_SHORT
+            if (!hasHomeComposer && isLandscape) return MediaAppContext.MOVIE_SERIES_PLAYER
+            if (!hasHomeComposer && hasSeekBarOrPlayerControls) return MediaAppContext.REELS_SHORT
+            return MediaAppContext.BROWSER_OR_GENERAL
         }
 
         if (isDedicatedStreamingPkg(pkg)) {
