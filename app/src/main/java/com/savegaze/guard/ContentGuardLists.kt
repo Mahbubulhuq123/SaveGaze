@@ -160,6 +160,7 @@ object ContentGuardLists {
 
     val SETTINGS_PACKAGES: Set<String> = setOf(
         "com.android.settings",
+        "com.samsung.accessibility",
         "com.miui.securitycenter",
         "com.samsung.android.lool",
         "com.google.android.packageinstaller",

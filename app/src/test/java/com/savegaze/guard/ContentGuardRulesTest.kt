@@ -147,6 +147,34 @@ class ContentGuardRulesTest {
                 "Device admin apps SaveGaze Deactivate"
             )
         )
+        // Once Device Admin is already active, block all SaveGaze admin screens unconditionally
+        assertTrue(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Device admin app SaveGaze Activate Cancel",
+                deviceAdminActive = true
+            )
+        )
+        // Block Samsung One UI Accessibility settings for SaveGaze
+        assertTrue(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.samsung.accessibility",
+                "Installed apps SaveGaze On"
+            )
+        )
+        // Block launcher uninstall popups while allowing normal home screen
+        assertTrue(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.sec.android.app.launcher",
+                "SaveGaze Uninstall App info Select"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.sec.android.app.launcher",
+                "Home screen SaveGaze Chrome YouTube"
+            )
+        )
     }
 
     @Test

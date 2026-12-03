@@ -89,6 +89,7 @@ import com.savegaze.data.BlurStyle
 import com.savegaze.data.PreferencesManager
 import com.savegaze.guard.BlockPChallengeDialog
 import com.savegaze.guard.DeviceAdminHelper
+import com.savegaze.guard.EnableUninstallProtectionDialog
 import com.savegaze.ml.GenderFilter
 import com.savegaze.service.CommunitySkipRules
 import com.savegaze.service.DrmAppPolicy
@@ -159,12 +160,12 @@ fun SettingsScreen(
     val blurOpacity by preferencesManager.blurOpacityFlow.collectAsState(initial = 100)
     var sliderOpacity by remember { mutableFloatStateOf(blurOpacity.toFloat()) }
     val blurFaces by preferencesManager.blurFacesFlow.collectAsState(initial = false)
-    val intimateGuardEnabled by preferencesManager.intimateGuardEnabledFlow.collectAsState(initial = true)
+    val intimateGuardEnabled by preferencesManager.intimateGuardEnabledFlow.collectAsState(initial = false)
     val intimateAudioEnabled by preferencesManager.intimateAudioEnabledFlow.collectAsState(initial = false)
-    val autoMovieCastEnabled by preferencesManager.autoMovieAudioCastEnabledFlow.collectAsState(initial = true)
+    val autoMovieCastEnabled by preferencesManager.autoMovieAudioCastEnabledFlow.collectAsState(initial = false)
     val intimateActionMode by preferencesManager.intimateActionModeFlow.collectAsState(initial = IntimateActionMode.SMART_CONTEXT)
     val drmAppPolicy by preferencesManager.drmAppPolicyFlow.collectAsState(initial = DrmAppPolicy.WARN_ONLY)
-    val communitySkipEnabled by preferencesManager.communitySkipEnabledFlow.collectAsState(initial = true)
+    val communitySkipEnabled by preferencesManager.communitySkipEnabledFlow.collectAsState(initial = false)
     val customSkipEntries by preferencesManager.customSkipEntriesFlow.collectAsState(initial = emptyList())
     val lifecycleOwner = LocalLifecycleOwner.current
     var isMediaSyncEnabled by remember {
@@ -186,7 +187,21 @@ fun SettingsScreen(
     val masterHash by preferencesManager.masterPasswordHashFlow.collectAsState(initial = null)
     var pendingChallengeTitle by remember { mutableStateOf<String?>(null) }
     var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showEnableTamperConfirm by remember { mutableStateOf(false) }
     var howItWorksExpanded by remember { mutableStateOf(false) }
+
+    if (showEnableTamperConfirm) {
+        EnableUninstallProtectionDialog(
+            onConfirm = {
+                showEnableTamperConfirm = false
+                coroutineScope.launch {
+                    preferencesManager.setTamperGuardEnabled(true)
+                    DeviceAdminHelper.requestEnable(context)
+                }
+            },
+            onDismiss = { showEnableTamperConfirm = false }
+        )
+    }
 
     fun runGatedIfProtected(title: String, action: () -> Unit) {
         if (tamperEnabled) {
@@ -797,10 +812,7 @@ fun SettingsScreen(
                         value = tamperEnabled,
                         onValueChange = { wantOn ->
                             if (wantOn) {
-                                coroutineScope.launch {
-                                    preferencesManager.setTamperGuardEnabled(true)
-                                    DeviceAdminHelper.requestEnable(context)
-                                }
+                                showEnableTamperConfirm = true
                             } else {
                                 pendingChallengeTitle = "Disable Uninstall Protection"
                                 pendingChallengeAction = {

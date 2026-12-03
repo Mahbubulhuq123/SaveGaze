@@ -198,10 +198,10 @@ fun HomeScreen(
     val sensitivity by preferencesManager.sensitivityFlow.collectAsState(initial = 0.25f)
     val blurStyle by preferencesManager.blurStyleFlow.collectAsState(initial = BlurStyle.SOLID_BLACK)
     val blurOpacity by preferencesManager.blurOpacityFlow.collectAsState(initial = 100)
-    val intimateGuardEnabled by preferencesManager.intimateGuardEnabledFlow.collectAsState(initial = true)
+    val intimateGuardEnabled by preferencesManager.intimateGuardEnabledFlow.collectAsState(initial = false)
     val intimateAudioEnabled by preferencesManager.intimateAudioEnabledFlow.collectAsState(initial = false)
-    val autoMovieCastEnabled by preferencesManager.autoMovieAudioCastEnabledFlow.collectAsState(initial = true)
-    val communitySkipEnabled by preferencesManager.communitySkipEnabledFlow.collectAsState(initial = true)
+    val autoMovieCastEnabled by preferencesManager.autoMovieAudioCastEnabledFlow.collectAsState(initial = false)
+    val communitySkipEnabled by preferencesManager.communitySkipEnabledFlow.collectAsState(initial = false)
 
     // Re-check on every resume so returning from system Accessibility/Notification settings updates cards.
     DisposableEffect(lifecycleOwner, context) {

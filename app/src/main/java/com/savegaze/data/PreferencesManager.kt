@@ -93,7 +93,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val isEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.IS_ENABLED] ?: true
+        prefs[Keys.IS_ENABLED] ?: false
     }
 
     val scanIntervalFlow: Flow<Long> = context.dataStore.data.map { prefs ->
@@ -134,15 +134,15 @@ class PreferencesManager(private val context: Context) {
     }
 
     val websiteBlockerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.WEBSITE_BLOCKER_ENABLED] ?: true
+        prefs[Keys.WEBSITE_BLOCKER_ENABLED] ?: false
     }
 
     val keywordBlockerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.KEYWORD_BLOCKER_ENABLED] ?: true
+        prefs[Keys.KEYWORD_BLOCKER_ENABLED] ?: false
     }
 
     val appBlockerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.APP_BLOCKER_ENABLED] ?: true
+        prefs[Keys.APP_BLOCKER_ENABLED] ?: false
     }
 
     val tamperGuardEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -150,7 +150,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val crossBlockLockoutEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.CROSS_BLOCK_LOCKOUT_ENABLED] ?: true
+        prefs[Keys.CROSS_BLOCK_LOCKOUT_ENABLED] ?: false
     }
 
     val blockSocialDistractionsFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -186,7 +186,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val intimateGuardEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.INTIMATE_GUARD_ENABLED] ?: true
+        prefs[Keys.INTIMATE_GUARD_ENABLED] ?: false
     }
 
     val intimateAudioEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -194,7 +194,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val autoMovieAudioCastEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.AUTO_MOVIE_AUDIO_CAST_ENABLED] ?: true
+        prefs[Keys.AUTO_MOVIE_AUDIO_CAST_ENABLED] ?: false
     }
 
     val intimateActionModeFlow: Flow<IntimateActionMode> = context.dataStore.data.map { prefs ->
@@ -216,7 +216,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val communitySkipEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.COMMUNITY_SKIP_ENABLED] ?: true
+        prefs[Keys.COMMUNITY_SKIP_ENABLED] ?: false
     }
 
     val customSkipEntriesFlow: Flow<List<CustomSkipEntry>> = context.dataStore.data.map { prefs ->
@@ -461,7 +461,7 @@ class PreferencesManager(private val context: Context) {
     suspend fun recordCrossBlockAndMaybeLockout(nowMs: Long = System.currentTimeMillis()): ContentGuardRules.CrossBlockUpdate {
         var result = ContentGuardRules.CrossBlockUpdate(emptyList(), 0L, false)
         context.dataStore.edit { prefs ->
-            val lockoutEnabled = prefs[Keys.CROSS_BLOCK_LOCKOUT_ENABLED] ?: true
+            val lockoutEnabled = prefs[Keys.CROSS_BLOCK_LOCKOUT_ENABLED] ?: false
             val current = parseTimestamps(prefs[Keys.BLOCK_TIMESTAMPS_CSV])
             result = ContentGuardRules.recordCrossBlockEvent(current, nowMs, lockoutEnabled)
             prefs[Keys.BLOCK_TIMESTAMPS_CSV] = result.timestamps.joinToString(",")

@@ -67,6 +67,7 @@ import com.savegaze.guard.BlockPChallengeDialog
 import com.savegaze.guard.ContentGuardLists
 import com.savegaze.guard.ContentGuardRules
 import com.savegaze.guard.DeviceAdminHelper
+import com.savegaze.guard.EnableUninstallProtectionDialog
 import com.savegaze.guard.SaveGazeVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,11 +89,11 @@ fun GuardScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    val websiteEnabled by preferencesManager.websiteBlockerEnabledFlow.collectAsState(initial = true)
-    val keywordEnabled by preferencesManager.keywordBlockerEnabledFlow.collectAsState(initial = true)
-    val appEnabled by preferencesManager.appBlockerEnabledFlow.collectAsState(initial = true)
+    val websiteEnabled by preferencesManager.websiteBlockerEnabledFlow.collectAsState(initial = false)
+    val keywordEnabled by preferencesManager.keywordBlockerEnabledFlow.collectAsState(initial = false)
+    val appEnabled by preferencesManager.appBlockerEnabledFlow.collectAsState(initial = false)
     val tamperEnabled by preferencesManager.tamperGuardEnabledFlow.collectAsState(initial = false)
-    val lockoutEnabled by preferencesManager.crossBlockLockoutEnabledFlow.collectAsState(initial = true)
+    val lockoutEnabled by preferencesManager.crossBlockLockoutEnabledFlow.collectAsState(initial = false)
     val socialBlocked by preferencesManager.blockSocialDistractionsFlow.collectAsState(initial = false)
     val customKeywords by preferencesManager.customKeywordsFlow.collectAsState(initial = emptySet())
     val customWebsites by preferencesManager.customWebsitesFlow.collectAsState(initial = emptySet())
@@ -116,6 +117,20 @@ fun GuardScreen(
     // Pending challenge action
     var challengeTitle by remember { mutableStateOf<String?>(null) }
     var challengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showEnableTamperConfirm by remember { mutableStateOf(false) }
+
+    if (showEnableTamperConfirm) {
+        EnableUninstallProtectionDialog(
+            onConfirm = {
+                showEnableTamperConfirm = false
+                scope.launch {
+                    preferencesManager.setTamperGuardEnabled(true)
+                    DeviceAdminHelper.requestEnable(context)
+                }
+            },
+            onDismiss = { showEnableTamperConfirm = false }
+        )
+    }
 
     fun requireChallenge(title: String, action: () -> Unit) {
         challengeTitle = title
@@ -340,10 +355,7 @@ fun GuardScreen(
                                 }
                             }
                         } else {
-                            scope.launch {
-                                preferencesManager.setTamperGuardEnabled(true)
-                                DeviceAdminHelper.requestEnable(context)
-                            }
+                            showEnableTamperConfirm = true
                         }
                     }
                 )

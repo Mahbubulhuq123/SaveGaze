@@ -201,13 +201,30 @@ object ContentGuardRules {
     }
 
     /**
-     * Detects when the user opens Android Settings screens that can disable SaveGaze protection
-     * (Accessibility service, Device admin deactivation, VPN disconnect, App Info / Uninstall / Force Stop).
+     * Detects when the user opens Android Settings, Accessibility, PackageInstaller, or Launcher screens
+     * that can disable or uninstall SaveGaze protection.
      */
-    fun isTamperSettingsScreen(packageName: String, visibleText: String): Boolean {
-        if (packageName !in ContentGuardLists.SETTINGS_PACKAGES) return false
+    fun isTamperSettingsScreen(
+        packageName: String,
+        visibleText: String,
+        deviceAdminActive: Boolean = false
+    ): Boolean {
+        val isLauncher = packageName.contains("launcher", ignoreCase = true) || packageName == "com.miui.home"
+        if (packageName !in ContentGuardLists.SETTINGS_PACKAGES && !isLauncher) return false
         val lower = visibleText.lowercase()
         if (!lower.contains("savegaze")) return false
+
+        // Launcher long-press / home-screen uninstall confirmation dialogs
+        if (isLauncher) {
+            return lower.contains("uninstall") ||
+                lower.contains("remove this app") ||
+                lower.contains("delete this app")
+        }
+
+        // Samsung Accessibility settings: any screen referencing SaveGaze can disable the service
+        if (packageName == "com.samsung.accessibility") {
+            return true
+        }
 
         // PackageInstaller: allow APK install / update / ADB install prompts (even if wording contains "not be removed"),
         // while strictly blocking uninstall dialogs.
@@ -218,8 +235,9 @@ object ContentGuardRules {
                 lower.contains("delete this app")
         }
 
-        // Allow activating Device Admin when user enables Uninstall Protection (block only deactivation)
-        val isActivatingAdmin = lower.contains("activate") &&
+        // Allow activating Device Admin ONLY while Device Admin is not yet active (once active, block all admin screens)
+        val isActivatingAdmin = !deviceAdminActive &&
+            lower.contains("activate") &&
             !lower.contains("deactivate") &&
             (lower.contains("admin") || lower.contains("device policy")) &&
             !lower.contains("force stop") &&

@@ -45,6 +45,7 @@ import com.savegaze.data.PreferencesManager
 import com.savegaze.guard.ChallengeActivity
 import com.savegaze.guard.ContentGuardLists
 import com.savegaze.guard.ContentGuardRules
+import com.savegaze.guard.DeviceAdminHelper
 import com.savegaze.ml.AudioIntimateDetector
 import com.savegaze.ml.AudioIntimateResult
 import com.savegaze.ml.BoundingBox
@@ -412,10 +413,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastScreenIsStatic = false
     private var notificationShown = false
 
-    // Cached ContentGuard state for ultra-fast synchronous event checks
-    @Volatile private var cgWebsiteEnabled = true
-    @Volatile private var cgKeywordEnabled = true
-    @Volatile private var cgAppEnabled = true
+    // Cached ContentGuard state for ultra-fast synchronous event checks (default OFF for new users)
+    @Volatile private var cgWebsiteEnabled = false
+    @Volatile private var cgKeywordEnabled = false
+    @Volatile private var cgAppEnabled = false
     @Volatile private var cgTamperEnabled = false
     @Volatile private var cgActiveDomains: Set<String> = ContentGuardLists.DEFAULT_ADULT_DOMAINS
     @Volatile private var cgCustomKeywords: Set<String> = emptySet()
@@ -424,11 +425,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var cgTamperUnlockUntilMs = 0L
     @Volatile private var cgHasMasterPassword = false
 
-    // Intimate Video & Audio Guard state
-    @Volatile private var isProtectionEnabled = true
-    @Volatile private var intimateGuardEnabled = true
+    // Intimate Video & Audio Guard state (default OFF for new users)
+    @Volatile private var isProtectionEnabled = false
+    @Volatile private var intimateGuardEnabled = false
     @Volatile private var intimateAudioEnabled = false
-    @Volatile private var autoMovieAudioCastEnabled = true
+    @Volatile private var autoMovieAudioCastEnabled = false
     @Volatile private var projectionPromptOpen = false
     @Volatile private var lastCastExitMs = 0L
     @Volatile private var lastCastGrantedMs = 0L
@@ -455,7 +456,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var cleanFramesSinceSkip = 0
     private var lastIntimateActionMs = 0L
     private val communitySkipRepository = CommunitySkipRepository()
-    @Volatile private var communitySkipEnabled = true
+    @Volatile private var communitySkipEnabled = false
     private var lastCommunityJumpMs = 0L
     private var lastSkippedSegmentKey = ""
     private var lastPublishedSkipInfo: String? = null
@@ -529,7 +530,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
 
             createNotificationChannel()
-            val protectionEnabled = preferencesManager?.getIsEnabled() ?: true
+            val protectionEnabled = preferencesManager?.getIsEnabled() ?: false
             showPersistentNotification(paused = !protectionEnabled)
 
             if (mediaProjectionData != null) {
@@ -786,8 +787,14 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 ) {
                     lastForegroundPackage = pkg
                 }
-                if (now - lastGuardCheckMs >= 450L) {
-                    checkContentGuardWindow(pkg, forceCheck = false)
+                val isTamperPkg = cgTamperEnabled && (
+                    pkg in ContentGuardLists.SETTINGS_PACKAGES ||
+                        pkg.contains("launcher", ignoreCase = true) ||
+                        pkg == "com.miui.home"
+                    )
+                val guardInterval = if (isTamperPkg) 150L else 450L
+                if (now - lastGuardCheckMs >= guardInterval) {
+                    checkContentGuardWindow(pkg, forceCheck = isTamperPkg)
                     evaluateAutoMovieCast()
                 }
                 if (now - lastContentTriggerMs >= 320L) {
@@ -827,13 +834,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             lastHasSeekBarOrPlayer = hasPlayerFlag[0]
             val allText = texts.toString()
 
-            // A. Tamper / Settings Shield
-            if (cgTamperEnabled && now > cgTamperUnlockUntilMs && pkg in ContentGuardLists.SETTINGS_PACKAGES) {
-                if (ContentGuardRules.isTamperSettingsScreen(pkg, allText)) {
+            // A. Tamper / Settings / Launcher Uninstall Shield
+            val isTamperCandidate = pkg in ContentGuardLists.SETTINGS_PACKAGES ||
+                pkg.contains("launcher", ignoreCase = true) ||
+                pkg == "com.miui.home"
+            if (cgTamperEnabled && now > cgTamperUnlockUntilMs && isTamperCandidate) {
+                if (ContentGuardRules.isTamperSettingsScreen(pkg, allText, DeviceAdminHelper.isActive(this))) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
+                    performGlobalAction(GLOBAL_ACTION_HOME)
                     overlayManager?.showBlockBanner(
                         "SaveGaze Protection Shield",
-                        "Pass Master Password & 40s Challenge in Guard tab before changing Settings or Uninstall."
+                        "Disable Uninstall Protection in SaveGaze (40s Challenge) before uninstalling or changing protection settings."
                     )
                     return
                 }

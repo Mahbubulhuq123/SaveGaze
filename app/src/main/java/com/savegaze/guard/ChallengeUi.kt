@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -311,6 +312,39 @@ private fun CanvasSentenceBox(sentence: String) {
         val topY = ((size.height - layout.size.height) / 2f).coerceAtLeast(pad / 2f)
         drawText(layout, topLeft = Offset(pad, topY))
     }
+}
+
+@Composable
+fun EnableUninstallProtectionDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Are you sure?") },
+        text = {
+            Text(
+                "Turning ON Uninstall Protection activates Device Admin lock and Settings Tamper Shield.\n\n" +
+                    "• SaveGaze cannot be uninstalled until you disable this protection.\n" +
+                    "• Turning OFF any protection toggle or removing custom timestamps, blocked keywords, websites, or apps will require your Master Password (if set) + the 40-second Commitment Challenge.\n" +
+                    "• In-app and ADB updates will still work normally.\n\n" +
+                    "Are you sure you want to enable Uninstall Protection?"
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+            ) {
+                Text("Yes, Enable")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 object DeviceAdminHelper {
