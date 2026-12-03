@@ -1,5 +1,6 @@
 package com.savegaze.ml
 
+import com.savegaze.service.BlurTrackerRules
 import com.savegaze.service.ExitActionType
 import com.savegaze.service.IntimateActionMode
 import com.savegaze.service.IntimateExitRules
@@ -620,5 +621,87 @@ class IntimateGuardRulesTest {
             )
             assertTrue(IntimateExitRules.shouldAutoCastAudio(pkg, emptySet(), false, true, true))
         }
+    }
+
+    @Test
+    fun blurTrackerStaysStableOnFacebookImagesAndVideosWhileClearingOnScroll() {
+        val sig1 = IntArray(196) { 0x112233 }
+        val sig2MinorUiAnim = IntArray(196) { i -> if (i < 12) 0x445566 else 0x112233 } // ~93.9% match (Facebook badge/timer)
+        val minorChange = BlurTrackerRules.analyzeScreenChange(sig1, sig2MinorUiAnim)
+        assertTrue(minorChange.isStatic)
+        assertFalse(minorChange.isSceneCut)
+
+        val tracked = mutableListOf<BlurTrackerRules.TrackedBox>()
+        val womanBody = BoundingBox(220f, 520f, 760f, 1320f)
+        val womanFace = Detection(NudeLabel.FACE_FEMALE, 0.88f, BoundingBox(390f, 280f, 580f, 500f))
+        val oppMaleFace = Detection(NudeLabel.FACE_MALE, 0.82f, BoundingBox(50f, 300f, 190f, 470f))
+
+        // 1. Initial frame detects full body & associates unblurred female face
+        val initial = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = listOf(womanBody),
+            matchingFaces = listOf(womanFace),
+            oppositeFaces = listOf(oppMaleFace),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_000L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false
+        )
+        assertEquals(1, initial.size)
+        assertEquals(womanBody, initial[0])
+
+        // 2. Next video frame: overlay hides torso, only tiny lower sliver is detected (must NOT shrink!)
+        val occludedSliver = BoundingBox(300f, 1100f, 650f, 1300f)
+        val afterPartialEdge = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = listOf(occludedSliver),
+            matchingFaces = listOf(womanFace),
+            oppositeFaces = listOf(oppMaleFace),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_300L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false
+        )
+        assertEquals(1, afterPartialEdge.size)
+        assertEquals(womanBody.height, afterPartialEdge[0].height, 0.1f)
+
+        // 3. Subsequent video frames (> 2s later): torso 100% occluded by overlay, face moves 30px right;
+        //    blur box must stay alive and follow the face smoothly instead of blinking off!
+        val movedFace = Detection(NudeLabel.FACE_FEMALE, 0.86f, BoundingBox(420f, 285f, 610f, 505f))
+        val weakFalseMaleFlip = Detection(NudeLabel.FACE_MALE, 0.30f, BoundingBox(420f, 285f, 610f, 505f))
+        val videoHoldAndTrack = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = listOf(movedFace),
+            oppositeFaces = listOf(oppMaleFace, weakFalseMaleFlip),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 3_800L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false
+        )
+        assertEquals(1, videoHoldAndTrack.size)
+        assertEquals(womanBody.x1 + 30f, videoHoldAndTrack[0].x1, 0.5f)
+        assertEquals(womanBody.width, videoHoldAndTrack[0].width, 0.5f)
+
+        // 4. Real user scroll + scene cut clears the blur box immediately
+        val clearedOnScroll = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 4_100L,
+            isStaticScreen = false,
+            isSceneCut = true,
+            didScroll = true
+        )
+        assertTrue(clearedOnScroll.isEmpty())
     }
 }

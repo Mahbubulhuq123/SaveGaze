@@ -80,6 +80,225 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.hypot
 
+/**
+ * Pure temporal tracking & screen-change stability rules for blur overlays across
+ * static feed cards, animated social UIs, and playing videos.
+ */
+object BlurTrackerRules {
+
+    data class TrackedBox(
+        var box: BoundingBox,
+        var lastSeenMs: Long = 0L,
+        var associatedFace: BoundingBox? = null
+    )
+
+    data class ScreenChangeResult(val isStatic: Boolean, val isSceneCut: Boolean)
+
+    fun analyzeScreenChange(sig1: IntArray?, sig2: IntArray?): ScreenChangeResult {
+        if (sig1 == null || sig2 == null || sig1.size != sig2.size) {
+            return ScreenChangeResult(isStatic = false, isSceneCut = false)
+        }
+        var totalValid = 0
+        var totalMatches = 0
+        for (i in sig1.indices) {
+            val c1 = sig1[i]
+            val c2 = sig2[i]
+            if (c1 == -1 || c2 == -1) continue
+            totalValid++
+            val diff = abs(((c1 shr 16) and 0xFF) - ((c2 shr 16) and 0xFF)) +
+                abs(((c1 shr 8) and 0xFF) - ((c2 shr 8) and 0xFF)) +
+                abs((c1 and 0xFF) - (c2 and 0xFF))
+            if (diff < 18) totalMatches++
+        }
+        if (totalValid < 8) return ScreenChangeResult(isStatic = true, isSceneCut = false)
+        val rate = totalMatches.toFloat() / totalValid.toFloat()
+        return ScreenChangeResult(isStatic = rate >= 0.92f, isSceneCut = rate < 0.22f)
+    }
+
+    fun updateTrackedBoxes(
+        trackedBoxes: MutableList<TrackedBox>,
+        candidateBoxes: List<BoundingBox>,
+        matchingFaces: List<Detection>,
+        oppositeFaces: List<Detection>,
+        screenW: Float,
+        screenH: Float,
+        now: Long,
+        isStaticScreen: Boolean,
+        isSceneCut: Boolean,
+        didScroll: Boolean
+    ): List<BoundingBox> {
+        val confidentOpposite = oppositeFaces.filter { it.confidence >= 0.55f }
+        if (confidentOpposite.isNotEmpty()) {
+            trackedBoxes.removeAll { tracked ->
+                confidentOpposite.any { opp ->
+                    val touchesFace = tracked.box.iou(opp.box) > 0.08f
+                    val bodyTop = opp.box.y1
+                    val bodyBottom = opp.box.y2 + opp.box.height * 5.0f
+                    val colLeft = opp.box.centerX - opp.box.width * 1.0f
+                    val colRight = opp.box.centerX + opp.box.width * 1.0f
+                    val underOpp = tracked.box.centerY in bodyTop..bodyBottom && tracked.box.centerX in colLeft..colRight
+                    val hasCloserSame = matchingFaces.any { mf ->
+                        hypot(mf.box.centerX - tracked.box.centerX, (mf.box.y2 - tracked.box.y1).coerceAtLeast(0f)) <
+                            hypot(opp.box.centerX - tracked.box.centerX, (opp.box.y2 - tracked.box.y1).coerceAtLeast(0f))
+                    }
+                    touchesFace || (!hasCloserSame && underOpp)
+                }
+            }
+        }
+
+        if (isSceneCut && didScroll && candidateBoxes.isEmpty()) {
+            trackedBoxes.clear()
+            return emptyList()
+        }
+
+        if (candidateBoxes.isEmpty() && matchingFaces.isEmpty()) {
+            if (isStaticScreen && !didScroll && !isSceneCut && trackedBoxes.isNotEmpty()) {
+                trackedBoxes.forEach { it.lastSeenMs = now }
+                return trackedBoxes.map { it.box }
+            }
+            val holdMs = when {
+                didScroll -> 260L
+                isSceneCut -> 450L
+                isStaticScreen -> 2400L
+                else -> 1200L
+            }
+            trackedBoxes.removeAll { now - it.lastSeenMs > holdMs }
+            return trackedBoxes.map { it.box }
+        }
+
+        val matched = mutableSetOf<Int>()
+        for (cand in candidateBoxes) {
+            var bestIdx = -1
+            var bestScore = 0f
+            for (i in trackedBoxes.indices) {
+                if (i in matched) continue
+                val t = trackedBoxes[i]
+                val iou = cand.iou(t.box)
+                if (iou > 0.10f && iou > bestScore) {
+                    bestScore = iou
+                    bestIdx = i
+                } else if (bestScore == 0f) {
+                    val dx = abs(cand.centerX - t.box.centerX)
+                    val dy = abs(cand.centerY - t.box.centerY)
+                    if (dx < maxOf(cand.width, t.box.width) * 0.55f && dy < maxOf(cand.height, t.box.height) * 0.55f) {
+                        bestIdx = i
+                    }
+                }
+            }
+
+            val nearFace = matchingFaces.firstOrNull { f ->
+                abs(f.box.centerX - cand.centerX) < maxOf(cand.width, f.box.width * 1.8f) && f.box.y2 <= cand.y2 + 40f
+            }?.box
+
+            if (bestIdx >= 0) {
+                matched.add(bestIdx)
+                val t = trackedBoxes[bestIdx]
+                t.lastSeenMs = now
+                if (nearFace != null) t.associatedFace = nearFace
+                val clampedCand = BoundingBox(
+                    cand.x1.coerceIn(0f, screenW),
+                    cand.y1.coerceIn(0f, screenH),
+                    cand.x2.coerceIn(0f, screenW),
+                    cand.y2.coerceIn(0f, screenH)
+                )
+                val deadband = if (isStaticScreen) 12f else 6f
+                val withinDeadband =
+                    abs(clampedCand.x1 - t.box.x1) <= deadband &&
+                    abs(clampedCand.y1 - t.box.y1) <= deadband &&
+                    abs(clampedCand.x2 - t.box.x2) <= deadband &&
+                    abs(clampedCand.y2 - t.box.y2) <= deadband
+                // Our own opaque overlay hides parts of the subject on subsequent screenshots,
+                // so never shrink an overlapping box during non-scroll / non-cut playback.
+                val overlapsTracked = bestScore > 0.05f || clampedCand.iou(t.box) > 0.05f
+                val isOccludedShrink = !didScroll && !isSceneCut && overlapsTracked &&
+                    (clampedCand.width < t.box.width * 0.85f || clampedCand.height < t.box.height * 0.85f)
+                if (!withinDeadband && !isOccludedShrink) {
+                    val alpha = when {
+                        isStaticScreen -> 0.45f
+                        isSceneCut || bestScore < 0.35f -> 1.0f
+                        else -> 0.85f
+                    }
+                    val cx = t.box.centerX * (1f - alpha) + clampedCand.centerX * alpha
+                    val cy = t.box.centerY * (1f - alpha) + clampedCand.centerY * alpha
+                    val w = t.box.width * (1f - alpha) + clampedCand.width * alpha
+                    val h = t.box.height * (1f - alpha) + clampedCand.height * alpha
+                    t.box = BoundingBox(
+                        (cx - w / 2f).coerceIn(0f, screenW),
+                        (cy - h / 2f).coerceIn(0f, screenH),
+                        (cx + w / 2f).coerceIn(0f, screenW),
+                        (cy + h / 2f).coerceIn(0f, screenH)
+                    )
+                }
+            } else {
+                trackedBoxes.add(
+                    TrackedBox(
+                        BoundingBox(
+                            cand.x1.coerceIn(0f, screenW),
+                            cand.y1.coerceIn(0f, screenH),
+                            cand.x2.coerceIn(0f, screenW),
+                            cand.y2.coerceIn(0f, screenH)
+                        ),
+                        now,
+                        nearFace
+                    )
+                )
+                matched.add(trackedBoxes.lastIndex)
+            }
+        }
+
+        for (i in trackedBoxes.indices) {
+            if (i in matched) continue
+            val t = trackedBoxes[i]
+            if (!didScroll && !isSceneCut) {
+                if (isStaticScreen || refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now)) {
+                    t.lastSeenMs = now
+                }
+            }
+        }
+
+        val holdTimeMs = when {
+            didScroll -> 240L
+            isSceneCut -> 450L
+            isStaticScreen -> 2400L
+            else -> 1200L
+        }
+        trackedBoxes.removeAll { now - it.lastSeenMs > holdTimeMs }
+        return trackedBoxes.map { it.box }
+    }
+
+    private fun refreshOccludedFaceAnchor(
+        t: TrackedBox,
+        matchingFaces: List<Detection>,
+        screenW: Float,
+        screenH: Float,
+        now: Long
+    ): Boolean {
+        val af = t.associatedFace ?: return false
+        val bestFace = matchingFaces
+            .filter { f ->
+                abs(f.box.centerX - af.centerX) <= maxOf(af.width, f.box.width) * 1.25f &&
+                    abs(f.box.centerY - af.centerY) <= maxOf(af.height, f.box.height) * 1.25f
+            }
+            .minByOrNull { f -> hypot(f.box.centerX - af.centerX, f.box.centerY - af.centerY) }
+            ?: return false
+        val dx = bestFace.box.centerX - af.centerX
+        val dy = bestFace.box.centerY - af.centerY
+        val w = t.box.width
+        val h = t.box.height
+        val newLeft = (t.box.x1 + dx).coerceIn(0f, (screenW - w).coerceAtLeast(0f))
+        val newTop = (t.box.y1 + dy).coerceIn(0f, (screenH - h).coerceAtLeast(0f))
+        t.box = BoundingBox(
+            newLeft,
+            newTop,
+            (newLeft + w).coerceAtMost(screenW),
+            (newTop + h).coerceAtMost(screenH)
+        )
+        t.associatedFace = bestFace.box
+        t.lastSeenMs = now
+        return true
+    }
+}
+
 class SaveGazeAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -242,12 +461,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var keyguardManager: KeyguardManager? = null
     private var cachedAudioManager: AudioManager? = null
 
-    private data class TrackedBox(
-        var box: BoundingBox,
-        var lastSeenMs: Long = 0L,
-        var associatedFace: BoundingBox? = null
-    )
-    private val trackedBoxes = mutableListOf<TrackedBox>()
+    private val trackedBoxes = mutableListOf<BlurTrackerRules.TrackedBox>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -545,8 +759,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         // 2. Content & URL inspection + Instant AI Vision scan on scroll / page changes
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                userJustScrolled = true
-                lastScrollTimestamp = now
+                val cls = event.className?.toString()?.lowercase() ?: ""
+                val isProgressWidget = cls.contains("seekbar") || cls.contains("progressbar")
+                val hasZeroScrollDelta = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    event.scrollDeltaX == 0 && event.scrollDeltaY == 0 &&
+                    event.fromIndex < 0 && event.toIndex < 0
+                if (!isProgressWidget && !hasZeroScrollDelta) {
+                    userJustScrolled = true
+                    lastScrollTimestamp = now
+                }
                 if (now - lastGuardCheckMs >= 450L) {
                     checkContentGuardWindow(pkg, forceCheck = false)
                     evaluateAutoMovieCast()
@@ -1175,7 +1396,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             // Compute screen change BEFORE running heavy ONNX networks so static screens cost ~0% CPU
             val allExcluded = activeBlurBoxes + trackedBoxes.map { it.box }
             val currentSignature = computeScreenSignature(bitmap, allExcluded)
-            val screenChange = analyzeScreenChange(lastScreenSignature, currentSignature)
+            val screenChange = BlurTrackerRules.analyzeScreenChange(lastScreenSignature, currentSignature)
             val isActiveVideoPlayback = IntimateExitRules.classifyContext(
                 lastForegroundPackage ?: "",
                 lastTreeHints,
@@ -1204,7 +1425,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             currentDetector.confidenceThreshold = sensitivity
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
-            val runQuadrantTiles = didScrollRecently || screenChange.isSceneCut || (changedFrameCounter++ % 4 == 0)
+            val runQuadrantTiles = didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || (changedFrameCounter++ % 4 == 0)
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
             // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
@@ -1247,7 +1468,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 GenderFilter.MALE_ONLY -> filtered.faces.filter { it.label.isFemale == true }
             }
 
-            val boxesToApply = updateTrackedBoxes(
+            val boxesToApply = BlurTrackerRules.updateTrackedBoxes(
+                trackedBoxes = trackedBoxes,
                 candidateBoxes = filtered.mergedBlurBoxes,
                 matchingFaces = matchingFaces,
                 oppositeFaces = oppositeFaces,
@@ -1256,8 +1478,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 now = now,
                 isStaticScreen = lastScreenIsStatic,
                 isSceneCut = screenChange.isSceneCut,
-                didScroll = userJustScrolled,
-                shouldBlurFaces = shouldBlurFaces
+                didScroll = didScrollRecently && !screenChange.isStatic
             )
 
             if (preferencesManager?.getIsEnabled() != true) {
@@ -1402,159 +1623,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updateTrackedBoxes(
-        candidateBoxes: List<BoundingBox>,
-        matchingFaces: List<Detection>,
-        oppositeFaces: List<Detection>,
-        screenW: Float,
-        screenH: Float,
-        now: Long,
-        isStaticScreen: Boolean,
-        isSceneCut: Boolean,
-        didScroll: Boolean,
-        shouldBlurFaces: Boolean
-    ): List<BoundingBox> {
-        if (oppositeFaces.isNotEmpty()) {
-            trackedBoxes.removeAll { tracked ->
-                oppositeFaces.any { opp ->
-                    val touchesFace = tracked.box.iou(opp.box) > 0.08f
-                    val bodyTop = opp.box.y1
-                    val bodyBottom = opp.box.y2 + opp.box.height * 5.0f
-                    val colLeft = opp.box.centerX - opp.box.width * 1.0f
-                    val colRight = opp.box.centerX + opp.box.width * 1.0f
-                    val underOpp = tracked.box.centerY in bodyTop..bodyBottom && tracked.box.centerX in colLeft..colRight
-                    val hasCloserSame = matchingFaces.any { mf ->
-                        hypot(mf.box.centerX - tracked.box.centerX, (mf.box.y2 - tracked.box.y1).coerceAtLeast(0f)) <
-                            hypot(opp.box.centerX - tracked.box.centerX, (opp.box.y2 - tracked.box.y1).coerceAtLeast(0f))
-                    }
-                    touchesFace || (!hasCloserSame && underOpp)
-                }
-            }
-        }
-
-        if (candidateBoxes.isEmpty() && matchingFaces.isEmpty()) {
-            if (isSceneCut) {
-                userJustScrolled = false
-                trackedBoxes.clear()
-                return emptyList()
-            }
-            if (isStaticScreen && !didScroll && oppositeFaces.isEmpty() && trackedBoxes.isNotEmpty()) {
-                trackedBoxes.forEach { it.lastSeenMs = now }
-                return trackedBoxes.map { it.box }
-            }
-            val holdMs = when {
-                didScroll -> 380L
-                isStaticScreen -> 2200L
-                else -> 900L
-            }
-            trackedBoxes.removeAll { now - it.lastSeenMs > holdMs }
-            return trackedBoxes.map { it.box }
-        }
-
-        if (isSceneCut && candidateBoxes.isEmpty()) {
-            userJustScrolled = false
-            trackedBoxes.clear()
-            return emptyList()
-        }
-
-        val matched = mutableSetOf<Int>()
-        for (cand in candidateBoxes) {
-            var bestIdx = -1
-            var bestScore = 0f
-            for (i in trackedBoxes.indices) {
-                if (i in matched) continue
-                val t = trackedBoxes[i]
-                val iou = cand.iou(t.box)
-                if (iou > 0.10f && iou > bestScore) {
-                    bestScore = iou
-                    bestIdx = i
-                } else if (bestScore == 0f) {
-                    val dx = abs(cand.centerX - t.box.centerX)
-                    val dy = abs(cand.centerY - t.box.centerY)
-                    if (dx < maxOf(cand.width, t.box.width) * 0.55f && dy < maxOf(cand.height, t.box.height) * 0.55f) {
-                        bestIdx = i
-                    }
-                }
-            }
-
-            val nearFace = matchingFaces.firstOrNull { f ->
-                abs(f.box.centerX - cand.centerX) < maxOf(cand.width, f.box.width * 1.8f) && f.box.y2 <= cand.y2 + 40f
-            }?.box
-
-            if (bestIdx >= 0) {
-                matched.add(bestIdx)
-                val t = trackedBoxes[bestIdx]
-                t.lastSeenMs = now
-                if (nearFace != null) t.associatedFace = nearFace
-                val clampedCand = BoundingBox(
-                    cand.x1.coerceIn(0f, screenW),
-                    cand.y1.coerceIn(0f, screenH),
-                    cand.x2.coerceIn(0f, screenW),
-                    cand.y2.coerceIn(0f, screenH)
-                )
-                val deadband = if (isStaticScreen) 12f else 6f
-                val withinDeadband =
-                    abs(clampedCand.x1 - t.box.x1) <= deadband &&
-                    abs(clampedCand.y1 - t.box.y1) <= deadband &&
-                    abs(clampedCand.x2 - t.box.x2) <= deadband &&
-                    abs(clampedCand.y2 - t.box.y2) <= deadband
-                // Never shrink aggressively on a static screen when our own opaque overlay hides parts of the subject
-                val isOccludedShrink = isStaticScreen && !didScroll && !isSceneCut &&
-                    (clampedCand.width < t.box.width * 0.85f || clampedCand.height < t.box.height * 0.85f)
-                if (!withinDeadband && !isOccludedShrink) {
-                    val alpha = when {
-                        isStaticScreen -> 0.45f
-                        isSceneCut || bestScore < 0.35f -> 1.0f
-                        else -> 0.85f
-                    }
-                    val cx = t.box.centerX * (1f - alpha) + clampedCand.centerX * alpha
-                    val cy = t.box.centerY * (1f - alpha) + clampedCand.centerY * alpha
-                    val w = t.box.width * (1f - alpha) + clampedCand.width * alpha
-                    val h = t.box.height * (1f - alpha) + clampedCand.height * alpha
-                    t.box = BoundingBox(
-                        (cx - w / 2f).coerceIn(0f, screenW),
-                        (cy - h / 2f).coerceIn(0f, screenH),
-                        (cx + w / 2f).coerceIn(0f, screenW),
-                        (cy + h / 2f).coerceIn(0f, screenH)
-                    )
-                }
-            } else {
-                trackedBoxes.add(
-                    TrackedBox(
-                        BoundingBox(
-                            cand.x1.coerceIn(0f, screenW),
-                            cand.y1.coerceIn(0f, screenH),
-                            cand.x2.coerceIn(0f, screenW),
-                            cand.y2.coerceIn(0f, screenH)
-                        ),
-                        now,
-                        nearFace
-                    )
-                )
-                matched.add(trackedBoxes.lastIndex)
-            }
-        }
-
-        for (i in trackedBoxes.indices) {
-            if (i in matched) continue
-            val t = trackedBoxes[i]
-            if (isStaticScreen && !didScroll && !isSceneCut && oppositeFaces.isEmpty()) {
-                t.lastSeenMs = now
-            }
-        }
-
-        val holdTimeMs = when {
-            didScroll -> 220L
-            isStaticScreen -> 2200L
-            matchingFaces.isNotEmpty() || (trackedBoxes.isNotEmpty() && shouldBlurFaces) -> 850L
-            else -> 550L
-        }
-        trackedBoxes.removeAll { now - it.lastSeenMs > holdTimeMs }
-        return trackedBoxes.map { it.box }
-    }
-
-    private data class ScreenChangeResult(val isStatic: Boolean, val isSceneCut: Boolean)
-
     private fun computeScreenSignature(bitmap: Bitmap, excludeBoxes: List<BoundingBox>): IntArray {
         val sig = IntArray(196)
         val w = bitmap.width
@@ -1571,27 +1639,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
         }
         return sig
-    }
-
-    private fun analyzeScreenChange(sig1: IntArray?, sig2: IntArray?): ScreenChangeResult {
-        if (sig1 == null || sig2 == null || sig1.size != sig2.size) {
-            return ScreenChangeResult(isStatic = false, isSceneCut = false)
-        }
-        var totalValid = 0
-        var totalMatches = 0
-        for (i in sig1.indices) {
-            val c1 = sig1[i]
-            val c2 = sig2[i]
-            if (c1 == -1 || c2 == -1) continue
-            totalValid++
-            val diff = abs(((c1 shr 16) and 0xFF) - ((c2 shr 16) and 0xFF)) +
-                abs(((c1 shr 8) and 0xFF) - ((c2 shr 8) and 0xFF)) +
-                abs((c1 and 0xFF) - (c2 and 0xFF))
-            if (diff < 18) totalMatches++
-        }
-        if (totalValid < 8) return ScreenChangeResult(isStatic = true, isSceneCut = false)
-        val rate = totalMatches.toFloat() / totalValid.toFloat()
-        return ScreenChangeResult(isStatic = rate >= 0.96f, isSceneCut = rate < 0.30f)
     }
 
     private fun createCenterSquareClipCrop(source: Bitmap, faceBoxes: List<BoundingBox> = emptyList()): Bitmap? {
