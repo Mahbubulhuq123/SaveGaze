@@ -234,4 +234,22 @@ public static class ContentGuardRules
                url.Contains("://extensions") ||
                url.Contains("about:addons");
     }
+
+    /// <summary>
+    /// Mobile v4.4 parity: when Uninstall Protection (TamperGuardEnabled) is OFF, turning off toggles
+    /// or removing items from timestamps/keywords/websites/apps is allowed immediately without challenge.
+    /// When ON, turning off toggles, removing items, or turning off Uninstall Protection itself requires challenge.
+    /// </summary>
+    public static bool RequiresProtectionChallenge(
+        bool uninstallProtectionEnabled,
+        bool isDisablingUninstallProtection = false) =>
+        isDisablingUninstallProtection || uninstallProtectionEnabled;
+
+    public static bool IsSaveGazeSelfOrUpdaterProcess(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        string p = processName.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
+        return p.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) ||
+               p.StartsWith("savegaze", StringComparison.OrdinalIgnoreCase);
+    }
 }

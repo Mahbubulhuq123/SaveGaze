@@ -84,11 +84,12 @@ public sealed class WindowGuardService : IDisposable
             if (cfg.BlockIncognito) InstallerEngine.EnforceIncognitoPolicies();
         }
 
-        // 3. Kill custom blocked apps
+        // 3. Kill custom blocked apps (never kill SaveGaze or its updater/installer)
         if (cfg.AppBlockerEnabled && cfg.CustomApps.Count > 0)
         {
             foreach (string app in cfg.CustomApps)
             {
+                if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(app)) continue;
                 try
                 {
                     foreach (var p in Process.GetProcessesByName(app))
@@ -114,7 +115,7 @@ public sealed class WindowGuardService : IDisposable
         // 5. Inspect Foreground Window
         var (hwnd, procName, title, _) = ContextExitController.CaptureForegroundWindowInfo();
         if (hwnd == IntPtr.Zero || string.IsNullOrEmpty(title)) return;
-        if (procName.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase)) return;
+        if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName)) return;
 
         // 6. Registry editor tamper shield
         if ((cfg.BlockIncognito || cfg.TamperGuardEnabled) && procName == "regedit")

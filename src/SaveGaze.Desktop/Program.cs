@@ -1,5 +1,9 @@
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using SaveGaze.Core;
 
 namespace SaveGaze.Desktop;
@@ -39,7 +43,8 @@ internal static class Program
         if (args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
         {
             var cfg = AppConfig.Load();
-            if (!VerificationDialogForm.VerifyProtectionChange($"Uninstall {BrandConfig.AppName}", cfg.PasswordHash, null, requireSentence: true))
+            if (ContentGuardRules.RequiresProtectionChallenge(cfg.TamperGuardEnabled) &&
+                !VerificationDialogForm.VerifyProtectionChange($"Uninstall {BrandConfig.AppName}", cfg.PasswordHash, null, requireSentence: true))
             {
                 return 1;
             }
@@ -69,6 +74,43 @@ internal static class Program
         return idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
     }
 
+    private static NamedPipeServerStream CreateUserAccessiblePipe()
+    {
+        var security = new PipeSecurity();
+        var user = WindowsIdentity.GetCurrent().User;
+        if (user != null)
+        {
+            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        }
+        return NamedPipeServerStreamAcl.Create(
+            BrandConfig.PipeName,
+            PipeDirection.In,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,
+            0,
+            0,
+            security);
+    }
+
+    private static bool IsVerifiedSaveGazeInstaller(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+            var fi = new FileInfo(path);
+            if (!fi.Exists || fi.Length < 5L * 1024 * 1024) return false;
+            var an = AssemblyName.GetAssemblyName(path);
+            if (!string.Equals(an.Name, "SaveGaze-Setup", StringComparison.OrdinalIgnoreCase)) return false;
+            var vi = FileVersionInfo.GetVersionInfo(path);
+            return string.Equals(vi.ProductName, "SaveGaze-Setup", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static void StartPipeListener(MainForm form)
     {
         Task.Run(async () =>
@@ -77,7 +119,7 @@ internal static class Program
             {
                 try
                 {
-                    using var server = new NamedPipeServerStream(BrandConfig.PipeName, PipeDirection.In);
+                    using var server = CreateUserAccessiblePipe();
                     await server.WaitForConnectionAsync();
                     using var reader = new StreamReader(server);
                     string? line = await reader.ReadLineAsync();
@@ -86,6 +128,23 @@ internal static class Program
                     if (line == "reload_config")
                     {
                         form.ReloadConfigFromDisk();
+                    }
+                    else if (line.StartsWith("apply_update:", StringComparison.Ordinal))
+                    {
+                        // Verify installer identity before exiting so external updates work even while elevated + Uninstall Protection ON,
+                        // without allowing arbitrary processes to terminate SaveGaze.
+                        string installerPath = line["apply_update:".Length..].Trim();
+                        if (IsVerifiedSaveGazeInstaller(installerPath))
+                        {
+                            string installDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = installerPath,
+                                Arguments = $"--silent --from-host --dir \"{installDir}\"",
+                                UseShellExecute = true
+                            });
+                            form.ExitForUpdate();
+                        }
                     }
                     else if (line == "show_ui")
                     {

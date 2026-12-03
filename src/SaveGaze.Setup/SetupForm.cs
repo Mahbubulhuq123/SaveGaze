@@ -16,6 +16,7 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
 
         bool silent = args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase));
+        bool fromHost = args.Any(a => a.Equals("--from-host", StringComparison.OrdinalIgnoreCase));
         string? customDir = null;
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -29,7 +30,7 @@ internal static class Program
         {
             string dir = !string.IsNullOrWhiteSpace(customDir) ? customDir! : SetupEngine.ResolveDefaultInstallDir();
             string lastMsg = "";
-            bool ok = SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true, msg => lastMsg = msg);
+            bool ok = SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true, msg => lastMsg = msg, fromHost: fromHost);
             if (!ok)
             {
                 MessageBox.Show(
@@ -73,20 +74,90 @@ internal static class SetupEngine
         string? password,
         string? extensionId,
         bool launchAfter,
-        Action<string>? onProgress = null)
+        Action<string>? onProgress = null,
+        bool fromHost = false)
     {
         try
         {
+            int selfPid = Process.GetCurrentProcess().Id;
+            string selfExe = Assembly.GetExecutingAssembly().Location;
+
+            // If SaveGaze is already running (possibly elevated with Uninstall Protection ON) and no custom
+            // password/extensionId was entered, hand off the verified installer over the user-accessible pipe.
+            if (!fromHost && string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(extensionId) &&
+                File.Exists(selfExe))
+            {
+                var runningIds = Process.GetProcessesByName(BrandConfig.AppName)
+                    .Where(p => p.Id != selfPid)
+                    .Select(p => p.Id)
+                    .ToList();
+                if (runningIds.Count > 0 &&
+                    string.Equals(
+                        Path.GetFullPath(installDir).TrimEnd('\\', '/'),
+                        Path.GetFullPath(ResolveDefaultInstallDir()).TrimEnd('\\', '/'),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    onProgress?.Invoke("Handing off update to running SaveGaze service...");
+                    try
+                    {
+                        using (var pipe = new System.IO.Pipes.NamedPipeClientStream(".", BrandConfig.PipeName, System.IO.Pipes.PipeDirection.Out))
+                        {
+                            pipe.Connect(800);
+                            byte[] bytes = System.Text.Encoding.UTF8.GetBytes($"apply_update:{selfExe}\n");
+                            pipe.Write(bytes, 0, bytes.Length);
+                            pipe.Flush();
+                        }
+                        for (int i = 0; i < 16; i++)
+                        {
+                            Thread.Sleep(250);
+                            bool anyOldAlive = runningIds.Any(id =>
+                            {
+                                try { return !Process.GetProcessById(id).HasExited; } catch { return false; }
+                            });
+                            if (!anyOldAlive)
+                            {
+                                onProgress?.Invoke("Update handed off cleanly! Completing in background...");
+                                return true;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
             onProgress?.Invoke("Stopping existing SaveGaze / ContentGuard processes...");
             Thread.Sleep(400);
-            int selfPid = Process.GetCurrentProcess().Id;
+            bool anyProtectedProcessSurvived = false;
             foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" })
             {
                 foreach (var p in Process.GetProcessesByName(procName))
                 {
                     if (p.Id == selfPid) continue;
-                    try { p.Kill(); p.WaitForExit(3000); } catch { }
+                    try
+                    {
+                        p.Kill();
+                        p.WaitForExit(3000);
+                    }
+                    catch
+                    {
+                        anyProtectedProcessSurvived = true;
+                    }
                 }
+            }
+
+            // Fallback for upgrading older elevated SaveGaze (< v1.2.0): re-launch installer elevated cleanly
+            if (anyProtectedProcessSurvived && !fromHost && File.Exists(selfExe))
+            {
+                onProgress?.Invoke("Requesting administrator permission to update elevated SaveGaze...");
+                using var elev = Process.Start(new ProcessStartInfo
+                {
+                    FileName = selfExe,
+                    Arguments = $"--silent --from-host --dir \"{installDir.TrimEnd('\\', '/')}\"",
+                    Verb = "runas",
+                    UseShellExecute = true
+                });
+                elev?.WaitForExit();
+                return elev != null && elev.ExitCode == 0;
             }
 
             Directory.CreateDirectory(installDir);

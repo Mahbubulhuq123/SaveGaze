@@ -15,11 +15,13 @@ public sealed class UpdateDialogForm : Form
     private readonly Button _btnLater;
     private readonly Button _btnSkip;
     private CancellationTokenSource? _dlCts;
+    private readonly Action? _exitForUpdate;
 
-    public UpdateDialogForm(PcUpdateInfo info, AppConfig config)
+    public UpdateDialogForm(PcUpdateInfo info, AppConfig config, Action? exitForUpdate = null)
     {
         _info = info;
         _config = config;
+        _exitForUpdate = exitForUpdate;
 
         Text = $"{BrandConfig.DesktopDisplayName} — Update Available";
         Size = new Size(520, 400);
@@ -201,10 +203,12 @@ public sealed class UpdateDialogForm : Form
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = targetFile,
-                    Arguments = $"--silent --dir \"{installDir}\"",
+                    Arguments = $"--silent --from-host --dir \"{installDir}\"",
                     UseShellExecute = true
                 });
-                Application.Exit();
+                // Updates never need a challenge, even with Uninstall Protection ON
+                if (_exitForUpdate != null) _exitForUpdate();
+                else Application.Exit();
             }
             else
             {

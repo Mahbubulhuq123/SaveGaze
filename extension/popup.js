@@ -36,7 +36,14 @@ const nativeStatusEl = document.getElementById("native-status");
 
 let settings = {};
 let hasRemotePassword = false;
+let uninstallProtection = true;
 let activeTimer = null;
+
+// Mobile v4.4 parity: challenge only when Uninstall Protection is ON
+async function gateIfProtected(actionName) {
+  if (!uninstallProtection) return true;
+  return triggerChallenge(actionName);
+}
 
 function sendMessage(msg) {
   return new Promise((resolve, reject) => {
@@ -59,6 +66,7 @@ async function loadSettings() {
     const res = await sendMessage({ type: "GET_SETTINGS" });
     settings = res.settings || defaultSettings;
     hasRemotePassword = !!res.nativeHasPassword;
+    uninstallProtection = res.uninstallProtection !== false;
     if (res.nativeConnected) {
       nativeStatusEl.textContent = `Synced with ${BRAND.fullName} Desktop`;
       nativeStatusEl.classList.add("connected");
@@ -266,7 +274,7 @@ Object.entries(toggles).forEach(([key, el]) => {
     if (!el.checked) {
       el.checked = true;
       const label = el.closest(".cg-toggle-label")?.querySelector("span")?.textContent || "Protection Feature";
-      const passed = await triggerChallenge(`Disable ${label}`);
+      const passed = await gateIfProtected(`Disable ${label}`);
       if (!passed) return;
       el.checked = false;
     }
@@ -294,7 +302,7 @@ function addListItem(tab) {
 async function removeListItem(key, idx) {
   const arr = settings[key] || [];
   const item = arr[idx];
-  const passed = await triggerChallenge(`Unblock "${item}"`);
+  const passed = await gateIfProtected(`Unblock "${item}"`);
   if (!passed) return;
   arr.splice(idx, 1);
   settings[key] = arr;

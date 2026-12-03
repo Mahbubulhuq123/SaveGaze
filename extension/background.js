@@ -78,10 +78,16 @@ async function getMergedSettings() {
       if (resp.config.lockoutUntilMs && resp.config.lockoutUntilMs > Date.now()) {
         await chrome.storage.local.set({ globalLockoutUntil: resp.config.lockoutUntilMs });
       }
-      return { settings: merged, nativeConnected: true, nativeHasPassword: !!resp.hasPassword };
+      return {
+        settings: merged,
+        nativeConnected: true,
+        nativeHasPassword: !!resp.hasPassword,
+        uninstallProtection: resp.config.uninstallProtection !== false
+      };
     }
   } catch {}
-  return { settings: { ...DEFAULT_SETTINGS, ...settings }, nativeConnected: false, nativeHasPassword: false };
+  // Standalone (no desktop app): stay strict
+  return { settings: { ...DEFAULT_SETTINGS, ...settings }, nativeConnected: false, nativeHasPassword: false, uninstallProtection: true };
 }
 
 async function syncSettingsToNative(settings) {

@@ -104,6 +104,7 @@ public sealed class ScreenScannerService : IDisposable
     {
         public BoundingBox Box { get; set; }
         public long LastSeenMs { get; set; }
+        public BoundingBox? AssociatedFace { get; set; }
     }
     private readonly List<TrackedBox> _trackedBoxes = [];
 
@@ -764,9 +765,10 @@ public sealed class ScreenScannerService : IDisposable
         bool isSceneCut,
         bool blurFaces)
     {
-        if (oppositeFaces.Count > 0)
+        var confidentOpposite = oppositeFaces.Where(f => f.Confidence >= 0.55f).ToList();
+        if (confidentOpposite.Count > 0)
         {
-            _trackedBoxes.RemoveAll(tracked => oppositeFaces.Any(opp =>
+            _trackedBoxes.RemoveAll(tracked => confidentOpposite.Any(opp =>
             {
                 bool touchesFace = tracked.Box.Iou(opp.Box) > 0.08f;
                 float bodyTop = opp.Box.Y1;
@@ -789,12 +791,12 @@ public sealed class ScreenScannerService : IDisposable
                 _trackedBoxes.Clear();
                 return [];
             }
-            if (isStaticScreen && oppositeFaces.Count == 0 && _trackedBoxes.Count > 0)
+            if (isStaticScreen && confidentOpposite.Count == 0 && _trackedBoxes.Count > 0)
             {
                 foreach (var t in _trackedBoxes) t.LastSeenMs = now;
                 return _trackedBoxes.Select(t => t.Box).ToList();
             }
-            long hold = isStaticScreen ? 2200L : 850L;
+            long hold = isStaticScreen ? 2400L : 1100L;
             _trackedBoxes.RemoveAll(t => now - t.LastSeenMs > hold);
             return _trackedBoxes.Select(t => t.Box).ToList();
         }
@@ -837,22 +839,28 @@ public sealed class ScreenScannerService : IDisposable
                 Math.Clamp(cand.X2, vs.Left, vs.Right),
                 Math.Clamp(cand.Y2, vs.Top, vs.Bottom));
 
+            BoundingBox? nearFace = matchingFaces
+                .FirstOrDefault(f => MathF.Abs(f.Box.CenterX - clamped.CenterX) < Math.Max(clamped.Width, f.Box.Width * 1.8f) &&
+                                     f.Box.Y2 <= clamped.Y2 + 40f)?.Box;
+
             if (bestIdx >= 0)
             {
                 matched.Add(bestIdx);
                 var t = _trackedBoxes[bestIdx];
                 t.LastSeenMs = now;
+                if (nearFace != null) t.AssociatedFace = nearFace;
                 float deadband = isStaticScreen ? 12f : 6f;
                 bool withinDeadband =
                     MathF.Abs(clamped.X1 - t.Box.X1) <= deadband &&
                     MathF.Abs(clamped.Y1 - t.Box.Y1) <= deadband &&
                     MathF.Abs(clamped.X2 - t.Box.X2) <= deadband &&
                     MathF.Abs(clamped.Y2 - t.Box.Y2) <= deadband;
-                bool isOccludedShrink = isStaticScreen && !isSceneCut &&
+                bool overlapsTracked = bestIou > 0.05f || clamped.Iou(t.Box) > 0.05f;
+                bool isOccludedShrink = !isSceneCut && overlapsTracked &&
                     (clamped.Width < t.Box.Width * 0.85f || clamped.Height < t.Box.Height * 0.85f);
                 if (!withinDeadband && !isOccludedShrink)
                 {
-                    float alpha = isStaticScreen ? 0.45f : isSceneCut ? 1.0f : 0.85f;
+                    float alpha = isStaticScreen ? 0.45f : (isSceneCut || bestIou < 0.35f) ? 1.0f : 0.85f;
                     float cx = t.Box.CenterX * (1f - alpha) + clamped.CenterX * alpha;
                     float cy = t.Box.CenterY * (1f - alpha) + clamped.CenterY * alpha;
                     float w = t.Box.Width * (1f - alpha) + clamped.Width * alpha;
@@ -866,22 +874,41 @@ public sealed class ScreenScannerService : IDisposable
             }
             else
             {
-                _trackedBoxes.Add(new TrackedBox { Box = clamped, LastSeenMs = now });
+                _trackedBoxes.Add(new TrackedBox { Box = clamped, LastSeenMs = now, AssociatedFace = nearFace });
                 matched.Add(_trackedBoxes.Count - 1);
             }
         }
 
         for (int i = 0; i < _trackedBoxes.Count; i++)
         {
-            if (!matched.Contains(i) && isStaticScreen && !isSceneCut && oppositeFaces.Count == 0)
+            if (matched.Contains(i) || isSceneCut) continue;
+            var t = _trackedBoxes[i];
+            if (isStaticScreen && confidentOpposite.Count == 0)
             {
-                _trackedBoxes[i].LastSeenMs = now;
+                t.LastSeenMs = now;
+            }
+            else if (t.AssociatedFace is { } af)
+            {
+                var bestFace = matchingFaces
+                    .Where(f => MathF.Abs(f.Box.CenterX - af.CenterX) <= Math.Max(af.Width, f.Box.Width) * 1.25f &&
+                                MathF.Abs(f.Box.CenterY - af.CenterY) <= Math.Max(af.Height, f.Box.Height) * 1.25f)
+                    .OrderBy(f => MathF.Pow(f.Box.CenterX - af.CenterX, 2f) + MathF.Pow(f.Box.CenterY - af.CenterY, 2f))
+                    .FirstOrDefault();
+                if (bestFace != null)
+                {
+                    float dx = bestFace.Box.CenterX - af.CenterX;
+                    float dy = bestFace.Box.CenterY - af.CenterY;
+                    float w = t.Box.Width, h = t.Box.Height;
+                    float nx = Math.Clamp(t.Box.X1 + dx, vs.Left, Math.Max((float)vs.Left, vs.Right - w));
+                    float ny = Math.Clamp(t.Box.Y1 + dy, vs.Top, Math.Max((float)vs.Top, vs.Bottom - h));
+                    t.Box = new BoundingBox(nx, ny, Math.Min(vs.Right, nx + w), Math.Min(vs.Bottom, ny + h));
+                    t.AssociatedFace = bestFace.Box;
+                    t.LastSeenMs = now;
+                }
             }
         }
 
-        long holdTime = isStaticScreen ? 2200L
-            : (matchingFaces.Count > 0 || (_trackedBoxes.Count > 0 && blurFaces)) ? 850L
-            : 550L;
+        long holdTime = isStaticScreen ? 2400L : 1100L;
         _trackedBoxes.RemoveAll(t => now - t.LastSeenMs > holdTime);
         return _trackedBoxes.Select(t => t.Box).ToList();
     }
@@ -936,8 +963,7 @@ public sealed class ScreenScannerService : IDisposable
     private static bool IsSelfOrIgnoredProcess(string proc)
     {
         if (string.IsNullOrEmpty(proc)) return false;
-        return proc.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) ||
-               proc.Equals("savegaze", StringComparison.OrdinalIgnoreCase) ||
+        return ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(proc) ||
                proc is "lockapp" or "logonui" or "searchhost" or "shellexperiencehost" or "startmenuexperiencehost";
     }
 

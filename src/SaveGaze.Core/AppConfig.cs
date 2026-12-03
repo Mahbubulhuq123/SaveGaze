@@ -34,7 +34,7 @@ public sealed class AppConfig
     public bool BlockIncognito { get; set; } = true;
     public bool CrossBlockLockoutEnabled { get; set; } = true;
     public bool BlockSocialDistractions { get; set; } = false;
-    public bool TamperGuardEnabled { get; set; } = true;
+    public bool TamperGuardEnabled { get; set; } = false;
     public bool BlockHostsFile { get; set; } = true;
 
     // Updates

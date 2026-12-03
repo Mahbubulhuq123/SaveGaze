@@ -105,6 +105,7 @@ public static class NativeMessagingHost
                     hasPassword = !string.IsNullOrWhiteSpace(cfg.PasswordHash),
                     config = new
                     {
+                        uninstallProtection = cfg.TamperGuardEnabled,
                         standardBlocking = cfg.KeywordBlockerEnabled || cfg.WebsiteBlockerEnabled,
                         websiteBlocker = cfg.WebsiteBlockerEnabled,
                         keywordBlocker = cfg.KeywordBlockerEnabled,

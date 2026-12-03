@@ -152,6 +152,16 @@ public sealed class SaveGazeRulesTests
         }
         var fifth = ContentGuardRules.RecordCrossBlockEvent(ts, baseMs + 5000L);
         Assert.True(fifth.TriggeredLockout);
+
+        // Mobile v4.4 parity: Uninstall Protection gates toggle-off & list removals, while allowing updates
+        Assert.False(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: false));
+        Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: true));
+        Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: false, isDisablingUninstallProtection: true));
+        Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: true, isDisablingUninstallProtection: true));
+        Assert.True(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("SaveGaze-Setup-win-x64.exe"));
+        Assert.True(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("SaveGaze"));
+        Assert.False(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("chrome"));
+        Assert.False(new AppConfig().TamperGuardEnabled);
     }
 
     [Fact]

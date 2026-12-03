@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181751296,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.1.5/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.1.5/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.1.5: Mobile v4.2 parity — MobileCLIP2-S0 clothed kissing/bed detector (mobileclip_vision + dark contrast boost), Hybrid Community Timestamp Skip (CleanStream + Custom MCF + Windows MediaSession seek), visual-first WASAPI audio gate, endless video-player skip loop, and refined NudeNet/skin filters.",
-    "tagName":  "pc-v1.1.5",
-    "publishedAt":  "2026-12-03T14:56:43Z",
-    "versionName":  "1.1.5",
-    "versionCode":  10105,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.1.5/SaveGaze-Extension.zip"
+    "installerSize":  181760512,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.2.0: Mobile v4.4 parity — pill toggle switches, chip-based keyword/website/app \u0026 custom timestamp add/delete UI, Uninstall Protection gating (toggles \u0026 removals free when OFF, challenge-protected when ON), seamless in-app \u0026 external installer updates even while Uninstall Protection is active, and stabilized v4.3 blur tracking.",
+    "tagName":  "pc-v1.2.0",
+    "publishedAt":  "2026-12-03T18:20:14Z",
+    "versionName":  "1.2.0",
+    "versionCode":  10200,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-Extension.zip"
 }
