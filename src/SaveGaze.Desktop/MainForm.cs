@@ -264,6 +264,8 @@ public sealed class MainForm : Form
 
         tabs.TabPages.AddRange([tabHome, tabAi, tabIntimate, tabGuard, tabSecurity]);
         Controls.Add(tabs);
+        // Dock.Fill must precede Dock.Top in Z-order so header never covers the tab strip.
+        tabs.BringToFront();
     }
 
     private void BuildHomeTab(TabPage page)
@@ -1131,7 +1133,7 @@ public sealed class MainForm : Form
         TableLayoutPanel parent, int col, string title, Action<string> onAdd, Action<string> onRemove)
     {
         var card = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(10), Margin = new Padding(5) };
-        card.Controls.Add(new Label { Text = title, Dock = DockStyle.Top, Height = 26, Font = new Font("Segoe UI", 10f, FontStyle.Bold) });
+        var lblTitle = new Label { Text = title, Dock = DockStyle.Top, Height = 26, Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
 
         var inputRow = new Panel { Dock = DockStyle.Top, Height = 32 };
         var txt = new TextBox { Dock = DockStyle.Fill, BackColor = BgSlate, ForeColor = Color.White };
@@ -1141,7 +1143,6 @@ public sealed class MainForm : Form
         txt.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; btnAdd.PerformClick(); } };
         inputRow.Controls.Add(txt);
         inputRow.Controls.Add(btnAdd);
-        card.Controls.Add(inputRow);
 
         var lst = new ListBox { Dock = DockStyle.Fill, BackColor = BgSlate, ForeColor = Color.White, BorderStyle = BorderStyle.None };
         var btnDel = MakeButton("Remove (Challenge Required)", Color.FromArgb(51, 65, 85), new Size(100, 30));
@@ -1154,9 +1155,10 @@ public sealed class MainForm : Form
                 onRemove(item);
             }
         };
-        card.Controls.Add(btnDel);
         card.Controls.Add(lst);
-        lst.BringToFront();
+        card.Controls.Add(btnDel);
+        card.Controls.Add(inputRow);
+        card.Controls.Add(lblTitle);
         parent.Controls.Add(card, col, 0);
         return (txt, lst);
     }
