@@ -1,8 +1,8 @@
 {
-  "versionCode": 40300,
-  "versionName": "4.3",
-  "publishedAt": "2026-12-03T15:33:00Z",
-  "releaseNotes": "• Fix: Stabilized blur boxes on Facebook images and videos (filtered phantom SeekBar/zero-delta scroll noise, prevented opaque overlay self-occlusion shrinking/blinking, added face-anchored tracking during video playback, and kept portrait tiles active whenever blur boxes are shown).\n• Includes all v4.2 MobileCLIP protections and v4.0 Hybrid Community Timestamp Skip features.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.3/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110303902
+  "versionCode": 40400,
+  "versionName": "4.4",
+  "publishedAt": "2026-12-03T16:25:00Z",
+  "releaseNotes": "• New: Uninstall Protection now controls challenge gating across all toggles and lists — when OFF, all toggles can be turned off and timestamps/keywords/websites/apps removed freely; when ON, turning off any toggle or removing any timestamp/keyword/website/app requires the Master Password + 40s Challenge.\n• Fix: In-app APK updates (PackageInstaller & Install Unknown Apps) and ADB updates stay allowed seamlessly even while Uninstall Protection is ON.\n• Includes all v4.3 Facebook blur-box stability fixes.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.4/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110306826
 }
