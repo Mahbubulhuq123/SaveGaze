@@ -45,7 +45,8 @@ public sealed class ContextExitController
     public void TriggerIntimateAction(
         IntimateSignals signals,
         string? knownUrl = null,
-        Action? onResetAfterAction = null)
+        Action? onResetAfterAction = null,
+        bool hasActiveBrowserMedia = false)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (now - LastActionMs < 1400) return;
@@ -60,7 +61,7 @@ public sealed class ContextExitController
         }
 
         var cfg = _getConfig();
-        var mediaContext = IntimateExitRules.ClassifyDesktopContext(procName, title, knownUrl, isFullscreen);
+        var mediaContext = IntimateExitRules.ClassifyDesktopContext(procName, title, knownUrl, isFullscreen, hasActiveBrowserMedia);
         var action = IntimateExitRules.ChooseAction(mediaContext, cfg.IntimateActionMode, ConsecutiveSkipsOnSameVideo);
 
         string actionDetail = action switch

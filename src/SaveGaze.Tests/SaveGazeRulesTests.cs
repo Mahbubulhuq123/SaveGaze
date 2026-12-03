@@ -119,6 +119,16 @@ public sealed class SaveGazeRulesTests
         Assert.True(IntimateExitRules.IsSocialFeedBrowse("chrome", "Home - Facebook.com", null, false));
         Assert.False(IntimateExitRules.IsSocialFeedBrowse("chrome", "Reels - Facebook", "https://facebook.com/reel/123", false));
 
+        // Windowed browser streaming sites (MLSBD, MovieBox, NetMirror) & active HTML5 media playback
+        Assert.Equal(MediaAppContext.MovieSeriesPlayer, IntimateExitRules.ClassifyDesktopContext("brave", "Watch The Wolverine - MLSBD - Brave", null, false));
+        Assert.Equal(MediaAppContext.MovieSeriesPlayer, IntimateExitRules.ClassifyDesktopContext("chrome", "MovieBox - Free Movies - Google Chrome", null, false));
+        Assert.Equal(MediaAppContext.MovieSeriesPlayer, IntimateExitRules.ClassifyDesktopContext("msedge", "NetMirror - Watch Online - Edge", null, false));
+        Assert.Equal(MediaAppContext.MovieSeriesPlayer, IntimateExitRules.ClassifyDesktopContext("brave", "The Wolverine (2013) - Brave", null, false, hasActiveBrowserMedia: true));
+        Assert.Equal(MediaAppContext.BrowserOrGeneral, IntimateExitRules.ClassifyDesktopContext("brave", "The Wolverine (2013) - Brave", null, false, hasActiveBrowserMedia: false));
+        Assert.Equal(MediaAppContext.BrowserOrGeneral, IntimateExitRules.ClassifyDesktopContext("brave", "Home - Facebook - Brave", null, false, hasActiveBrowserMedia: true));
+        Assert.Equal(MediaAppContext.BrowserOrGeneral, IntimateExitRules.ClassifyDesktopContext("brave", "Spotify - Web Player - Brave", null, false, hasActiveBrowserMedia: true));
+        Assert.Equal(MediaAppContext.ReelsShort, IntimateExitRules.ClassifyDesktopContext("chrome", "YouTube Shorts - Funny", "https://youtube.com/shorts/abc", false, hasActiveBrowserMedia: true));
+
         var active = ContentGuardRules.BuildActiveDomains(["https://www.CustomSite.org/path"]);
         Assert.Equal("pornhub.com", ContentGuardRules.IsDomainBlocked("m.pornhub.com", active));
         Assert.Null(ContentGuardRules.IsDomainBlocked("notpornhub.com", active));

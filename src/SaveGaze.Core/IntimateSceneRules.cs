@@ -398,14 +398,29 @@ public static class IntimateExitRules
     private static readonly string[] MovieUrlOrTitleHints =
     [
         "youtube.com/watch", "youtu.be/", "stremio", "nuvio", "vlc media player",
-        "twitch.tv/", "dailymotion.com/video", "vimeo.com/", "plex", "jellyfin", "emby"
+        "twitch.tv/", "dailymotion.com/video", "vimeo.com/", "plex", "jellyfin", "emby",
+        "mlsbd", "moviebox", "netmirror", "netfree", "hdtoday", "fmovies",
+        "cineb", "sflix", "bflix", "soap2day", "moviesmod", "vegamovies", "hdhub4u", "123movies"
     ];
+
+    private static bool IsSocialOrAudioOnlyHint(string combined) =>
+        combined.Contains("facebook") ||
+        combined.Contains("instagram") ||
+        combined.Contains("reddit") ||
+        combined.Contains("x.com") ||
+        combined.Contains("twitter") ||
+        combined.Contains("threads.net") ||
+        combined.Contains("spotify") ||
+        combined.Contains("soundcloud") ||
+        combined.Contains("music.youtube") ||
+        combined.Contains("youtube music");
 
     public static MediaAppContext ClassifyDesktopContext(
         string processName,
         string windowTitle,
         string? urlText,
-        bool isFullscreenWindow)
+        bool isFullscreenWindow,
+        bool hasActiveBrowserMedia = false)
     {
         string proc = (processName ?? "").Trim().ToLowerInvariant();
         string title = (windowTitle ?? "").Trim().ToLowerInvariant();
@@ -429,7 +444,9 @@ public static class IntimateExitRules
                 return MediaAppContext.ReelsShort;
             }
 
-            if (isFullscreenWindow || MovieUrlOrTitleHints.Any(h => combined.Contains(h, StringComparison.OrdinalIgnoreCase)))
+            if (isFullscreenWindow ||
+                MovieUrlOrTitleHints.Any(h => combined.Contains(h, StringComparison.OrdinalIgnoreCase)) ||
+                (hasActiveBrowserMedia && !IsSocialOrAudioOnlyHint(combined)))
             {
                 return MediaAppContext.MovieSeriesPlayer;
             }

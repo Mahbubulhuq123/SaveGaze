@@ -10,7 +10,9 @@ public sealed record PlaybackSnapshot(
     string Subtitle,
     long PositionMs,
     long DurationMs,
-    bool IsPlaying
+    bool IsPlaying,
+    bool FromMediaSession = false,
+    bool MatchesProcess = false
 );
 
 public abstract record SkipLookupState
@@ -151,7 +153,7 @@ public static class WindowsMediaSessionBridge
         try
         {
             var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            var session = PickSession(mgr.GetSessions(), mgr.GetCurrentSession(), procName);
+            var (session, matchedProc) = PickSession(mgr.GetSessions(), mgr.GetCurrentSession(), procName);
             if (session == null) return FallbackFromWindowTitle(procName, windowTitle);
 
             var props = await session.TryGetMediaPropertiesAsync();
@@ -175,7 +177,15 @@ public static class WindowsMediaSessionBridge
             }
 
             if (string.IsNullOrWhiteSpace(title) && posMs < 0L) return null;
-            return new PlaybackSnapshot(session.SourceAppUserModelId ?? procName, title, subtitle, posMs, durationMs, isPlaying);
+            return new PlaybackSnapshot(
+                session.SourceAppUserModelId ?? procName,
+                title,
+                subtitle,
+                posMs,
+                durationMs,
+                isPlaying,
+                FromMediaSession: true,
+                MatchesProcess: matchedProc);
         }
         catch
         {
@@ -188,7 +198,7 @@ public static class WindowsMediaSessionBridge
         try
         {
             var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            var session = PickSession(mgr.GetSessions(), mgr.GetCurrentSession(), procName);
+            var (session, _) = PickSession(mgr.GetSessions(), mgr.GetCurrentSession(), procName);
             if (session == null) return false;
             long ticks = Math.Max(0L, targetPositionMs) * 10_000L;
             return await session.TryChangePlaybackPositionAsync(ticks);
@@ -199,23 +209,37 @@ public static class WindowsMediaSessionBridge
         }
     }
 
-    private static GlobalSystemMediaTransportControlsSession? PickSession(
+    private static bool SourceMatchesProcess(string? sourceId, string procName)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId) || string.IsNullOrWhiteSpace(procName)) return false;
+        if (sourceId.Contains(procName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (procName.Equals("msedge", StringComparison.OrdinalIgnoreCase))
+            return sourceId.Contains("edge", StringComparison.OrdinalIgnoreCase);
+        if (procName.Equals("firefox", StringComparison.OrdinalIgnoreCase))
+            return sourceId.Contains("mozilla", StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private static (GlobalSystemMediaTransportControlsSession? Session, bool MatchedProcess) PickSession(
         IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions,
         GlobalSystemMediaTransportControlsSession? current,
         string procName)
     {
-        if (sessions.Count == 0) return current;
-        var matching = sessions.Where(s =>
-            !string.IsNullOrEmpty(procName) &&
-            (s.SourceAppUserModelId ?? "").Contains(procName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (sessions.Count == 0)
+        {
+            return (current, current != null && SourceMatchesProcess(current.SourceAppUserModelId, procName));
+        }
+        var matching = sessions.Where(s => SourceMatchesProcess(s.SourceAppUserModelId, procName)).ToList();
         if (matching.Count > 0)
         {
-            return matching.FirstOrDefault(s =>
+            var picked = matching.FirstOrDefault(s =>
                        s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                    ?? matching[0];
+            return (picked, true);
         }
-        return current ?? sessions.FirstOrDefault(s =>
+        var fallback = current ?? sessions.FirstOrDefault(s =>
             s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+        return (fallback, false);
     }
 
     private static long ComputeLivePositionMs(

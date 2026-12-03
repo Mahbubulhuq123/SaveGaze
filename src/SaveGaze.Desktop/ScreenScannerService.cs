@@ -98,6 +98,7 @@ public sealed class ScreenScannerService : IDisposable
     private string _lastSkippedSegmentKey = "";
     private string? _lastPublishedSkipInfo;
     private volatile bool _hasTimestampMatchActive;
+    private volatile bool _lastBrowserHasActiveMedia;
 
     private sealed class TrackedBox
     {
@@ -224,7 +225,8 @@ public sealed class ScreenScannerService : IDisposable
                         Reason: $"Intimate Audio ({result.TopLabel})",
                         Confidence: result.Score,
                         IsKissOrBedCue: false),
-                    onResetAfterAction: ResetPostActionWindows);
+                    onResetAfterAction: ResetPostActionWindows,
+                    hasActiveBrowserMedia: _lastBrowserHasActiveMedia);
             }
         }
         else
@@ -318,10 +320,18 @@ public sealed class ScreenScannerService : IDisposable
                     continue;
                 }
 
-                bool jumpedByTimestamp = await TryHandleCommunityTimestampSkipAsync(cfg, hwnd, fgProc, fgTitle, isFullscreen);
+                PlaybackSnapshot? browserMediaSnap = ContentGuardLists.DesktopBrowserProcesses.Contains(fgProc)
+                    ? await WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(fgProc, fgTitle)
+                    : null;
+                bool hasActiveBrowserMedia = browserMediaSnap is { FromMediaSession: true, MatchesProcess: true, IsPlaying: true } &&
+                    (browserMediaSnap.DurationMs == 0L || browserMediaSnap.DurationMs >= 60_000L);
+                _lastBrowserHasActiveMedia = hasActiveBrowserMedia;
+
+                bool jumpedByTimestamp = await TryHandleCommunityTimestampSkipAsync(
+                    cfg, hwnd, fgProc, fgTitle, isFullscreen, browserMediaSnap, hasActiveBrowserMedia);
                 if (!jumpedByTimestamp)
                 {
-                    await PerformScanPassAsync(cfg, hwnd, fgProc, fgTitle, isFullscreen);
+                    await PerformScanPassAsync(cfg, hwnd, fgProc, fgTitle, isFullscreen, hasActiveBrowserMedia);
                 }
 
                 long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -355,7 +365,9 @@ public sealed class ScreenScannerService : IDisposable
         IntPtr hwnd,
         string procName,
         string windowTitle,
-        bool isFullscreen)
+        bool isFullscreen,
+        PlaybackSnapshot? preloadedSnap = null,
+        bool hasActiveBrowserMedia = false)
     {
         if (!cfg.ProtectionEnabled || !cfg.IntimateGuardEnabled || !cfg.CommunitySkipEnabled)
         {
@@ -368,7 +380,7 @@ public sealed class ScreenScannerService : IDisposable
             return false;
         }
 
-        var mediaCtx = IntimateExitRules.ClassifyDesktopContext(procName, windowTitle, null, isFullscreen);
+        var mediaCtx = IntimateExitRules.ClassifyDesktopContext(procName, windowTitle, null, isFullscreen, hasActiveBrowserMedia);
         if (mediaCtx != MediaAppContext.MovieSeriesPlayer &&
             IntimateExitRules.DetectDrmTarget(procName, windowTitle, null) == null)
         {
@@ -376,7 +388,7 @@ public sealed class ScreenScannerService : IDisposable
             return false;
         }
 
-        var snap = await WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(procName, windowTitle);
+        var snap = preloadedSnap ?? await WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(procName, windowTitle);
         if (snap == null || string.IsNullOrWhiteSpace(snap.Title))
         {
             PublishSkipInfo(null, activeMatch: false);
@@ -429,7 +441,7 @@ public sealed class ScreenScannerService : IDisposable
         _lastPublishedSkipInfo = info;
     }
 
-    private async Task PerformScanPassAsync(AppConfig cfg, IntPtr hwnd, string fgProc, string fgTitle, bool isFullscreen)
+    private async Task PerformScanPassAsync(AppConfig cfg, IntPtr hwnd, string fgProc, string fgTitle, bool isFullscreen, bool hasActiveBrowserMedia = false)
     {
         var vs = SystemInformation.VirtualScreen;
         if (vs.Width <= 0 || vs.Height <= 0) return;
@@ -451,7 +463,7 @@ public sealed class ScreenScannerService : IDisposable
 
         int[] sig = ComputeScreenSignature(sampler, localExcluded);
         var (isStatic, isSceneCut) = AnalyzeScreenChange(_lastSignature, sig);
-        var activeContext = IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen);
+        var activeContext = IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen, hasActiveBrowserMedia);
         bool isActiveVideoPlayback = activeContext == MediaAppContext.MovieSeriesPlayer;
         _lastScreenIsStatic = isStatic;
         if (!isStatic || isSceneCut)
@@ -717,7 +729,10 @@ public sealed class ScreenScannerService : IDisposable
                         DiagLog.Write($"TRIGGER {signals.Reason} conf={signals.Confidence:F3} instant={signals.Instant} proc={fgProc}");
                         _consecutiveIntimateHits = 0;
                         _cleanFramesSinceSkip = 0;
-                        _exitController.TriggerIntimateAction(signals, onResetAfterAction: ResetPostActionWindows);
+                        _exitController.TriggerIntimateAction(
+                            signals,
+                            onResetAfterAction: ResetPostActionWindows,
+                            hasActiveBrowserMedia: _lastBrowserHasActiveMedia);
                     }
                 }
             }
