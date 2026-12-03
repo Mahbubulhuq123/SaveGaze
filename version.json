@@ -1,8 +1,8 @@
 {
-  "versionCode": 40400,
-  "versionName": "4.4",
-  "publishedAt": "2026-12-03T16:25:00Z",
-  "releaseNotes": "• New: Uninstall Protection now controls challenge gating across all toggles and lists — when OFF, all toggles can be turned off and timestamps/keywords/websites/apps removed freely; when ON, turning off any toggle or removing any timestamp/keyword/website/app requires the Master Password + 40s Challenge.\n• Fix: In-app APK updates (PackageInstaller & Install Unknown Apps) and ADB updates stay allowed seamlessly even while Uninstall Protection is ON.\n• Includes all v4.3 Facebook blur-box stability fixes.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.4/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110306826
+  "versionCode": 40500,
+  "versionName": "4.5",
+  "publishedAt": "2026-12-03T19:00:00Z",
+  "releaseNotes": "• Fix: Enable Website Blocker (VPN) & Guard DNS Firewall Start buttons now work reliably (overlay detaches when idle so Android 12–15 no longer blocks VPN OK taps, SaveGazeVpnService exported with BIND_VPN_SERVICE, Samsung teardown retry & clear error messages).\n• Fix: Enable Admin Lock now opens the Device Admin activation screen properly (removed FLAG_ACTIVITY_NEW_TASK that caused Android to immediately close it, removed deprecated limit-password policy, and allowed Samsung One UI activation while Tamper Shield is active).\n• Includes all v4.4 uninstall protection toggle/list gating and update fixes.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.5/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110309438
 }
