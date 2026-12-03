@@ -117,16 +117,28 @@ public sealed class WindowGuardService : IDisposable
         if (hwnd == IntPtr.Zero || string.IsNullOrEmpty(title)) return;
         if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName)) return;
 
-        // 6. Registry editor tamper shield
+        // 6. Registry editor & Windows Uninstall/Task Scheduler tamper shield
         if ((cfg.BlockIncognito || cfg.TamperGuardEnabled) && procName == "regedit")
         {
             try
             {
                 NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
                 Process.GetProcessById((int)pid).Kill();
-                InstallerEngine.EnforceIncognitoPolicies();
+                if (cfg.BlockIncognito) InstallerEngine.EnforceIncognitoPolicies();
                 _overlay.ShowBlockBanner("Registry Access Blocked",
                     $"Registry Editor was closed to protect {BrandConfig.AppName} policies.");
+            }
+            catch { }
+            return;
+        }
+        if (cfg.TamperGuardEnabled && ContentGuardRules.IsWindowsUninstallTamperWindow(procName, title))
+        {
+            try
+            {
+                NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+                Process.GetProcessById((int)pid).Kill();
+                _overlay.ShowBlockBanner("Uninstall Protection Active",
+                    $"Closed '{title}' because Uninstall Protection is ON. Turn OFF Uninstall Protection in {BrandConfig.DesktopDisplayName} first.");
             }
             catch { }
             return;

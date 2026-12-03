@@ -9,8 +9,8 @@ public sealed class AppConfig
     public string PasswordHash { get; set; } = "";
     public string InstallDir { get; set; } = "";
 
-    // AI Screen Shield settings (SaveGaze v2.2 parity)
-    public bool ProtectionEnabled { get; set; } = true;
+    // AI Screen Shield settings (default OFF for new users; users enable what they want)
+    public bool ProtectionEnabled { get; set; } = false;
     public GenderFilter GenderFilter { get; set; } = GenderFilter.Both;
     public float Sensitivity { get; set; } = 0.25f;
     public int ScanIntervalMs { get; set; } = 320;
@@ -18,24 +18,24 @@ public sealed class AppConfig
     public int BlurOpacity { get; set; } = 100;
     public bool BlurFaces { get; set; } = false;
 
-    // Intimate Video, Scene & Audio Guard
-    public bool IntimateGuardEnabled { get; set; } = true;
-    public bool IntimateAudioEnabled { get; set; } = true;
-    public bool AutoMovieAudioEnabled { get; set; } = true;
+    // Intimate Video, Scene & Audio Guard (default OFF for new users)
+    public bool IntimateGuardEnabled { get; set; } = false;
+    public bool IntimateAudioEnabled { get; set; } = false;
+    public bool AutoMovieAudioEnabled { get; set; } = false;
     public IntimateActionMode IntimateActionMode { get; set; } = IntimateActionMode.SmartContext;
     public DrmAppPolicy DrmAppPolicy { get; set; } = DrmAppPolicy.WarnOnly;
-    public bool CommunitySkipEnabled { get; set; } = true;
+    public bool CommunitySkipEnabled { get; set; } = false;
     public List<CustomSkipEntry> CustomSkipEntries { get; set; } = [];
 
-    // ContentGuard Parity
-    public bool WebsiteBlockerEnabled { get; set; } = true;
-    public bool KeywordBlockerEnabled { get; set; } = true;
-    public bool AppBlockerEnabled { get; set; } = true;
-    public bool BlockIncognito { get; set; } = true;
-    public bool CrossBlockLockoutEnabled { get; set; } = true;
+    // ContentGuard Parity (default OFF for new users)
+    public bool WebsiteBlockerEnabled { get; set; } = false;
+    public bool KeywordBlockerEnabled { get; set; } = false;
+    public bool AppBlockerEnabled { get; set; } = false;
+    public bool BlockIncognito { get; set; } = false;
+    public bool CrossBlockLockoutEnabled { get; set; } = false;
     public bool BlockSocialDistractions { get; set; } = false;
     public bool TamperGuardEnabled { get; set; } = false;
-    public bool BlockHostsFile { get; set; } = true;
+    public bool BlockHostsFile { get; set; } = false;
 
     // Updates
     public bool AutoCheckUpdates { get; set; } = true;

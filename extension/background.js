@@ -7,9 +7,9 @@ const CROSS_BLOCK_LIMIT = 5;
 const CROSS_BLOCK_WINDOW_MS = 10 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {
-  standardBlocking: true,
-  blockIncognito: true,
-  crossBlockLimit: true,
+  standardBlocking: false,
+  blockIncognito: false,
+  crossBlockLimit: false,
   passwordHash: null,
   customKeywords: [],
   customWebsites: [],
@@ -86,8 +86,8 @@ async function getMergedSettings() {
       };
     }
   } catch {}
-  // Standalone (no desktop app): stay strict
-  return { settings: { ...DEFAULT_SETTINGS, ...settings }, nativeConnected: false, nativeHasPassword: false, uninstallProtection: true };
+  // Standalone (no desktop app): default OFF for fresh users (desktop config overrides when synced)
+  return { settings: { ...DEFAULT_SETTINGS, ...settings }, nativeConnected: false, nativeHasPassword: false, uninstallProtection: false };
 }
 
 async function syncSettingsToNative(settings) {

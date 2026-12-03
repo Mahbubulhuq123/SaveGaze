@@ -43,9 +43,13 @@ internal static class Program
         if (args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
         {
             var cfg = AppConfig.Load();
-            if (ContentGuardRules.RequiresProtectionChallenge(cfg.TamperGuardEnabled) &&
-                !VerificationDialogForm.VerifyProtectionChange($"Uninstall {BrandConfig.AppName}", cfg.PasswordHash, null, requireSentence: true))
+            if (!ContentGuardRules.CanUninstallApp(cfg.TamperGuardEnabled))
             {
+                MessageBox.Show(
+                    $"Uninstall Protection is ON. {BrandConfig.DesktopDisplayName} cannot be uninstalled while Uninstall Protection is active.\n\nTurn OFF 'Uninstall Protection' inside {BrandConfig.DesktopDisplayName} first (requires Commitment Challenge).",
+                    BrandConfig.DesktopDisplayName,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
                 return 1;
             }
             var (ok, log) = InstallerEngine.Uninstall(AppContext.BaseDirectory);

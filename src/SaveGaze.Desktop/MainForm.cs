@@ -195,6 +195,7 @@ public sealed class MainForm : Form
     private ToggleSwitch _tglAutoUpdates = null!;
     private Label _lblUpdateStatus = null!;
     private Button _btnCheckUpdates = null!;
+    private Button _btnUninstall = null!;
 
     private static readonly Color BgSlate = Color.FromArgb(15, 23, 42);
     private static readonly Color CardSlate = Color.FromArgb(30, 41, 59);
@@ -897,10 +898,10 @@ public sealed class MainForm : Form
         };
         cardUpd.Controls.Add(_lblUpdateStatus);
 
-        var btnUninstall = MakeButton($"Uninstall {BrandConfig.AppName}", Color.FromArgb(225, 29, 72), new Size(250, 36));
-        btnUninstall.Location = new Point(16, 146);
-        btnUninstall.Click += (_, _) => PromptUninstall();
-        cardUpd.Controls.Add(btnUninstall);
+        _btnUninstall = MakeButton($"Uninstall {BrandConfig.AppName}", Color.FromArgb(225, 29, 72), new Size(340, 36));
+        _btnUninstall.Location = new Point(16, 146);
+        _btnUninstall.Click += (_, _) => PromptUninstall();
+        cardUpd.Controls.Add(_btnUninstall);
 
         panel.Controls.Add(cardUpd);
         page.Controls.Add(panel);
@@ -1004,6 +1005,12 @@ public sealed class MainForm : Form
             string tamperSub = GetUninstallProtectionSubtitle(_config.TamperGuardEnabled);
             _lblTamperGuardSub.Text = tamperSub;
             _lblSecurityTamperSub.Text = tamperSub;
+            _btnUninstall.Text = _config.TamperGuardEnabled
+                ? $"Uninstall Blocked (Uninstall Protection ON)"
+                : $"Uninstall {BrandConfig.AppName}";
+            _btnUninstall.BackColor = _config.TamperGuardEnabled
+                ? Color.FromArgb(51, 65, 85)
+                : Color.FromArgb(225, 29, 72);
 
             RefreshListCards();
             _txtExtId.Text = _config.ExtensionId;
@@ -1530,24 +1537,43 @@ public sealed class MainForm : Form
         dlg.ShowDialog(this);
     }
 
+    private bool ConfirmEnableUninstallProtection()
+    {
+        var result = MessageBox.Show(
+            this,
+            "Turning ON Uninstall Protection locks SaveGaze PC against uninstallation and tampering.\n\n" +
+            "• SaveGaze PC cannot be uninstalled while Uninstall Protection is ON.\n" +
+            "• Turning OFF any protection toggle or removing custom timestamps, blocked keywords, websites, or apps will require your Master Password (if set) + the 40-second Commitment Challenge.\n" +
+            "• In-app and installer updates will still work normally.\n\n" +
+            "Are you sure you want to enable Uninstall Protection?",
+            "Are you sure?",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+        return result == DialogResult.Yes;
+    }
+
     private void PromptUninstall()
     {
-        if (_config.TamperGuardEnabled)
+        if (!ContentGuardRules.CanUninstallApp(_config.TamperGuardEnabled))
         {
-            if (!VerificationDialogForm.VerifyProtectionChange($"Uninstall {BrandConfig.AppName}", _config.PasswordHash, this))
-            {
-                return;
-            }
+            MessageBox.Show(
+                this,
+                $"Uninstall Protection is ON. {BrandConfig.DesktopDisplayName} cannot be uninstalled while Uninstall Protection is active.\n\n" +
+                "To uninstall, turn OFF 'Uninstall Protection' first (requires Master Password + Commitment Challenge).",
+                "Uninstall Blocked",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
         }
-        else
-        {
-            var ans = MessageBox.Show(
-                $"Uninstall {BrandConfig.DesktopDisplayName} and remove startup/browser integration?",
-                BrandConfig.DesktopDisplayName,
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (ans != DialogResult.Yes) return;
-        }
+
+        var ans = MessageBox.Show(
+            this,
+            $"Uninstall {BrandConfig.DesktopDisplayName} and remove startup/browser integration?",
+            BrandConfig.DesktopDisplayName,
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (ans != DialogResult.Yes) return;
 
         var (_, log) = InstallerEngine.Uninstall(AppContext.BaseDirectory);
         MessageBox.Show($"{BrandConfig.DesktopDisplayName} protections uninstalled:\n\n{log}",
@@ -1660,6 +1686,13 @@ public sealed class MainForm : Form
         sw.CheckedChanged += (_, _) =>
         {
             if (_isBindingUi) return;
+            if (isUninstallProtectionToggle && sw.Checked && !ConfirmEnableUninstallProtection())
+            {
+                _isBindingUi = true;
+                sw.Checked = false;
+                _isBindingUi = false;
+                return;
+            }
             if (!sw.Checked && !RunGatedIfProtected(challengeTitle, isUninstallProtectionToggle))
             {
                 _isBindingUi = true;

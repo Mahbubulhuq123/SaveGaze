@@ -153,15 +153,36 @@ public sealed class SaveGazeRulesTests
         var fifth = ContentGuardRules.RecordCrossBlockEvent(ts, baseMs + 5000L);
         Assert.True(fifth.TriggeredLockout);
 
-        // Mobile v4.4 parity: Uninstall Protection gates toggle-off & list removals, while allowing updates
+        // Mobile v4.6 parity: fresh installs default all protection toggles OFF, Uninstall Protection strictly blocks uninstall
+        var fresh = new AppConfig();
+        Assert.False(fresh.ProtectionEnabled);
+        Assert.False(fresh.BlurFaces);
+        Assert.False(fresh.IntimateGuardEnabled);
+        Assert.False(fresh.IntimateAudioEnabled);
+        Assert.False(fresh.AutoMovieAudioEnabled);
+        Assert.False(fresh.CommunitySkipEnabled);
+        Assert.False(fresh.WebsiteBlockerEnabled);
+        Assert.False(fresh.KeywordBlockerEnabled);
+        Assert.False(fresh.AppBlockerEnabled);
+        Assert.False(fresh.BlockIncognito);
+        Assert.False(fresh.CrossBlockLockoutEnabled);
+        Assert.False(fresh.BlockSocialDistractions);
+        Assert.False(fresh.TamperGuardEnabled);
+        Assert.False(fresh.BlockHostsFile);
+        Assert.True(fresh.AutoCheckUpdates);
+
         Assert.False(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: false));
         Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: true));
         Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: false, isDisablingUninstallProtection: true));
         Assert.True(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: true, isDisablingUninstallProtection: true));
+        Assert.True(ContentGuardRules.CanUninstallApp(uninstallProtectionEnabled: false));
+        Assert.False(ContentGuardRules.CanUninstallApp(uninstallProtectionEnabled: true));
         Assert.True(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("SaveGaze-Setup-win-x64.exe"));
         Assert.True(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("SaveGaze"));
         Assert.False(ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess("chrome"));
-        Assert.False(new AppConfig().TamperGuardEnabled);
+        Assert.True(ContentGuardRules.IsWindowsUninstallTamperWindow("mmc", "Task Scheduler"));
+        Assert.True(ContentGuardRules.IsWindowsUninstallTamperWindow("systemsettings", "Uninstall SaveGaze"));
+        Assert.False(ContentGuardRules.IsWindowsUninstallTamperWindow("SaveGaze-Setup-win-x64", "SaveGaze PC Setup"));
     }
 
     [Fact]

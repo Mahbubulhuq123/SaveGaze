@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181760512,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.2.0: Mobile v4.4 parity — pill toggle switches, chip-based keyword/website/app \u0026 custom timestamp add/delete UI, Uninstall Protection gating (toggles \u0026 removals free when OFF, challenge-protected when ON), seamless in-app \u0026 external installer updates even while Uninstall Protection is active, and stabilized v4.3 blur tracking.",
-    "tagName":  "pc-v1.2.0",
-    "publishedAt":  "2026-12-03T18:20:14Z",
-    "versionName":  "1.2.0",
-    "versionCode":  10200,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.0/SaveGaze-Extension.zip"
+    "installerSize":  181761536,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.2.1: Mobile v4.6 parity — all protection toggles \u0026 Uninstall Protection default OFF for new users, \u0027Are you sure?\u0027 confirmation before enabling Uninstall Protection, strict uninstall block while Uninstall Protection is ON (in-app \u0026 installer updates stay allowed).",
+    "tagName":  "pc-v1.2.1",
+    "publishedAt":  "2026-12-03T19:42:10Z",
+    "versionName":  "1.2.1",
+    "versionCode":  10201,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-Extension.zip"
 }

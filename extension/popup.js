@@ -6,9 +6,9 @@ document.getElementById("brand-version").textContent = "v" + BRAND.version;
 document.getElementById("brand-footer").textContent = BRAND.tagline;
 
 const defaultSettings = {
-  standardBlocking: true,
-  blockIncognito: true,
-  crossBlockLimit: true,
+  standardBlocking: false,
+  blockIncognito: false,
+  crossBlockLimit: false,
   passwordHash: null,
   customKeywords: [],
   customWebsites: [],
@@ -36,7 +36,7 @@ const nativeStatusEl = document.getElementById("native-status");
 
 let settings = {};
 let hasRemotePassword = false;
-let uninstallProtection = true;
+let uninstallProtection = false;
 let activeTimer = null;
 
 // Mobile v4.4 parity: challenge only when Uninstall Protection is ON

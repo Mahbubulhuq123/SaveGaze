@@ -245,11 +245,32 @@ public static class ContentGuardRules
         bool isDisablingUninstallProtection = false) =>
         isDisablingUninstallProtection || uninstallProtectionEnabled;
 
+    public static bool CanUninstallApp(bool uninstallProtectionEnabled) => !uninstallProtectionEnabled;
+
     public static bool IsSaveGazeSelfOrUpdaterProcess(string? processName)
     {
         if (string.IsNullOrWhiteSpace(processName)) return false;
         string p = processName.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
         return p.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) ||
                p.StartsWith("savegaze", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Detects Windows system tools/dialogs attempting to uninstall SaveGaze or delete its scheduled service
+    /// while Uninstall Protection is ON. Never flags SaveGaze-Setup update installers.
+    /// </summary>
+    public static bool IsWindowsUninstallTamperWindow(string? processName, string? windowTitle)
+    {
+        if (IsSaveGazeSelfOrUpdaterProcess(processName)) return false;
+        string proc = (processName ?? "").Trim().ToLowerInvariant();
+        string title = (windowTitle ?? "").Trim().ToLowerInvariant();
+        if (proc == "mmc" && title.Contains("task scheduler")) return true;
+        if ((proc is "systemsettings" or "applicationframehost" or "control" or "msiexec") &&
+            title.Contains(BrandConfig.AppName.ToLowerInvariant()) &&
+            (title.Contains("uninstall") || title.Contains("remove")))
+        {
+            return true;
+        }
+        return false;
     }
 }
