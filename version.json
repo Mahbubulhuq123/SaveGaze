@@ -1,8 +1,8 @@
 {
-  "versionCode": 40600,
-  "versionName": "4.6",
-  "publishedAt": "2026-12-03T19:28:00Z",
-  "releaseNotes": "• New: All protection toggles (Uninstall Protection, Master Protection, Website/Keyword/App Blockers, Auto-Lockout, Intimate Guard, Auto-Cast, Hybrid Skip) now start OFF by default for new users so they opt in freely.\n• New: Turning ON Uninstall Protection now asks for confirmation with an \"Are you sure?\" prompt before activating Device Admin lock & Tamper Shield.\n• Hardened: Once Uninstall Protection is ON, Samsung Accessibility (com.samsung.accessibility), Launcher uninstall dialogs, PackageInstaller uninstall prompts, and active Device Admin deactivation screens are blocked immediately while in-app & ADB updates stay allowed.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.6/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110311538
+  "versionCode": 40700,
+  "versionName": "4.7",
+  "publishedAt": "2026-12-03T20:12:00Z",
+  "releaseNotes": "• Fix: Uses Android 14+ takeScreenshotOfWindow() to capture clean video/Reel frames without SaveGaze's own black overlay boxes, eliminating self-occlusion flickering, gender flips, and stale ghost blur boxes.\n• Fix: Eliminates video/Reel blur lag & wrong blurs by syncing to Android's 333ms capture cadence, running fast single-pass inference on full-screen Reels (~3x faster, no headless half-tile crops), and tightening clothed-body false-positive skin gates.\n• Fix: Facebook & Instagram Reels kissing/intimate auto-skip now works reliably via right-edge action-rail Reel detection, face-centered portrait MobileCLIP crops, instant swipe-up on strong kissing Reels, and caption-safe swipe geometry.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.7/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110318006
 }
