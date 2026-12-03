@@ -1,8 +1,8 @@
 {
-  "versionCode": 40500,
-  "versionName": "4.5",
-  "publishedAt": "2026-12-03T19:00:00Z",
-  "releaseNotes": "• Fix: Enable Website Blocker (VPN) & Guard DNS Firewall Start buttons now work reliably (overlay detaches when idle so Android 12–15 no longer blocks VPN OK taps, SaveGazeVpnService exported with BIND_VPN_SERVICE, Samsung teardown retry & clear error messages).\n• Fix: Enable Admin Lock now opens the Device Admin activation screen properly (removed FLAG_ACTIVITY_NEW_TASK that caused Android to immediately close it, removed deprecated limit-password policy, and allowed Samsung One UI activation while Tamper Shield is active).\n• Includes all v4.4 uninstall protection toggle/list gating and update fixes.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.5/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110309438
+  "versionCode": 40600,
+  "versionName": "4.6",
+  "publishedAt": "2026-12-03T19:28:00Z",
+  "releaseNotes": "• New: All protection toggles (Uninstall Protection, Master Protection, Website/Keyword/App Blockers, Auto-Lockout, Intimate Guard, Auto-Cast, Hybrid Skip) now start OFF by default for new users so they opt in freely.\n• New: Turning ON Uninstall Protection now asks for confirmation with an \"Are you sure?\" prompt before activating Device Admin lock & Tamper Shield.\n• Hardened: Once Uninstall Protection is ON, Samsung Accessibility (com.samsung.accessibility), Launcher uninstall dialogs, PackageInstaller uninstall prompts, and active Device Admin deactivation screens are blocked immediately while in-app & ADB updates stay allowed.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.6/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110311538
 }
