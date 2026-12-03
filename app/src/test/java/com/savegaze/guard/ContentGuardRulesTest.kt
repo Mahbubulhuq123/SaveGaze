@@ -90,17 +90,54 @@ class ContentGuardRulesTest {
                 "Display Brightness Adaptive brightness"
             )
         )
-        // Must allow in-app APK update installer prompt while continuing to block uninstall
+        // Must allow in-app APK update installer prompts (even with "not be removed" wording) & Install Unknown Apps & ADB prompts
         assertFalse(
             ContentGuardRules.isTamperSettingsScreen(
                 "com.google.android.packageinstaller",
-                "SaveGaze Do you want to update this app?"
+                "SaveGaze Do you want to update this app? Your existing data will not be removed."
             )
         )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.samsung.android.packageinstaller",
+                "SaveGaze Installing update..."
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Install unknown apps SaveGaze Allow from this source"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.miui.securitycenter",
+                "Install via USB SaveGaze Install"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Activate device admin app? SaveGaze Prevents bypassing SaveGaze protection by uninstalling"
+            )
+        )
+        // Must still block uninstall / deactivate / accessibility tampering
         assertTrue(
             ContentGuardRules.isTamperSettingsScreen(
                 "com.google.android.packageinstaller",
                 "SaveGaze Do you want to uninstall this app?"
+            )
+        )
+        assertTrue(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.samsung.android.packageinstaller",
+                "SaveGaze Remove this app?"
+            )
+        )
+        assertTrue(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Device admin apps SaveGaze Deactivate"
             )
         )
     }

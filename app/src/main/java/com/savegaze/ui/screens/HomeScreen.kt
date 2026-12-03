@@ -161,20 +161,36 @@ fun HomeScreen(
     val health by SaveGazeAccessibilityService.healthFlow.collectAsState()
     val vpnRunning by SaveGazeVpnService.isRunningFlow.collectAsState()
     val masterHash by preferencesManager.masterPasswordHashFlow.collectAsState(initial = null)
+    val tamperEnabled by preferencesManager.tamperGuardEnabledFlow.collectAsState(initial = false)
     val recentBlocks by preferencesManager.recentBlockCountFlow.collectAsState(initial = 0)
     val totalBlocks by preferencesManager.totalBlockedCountFlow.collectAsState(initial = 0)
 
-    var pendingDisableProtection by remember { mutableStateOf(false) }
+    var pendingChallengeTitle by remember { mutableStateOf<String?>(null) }
+    var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    if (pendingDisableProtection) {
+    fun runGatedIfProtected(title: String, action: () -> Unit) {
+        if (tamperEnabled) {
+            pendingChallengeTitle = title
+            pendingChallengeAction = action
+        } else {
+            action()
+        }
+    }
+
+    pendingChallengeTitle?.let { title ->
         BlockPChallengeDialog(
-            actionTitle = "Pause SaveGaze Protection",
+            actionTitle = title,
             storedPasswordHash = masterHash,
             onSuccess = {
-                pendingDisableProtection = false
-                coroutineScope.launch { preferencesManager.setIsEnabled(false) }
+                pendingChallengeTitle = null
+                val act = pendingChallengeAction
+                pendingChallengeAction = null
+                act?.invoke()
             },
-            onDismiss = { pendingDisableProtection = false }
+            onDismiss = {
+                pendingChallengeTitle = null
+                pendingChallengeAction = null
+            }
         )
     }
 
@@ -498,7 +514,9 @@ fun HomeScreen(
                             checked = systemEnabled && masterEnabled == true,
                             onCheckedChange = { enabled ->
                                 if (!enabled) {
-                                    pendingDisableProtection = true
+                                    runGatedIfProtected("Pause SaveGaze Protection") {
+                                        coroutineScope.launch { preferencesManager.setIsEnabled(false) }
+                                    }
                                 } else {
                                     coroutineScope.launch {
                                         preferencesManager.setIsEnabled(true)
@@ -691,10 +709,12 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(6.dp))
                                 androidx.compose.material3.OutlinedButton(
                                     onClick = {
-                                        coroutineScope.launch {
-                                            preferencesManager.setIntimateAudioEnabled(false)
+                                        runGatedIfProtected("Turn Off Audio AI & Screen Cast") {
+                                            coroutineScope.launch {
+                                                preferencesManager.setIntimateAudioEnabled(false)
+                                            }
+                                            onStopAudioCast()
                                         }
-                                        onStopAudioCast()
                                     }
                                 ) {
                                     Text("Turn Off Screen Cast (Save Battery)")

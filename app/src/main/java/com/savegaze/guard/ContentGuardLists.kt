@@ -162,7 +162,8 @@ object ContentGuardLists {
         "com.miui.securitycenter",
         "com.samsung.android.lool",
         "com.google.android.packageinstaller",
-        "com.android.packageinstaller"
+        "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller"
     )
 
     val DRM_PROTECTED_PACKAGES: Set<String> = setOf(

@@ -188,6 +188,15 @@ fun SettingsScreen(
     var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var howItWorksExpanded by remember { mutableStateOf(false) }
 
+    fun runGatedIfProtected(title: String, action: () -> Unit) {
+        if (tamperEnabled) {
+            pendingChallengeTitle = title
+            pendingChallengeAction = action
+        } else {
+            action()
+        }
+    }
+
     if (showAddTimestampDialog) {
         val parsedSegments = remember(customRangesInput) {
             CommunitySkipRules.parseCustomTimestampsInput(customRangesInput)
@@ -378,8 +387,7 @@ fun SettingsScreen(
                         value = blurFaces,
                         onValueChange = { checked ->
                             if (!checked) {
-                                pendingChallengeTitle = "Disable Face Blurring"
-                                pendingChallengeAction = {
+                                runGatedIfProtected("Disable Face Blurring") {
                                     coroutineScope.launch { preferencesManager.setBlurFaces(false) }
                                 }
                             } else {
@@ -454,8 +462,7 @@ fun SettingsScreen(
                             value = intimateGuardEnabled,
                             onValueChange = { wantOn ->
                                 if (!wantOn) {
-                                    pendingChallengeTitle = "Disable Intimate Video Guard"
-                                    pendingChallengeAction = {
+                                    runGatedIfProtected("Disable Intimate Video Guard") {
                                         coroutineScope.launch { preferencesManager.setIntimateGuardEnabled(false) }
                                     }
                                 } else {
@@ -492,8 +499,7 @@ fun SettingsScreen(
                             value = autoMovieCastEnabled,
                             onValueChange = { wantOn ->
                                 if (!wantOn) {
-                                    pendingChallengeTitle = "Disable Auto Movie/Video Cast"
-                                    pendingChallengeAction = {
+                                    runGatedIfProtected("Disable Auto Movie/Video Cast") {
                                         coroutineScope.launch { preferencesManager.setAutoMovieAudioCastEnabled(false) }
                                     }
                                 } else {
@@ -530,8 +536,10 @@ fun SettingsScreen(
                             value = intimateAudioEnabled,
                             onValueChange = { wantOn ->
                                 if (!wantOn) {
-                                    coroutineScope.launch { preferencesManager.setIntimateAudioEnabled(false) }
-                                    com.savegaze.service.SaveGazeAccessibilityService.stopScreenCastIfOptional()
+                                    runGatedIfProtected("Disable Playback Audio AI") {
+                                        coroutineScope.launch { preferencesManager.setIntimateAudioEnabled(false) }
+                                        com.savegaze.service.SaveGazeAccessibilityService.stopScreenCastIfOptional()
+                                    }
                                 } else {
                                     coroutineScope.launch { preferencesManager.setIntimateAudioEnabled(true) }
                                     if (!hasAudioPermission || !hasMediaProjection) {
@@ -575,13 +583,12 @@ fun SettingsScreen(
                         .toggleable(
                             value = communitySkipEnabled,
                             onValueChange = { wantOn ->
-                                if (!wantOn && !masterHash.isNullOrBlank()) {
-                                    pendingChallengeTitle = "Disable Hybrid Timestamp Skip"
-                                    pendingChallengeAction = {
+                                if (!wantOn) {
+                                    runGatedIfProtected("Disable Hybrid Timestamp Skip") {
                                         coroutineScope.launch { preferencesManager.setCommunitySkipEnabled(false) }
                                     }
                                 } else {
-                                    coroutineScope.launch { preferencesManager.setCommunitySkipEnabled(wantOn) }
+                                    coroutineScope.launch { preferencesManager.setCommunitySkipEnabled(true) }
                                 }
                             },
                             role = Role.Switch
@@ -672,7 +679,9 @@ fun SettingsScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        coroutineScope.launch { preferencesManager.removeCustomSkipEntry(entry.key) }
+                                        runGatedIfProtected("Remove Timestamp (${entry.displayTitle})") {
+                                            coroutineScope.launch { preferencesManager.removeCustomSkipEntry(entry.key) }
+                                        }
                                     }
                                 ) {
                                     Icon(
@@ -729,8 +738,7 @@ fun SettingsScreen(
                         selected = drmAppPolicy == policy,
                         onClick = {
                             if (drmAppPolicy == DrmAppPolicy.AUTO_BLOCK && policy != DrmAppPolicy.AUTO_BLOCK) {
-                                pendingChallengeTitle = "Relax DRM App Policy"
-                                pendingChallengeAction = {
+                                runGatedIfProtected("Relax DRM App Policy") {
                                     coroutineScope.launch { preferencesManager.setDrmAppPolicy(policy) }
                                 }
                             } else {
@@ -820,9 +828,9 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (tamperEnabled)
-                            "Active: blocks uninstalling SaveGaze, Force Stop, and disabling Accessibility/Admin. Persists across app updates."
+                            "Active: requires challenge to turn OFF protection toggles or remove timestamps/keywords/websites, and blocks uninstall/Force Stop. In-app & ADB updates stay allowed."
                         else
-                            "Off by default after fresh install. Turn ON to block casual uninstallation & tampering.",
+                            "Off: protection toggles & lists can be turned off or removed freely. Turn ON to protect toggles, lists, and block casual uninstallation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -878,11 +886,10 @@ fun SettingsScreen(
                     value = sensitivity,
                     onValueChange = { sensitivity = it },
                     onValueChangeFinished = {
-                        if (sensitivity > sensitivityPreference && !masterHash.isNullOrBlank()) {
+                        if (sensitivity > sensitivityPreference && tamperEnabled) {
                             val target = sensitivity
                             sensitivity = sensitivityPreference
-                            pendingChallengeTitle = "Loosen Detection Sensitivity"
-                            pendingChallengeAction = {
+                            runGatedIfProtected("Loosen Detection Sensitivity") {
                                 sensitivity = target
                                 coroutineScope.launch { preferencesManager.setSensitivity(target) }
                             }
@@ -1397,7 +1404,13 @@ fun SettingsScreen(
                         .toggleable(
                             value = autoCheckUpdates,
                             onValueChange = { enabled ->
-                                coroutineScope.launch { preferencesManager.setAutoCheckUpdates(enabled) }
+                                if (!enabled) {
+                                    runGatedIfProtected("Disable Auto-Check Updates") {
+                                        coroutineScope.launch { preferencesManager.setAutoCheckUpdates(false) }
+                                    }
+                                } else {
+                                    coroutineScope.launch { preferencesManager.setAutoCheckUpdates(true) }
+                                }
                             },
                             role = Role.Switch
                         )
@@ -1418,9 +1431,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = autoCheckUpdates,
-                        onCheckedChange = { enabled ->
-                            coroutineScope.launch { preferencesManager.setAutoCheckUpdates(enabled) }
-                        }
+                        onCheckedChange = null
                     )
                 }
 

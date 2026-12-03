@@ -207,16 +207,42 @@ object ContentGuardRules {
     fun isTamperSettingsScreen(packageName: String, visibleText: String): Boolean {
         if (packageName !in ContentGuardLists.SETTINGS_PACKAGES) return false
         val lower = visibleText.lowercase()
-        val mentionsApp = lower.contains("savegaze")
-        if (!mentionsApp) return false
-        val dangerSignals = listOf(
-            "uninstall", "force stop", "deactivate", "device admin", "turn off",
-            "accessibility", "vpn", "disconnect", "remove", "clear data", "clear storage"
+        if (!lower.contains("savegaze")) return false
+
+        // PackageInstaller: allow APK install / update / ADB install prompts (even if wording contains "not be removed"),
+        // while strictly blocking uninstall dialogs.
+        if (packageName.contains("packageinstaller")) {
+            return lower.contains("uninstall") ||
+                lower.contains("remove this app") ||
+                lower.contains("remove app") ||
+                lower.contains("delete this app")
+        }
+
+        // Allow activating Device Admin when user enables Uninstall Protection (block only deactivation)
+        val isActivatingAdmin = (lower.contains("activate this device admin") || lower.contains("activate device admin")) &&
+            !lower.contains("deactivate")
+        if (isActivatingAdmin) return false
+
+        val hardDangerSignals = listOf(
+            "uninstall", "force stop", "deactivate", "device admin",
+            "accessibility", "vpn", "disconnect", "clear data", "clear storage"
         )
-        // Allow genuine in-app APK update prompts from PackageInstaller without blocking
-        val looksLikeUpdateInstall = (lower.contains("update") || lower.contains("install an update")) &&
-            dangerSignals.none { lower.contains(it) }
-        if (looksLikeUpdateInstall) return false
-        return dangerSignals.any { lower.contains(it) }
+        // Allow Settings -> "Install unknown apps" ("Allow from this source") needed for in-app updates
+        val isUnknownSourcesScreen = lower.contains("unknown apps") ||
+            lower.contains("allow from this source") ||
+            lower.contains("install unknown")
+        if (isUnknownSourcesScreen && hardDangerSignals.none { lower.contains(it) }) {
+            return false
+        }
+
+        // Allow OEM install/update prompts (e.g., USB/ADB install dialogs) when no tamper actions are present
+        val isInstallOrUpdatePrompt = (lower.contains("update") || lower.contains("install")) &&
+            hardDangerSignals.none { lower.contains(it) } &&
+            !lower.contains("remove this app")
+        if (isInstallOrUpdatePrompt) return false
+
+        return hardDangerSignals.any { lower.contains(it) } ||
+            lower.contains("turn off") ||
+            lower.contains("remove")
     }
 }

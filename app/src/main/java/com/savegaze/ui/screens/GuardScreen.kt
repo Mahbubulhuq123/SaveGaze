@@ -122,6 +122,14 @@ fun GuardScreen(
         challengeAction = action
     }
 
+    fun runGatedIfProtected(title: String, action: () -> Unit) {
+        if (tamperEnabled) {
+            requireChallenge(title, action)
+        } else {
+            action()
+        }
+    }
+
     challengeTitle?.let { title ->
         BlockPChallengeDialog(
             actionTitle = title,
@@ -149,8 +157,8 @@ fun GuardScreen(
             currentlyBlocked = blockedApps,
             onToggleApp = { pkg, currentlyAdded ->
                 if (currentlyAdded) {
-                    showAppPicker = false
-                    requireChallenge("Unblock App ($pkg)") {
+                    if (tamperEnabled) showAppPicker = false
+                    runGatedIfProtected("Unblock App ($pkg)") {
                         scope.launch { preferencesManager.removeBlockedApp(pkg) }
                     }
                 } else {
@@ -210,7 +218,7 @@ fun GuardScreen(
                     Button(
                         onClick = {
                             if (vpnRunning) {
-                                requireChallenge("Stop DNS Firewall") { onStopVpn() }
+                                runGatedIfProtected("Stop DNS Firewall") { onStopVpn() }
                             } else {
                                 onRequestVpnStart()
                             }
@@ -243,7 +251,7 @@ fun GuardScreen(
                     checked = websiteEnabled,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
-                            requireChallenge("Disable Website Blocker") {
+                            runGatedIfProtected("Disable Website Blocker") {
                                 scope.launch { preferencesManager.setWebsiteBlockerEnabled(false) }
                             }
                         } else {
@@ -259,7 +267,7 @@ fun GuardScreen(
                     checked = keywordEnabled,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
-                            requireChallenge("Disable Keyword Blocker") {
+                            runGatedIfProtected("Disable Keyword Blocker") {
                                 scope.launch { preferencesManager.setKeywordBlockerEnabled(false) }
                             }
                         } else {
@@ -275,7 +283,7 @@ fun GuardScreen(
                     checked = appEnabled,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
-                            requireChallenge("Disable App Blocker") {
+                            runGatedIfProtected("Disable App Blocker") {
                                 scope.launch { preferencesManager.setAppBlockerEnabled(false) }
                             }
                         } else {
@@ -291,7 +299,7 @@ fun GuardScreen(
                     checked = lockoutEnabled,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
-                            requireChallenge("Disable Auto-Lockout") {
+                            runGatedIfProtected("Disable Auto-Lockout") {
                                 scope.launch { preferencesManager.setCrossBlockLockoutEnabled(false) }
                             }
                         } else {
@@ -307,7 +315,7 @@ fun GuardScreen(
                     checked = socialBlocked,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
-                            requireChallenge("Unblock Social Sites") {
+                            runGatedIfProtected("Unblock Social Sites") {
                                 scope.launch { preferencesManager.setBlockSocialDistractions(false) }
                             }
                         } else {
@@ -319,7 +327,7 @@ fun GuardScreen(
 
                 GuardToggleRow(
                     title = "Uninstall & Settings Tamper Shield",
-                    subtitle = "Off on fresh install. When ON, blocks uninstall, Force Stop & disabling Accessibility/Admin (persists across updates)",
+                    subtitle = "When ON, requires challenge to turn OFF toggles or remove timestamps/keywords/websites, and blocks uninstall/Force Stop (in-app & ADB updates stay allowed)",
                     checked = tamperEnabled,
                     onCheckedChange = { wantOn ->
                         if (!wantOn) {
@@ -485,7 +493,7 @@ fun GuardScreen(
                 }
             },
             onRemove = { item ->
-                requireChallenge("Remove Keyword ($item)") {
+                runGatedIfProtected("Remove Keyword ($item)") {
                     scope.launch { preferencesManager.removeCustomKeyword(item) }
                 }
             }
@@ -508,7 +516,7 @@ fun GuardScreen(
                 }
             },
             onRemove = { item ->
-                requireChallenge("Unblock Website ($item)") {
+                runGatedIfProtected("Unblock Website ($item)") {
                     scope.launch { preferencesManager.removeCustomWebsite(item) }
                 }
             }
@@ -547,7 +555,7 @@ fun GuardScreen(
                         blockedApps.sorted().forEach { pkg ->
                             AssistChip(
                                 onClick = {
-                                    requireChallenge("Unblock App ($pkg)") {
+                                    runGatedIfProtected("Unblock App ($pkg)") {
                                         scope.launch { preferencesManager.removeBlockedApp(pkg) }
                                     }
                                 },
