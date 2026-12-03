@@ -8,6 +8,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -97,6 +98,12 @@ class MainActivity : ComponentActivity() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             SaveGazeVpnService.start(applicationContext)
+        } else {
+            Toast.makeText(
+                this,
+                "VPN permission was not granted. Disable any other Always-on VPN in Settings > VPN and try again.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -108,9 +115,27 @@ class MainActivity : ComponentActivity() {
     }
 
     fun requestStartVpnBlocker() {
-        val prepareIntent = VpnService.prepare(this)
+        SaveGazeAccessibilityService.clearBlurForSystemPrompt()
+        val prepareIntent = try {
+            VpnService.prepare(this)
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "VPN could not be prepared: ${e.message ?: "check Settings > VPN"}",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (prepareIntent != null) {
-            vpnPermissionLauncher.launch(prepareIntent)
+            try {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this,
+                    "Could not open VPN permission dialog: ${e.message ?: "check Settings > VPN"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         } else {
             SaveGazeVpnService.start(applicationContext)
         }

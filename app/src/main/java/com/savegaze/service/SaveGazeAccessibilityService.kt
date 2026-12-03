@@ -339,6 +339,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             instance?.overlayManager?.hideLockoutOverlay()
         }
 
+        fun clearBlurForSystemPrompt() {
+            instance?.overlayManager?.clearBlurRegionsNow()
+        }
+
         fun stopScreenCastIfOptional() {
             mediaProjectionData = null
             mediaProjectionResultCode = 0
@@ -1481,7 +1485,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 didScroll = didScrollRecently && !screenChange.isStatic
             )
 
-            if (preferencesManager?.getIsEnabled() != true) {
+            if (preferencesManager?.getIsEnabled() != true || isIdleOrSystemPackage(lastForegroundPackage)) {
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = currentSignature

@@ -1,8 +1,13 @@
 package com.savegaze.guard
 
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
+import com.savegaze.service.SaveGazeAccessibilityService
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -309,22 +314,59 @@ private fun CanvasSentenceBox(sentence: String) {
 }
 
 object DeviceAdminHelper {
+    private const val REQUEST_CODE_ADD_ADMIN = 9042
+
     fun isActive(context: Context): Boolean {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
         return dpm.isAdminActive(SaveGazeDeviceAdminReceiver.componentName(context))
     }
 
     fun requestEnable(context: Context) {
-        if (isActive(context)) return
+        if (isActive(context)) {
+            Toast.makeText(context, "Device Admin is already active", Toast.LENGTH_SHORT).show()
+            return
+        }
+        SaveGazeAccessibilityService.clearBlurForSystemPrompt()
         val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, SaveGazeDeviceAdminReceiver.componentName(context))
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Prevents bypassing SaveGaze protection by uninstalling the app."
+                "Keeps SaveGaze content protection active on this device."
             )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        val activity = context.findActivity()
+        try {
+            if (activity != null) {
+                // DeviceAdminAdd immediately calls finish() if FLAG_ACTIVITY_NEW_TASK is set and verifies callingPackage.
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent, REQUEST_CODE_ADD_ADMIN)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val fallback = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (activity ?: context).startActivity(fallback)
+            Toast.makeText(
+                context,
+                "Open Device admin apps and enable SaveGaze (allow Restricted Settings in App Info if greyed out)",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
+            Toast.makeText(
+                context,
+                "Could not open Device Admin screen. Enable SaveGaze in Settings > Security > Device admin apps.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 
     fun disable(context: Context) {

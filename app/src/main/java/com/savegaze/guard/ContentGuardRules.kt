@@ -219,8 +219,11 @@ object ContentGuardRules {
         }
 
         // Allow activating Device Admin when user enables Uninstall Protection (block only deactivation)
-        val isActivatingAdmin = (lower.contains("activate this device admin") || lower.contains("activate device admin")) &&
-            !lower.contains("deactivate")
+        val isActivatingAdmin = lower.contains("activate") &&
+            !lower.contains("deactivate") &&
+            (lower.contains("admin") || lower.contains("device policy")) &&
+            !lower.contains("force stop") &&
+            !lower.contains("uninstall")
         if (isActivatingAdmin) return false
 
         val hardDangerSignals = listOf(

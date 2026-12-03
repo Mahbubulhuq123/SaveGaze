@@ -13,8 +13,11 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.savegaze.MainActivity
 import com.savegaze.R
@@ -70,10 +73,26 @@ class SaveGazeVpnService : VpnService() {
             val intent = Intent(context, SaveGazeVpnService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "startForegroundService failed; trying startService", e)
+                try {
+                    context.startService(intent)
+                } catch (e2: Exception) {
+                    Log.e(TAG, "Failed to start SaveGazeVpnService", e2)
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(
+                            context.applicationContext,
+                            "Could not start VPN firewall: ${e2.message ?: "blocked by system"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             }
         }
 
@@ -218,8 +237,12 @@ class SaveGazeVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
-        underlyingPhysicalNetwork?.let { physicalNet ->
-            builder.setUnderlyingNetworks(arrayOf(physicalNet))
+        try {
+            underlyingPhysicalNetwork?.let { physicalNet ->
+                builder.setUnderlyingNetworks(arrayOf(physicalNet))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "setUnderlyingNetworks failed", e)
         }
 
         try {
@@ -228,9 +251,31 @@ class SaveGazeVpnService : VpnService() {
             Log.w(TAG, "addDisallowedApplication failed", e)
         }
 
-        tunInterface = builder.establish()
+        tunInterface = try {
+            builder.establish()
+        } catch (e: Exception) {
+            Log.e(TAG, "builder.establish() threw", e)
+            null
+        }
         if (tunInterface == null) {
-            Log.e(TAG, "VpnService permission missing; cannot establish TUN")
+            // Brief retry for Samsung VPN teardown race when switching from another VPN
+            try {
+                Thread.sleep(250)
+                tunInterface = builder.establish()
+            } catch (e: Exception) {
+                Log.e(TAG, "builder.establish() retry threw", e)
+            }
+        }
+        if (tunInterface == null) {
+            Log.e(TAG, "VpnService permission missing or blocked; cannot establish TUN")
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(
+                    applicationContext,
+                    "Could not start VPN firewall. Disable any other Always-on VPN in Settings > VPN and try again.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }

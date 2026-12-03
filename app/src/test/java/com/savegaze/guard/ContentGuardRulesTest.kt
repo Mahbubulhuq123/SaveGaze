@@ -118,9 +118,16 @@ class ContentGuardRulesTest {
         assertFalse(
             ContentGuardRules.isTamperSettingsScreen(
                 "com.android.settings",
-                "Activate device admin app? SaveGaze Prevents bypassing SaveGaze protection by uninstalling"
+                "Activate device admin app? SaveGaze Keeps SaveGaze content protection active"
             )
         )
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Device admin app SaveGaze Activate Cancel Keeps SaveGaze content protection active on this device."
+            )
+        )
+        assertTrue("com.android.vpndialogs" in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES)
         // Must still block uninstall / deactivate / accessibility tampering
         assertTrue(
             ContentGuardRules.isTamperSettingsScreen(

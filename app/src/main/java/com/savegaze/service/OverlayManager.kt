@@ -48,7 +48,32 @@ class OverlayManager(private val context: Context) {
     @Volatile
     private var showing = false
 
+    @Volatile
+    private var windowAttached = false
+
     private var onVisibilityChanged: ((Boolean) -> Unit)? = null
+
+    private fun attachOverlayWindow() {
+        if (windowAttached) return
+        try {
+            windowManager.addView(overlayView, layoutParams)
+            windowAttached = true
+        } catch (_: IllegalStateException) {
+            // Re-attach cleanly if a previous view reference lingered on an OEM WindowManager
+            runCatching { windowManager.removeViewImmediate(overlayView) }
+            windowManager.addView(overlayView, layoutParams)
+            windowAttached = true
+        }
+    }
+
+    private fun detachOverlayWindow() {
+        if (!windowAttached) return
+        try {
+            windowManager.removeViewImmediate(overlayView)
+        } catch (_: Exception) {
+        }
+        windowAttached = false
+    }
 
     private val layoutParams: WindowManager.LayoutParams =
         WindowManager.LayoutParams(
@@ -76,11 +101,17 @@ class OverlayManager(private val context: Context) {
         mainHandler.post {
             if (showing) return@post
             try {
-                windowManager.addView(overlayView, layoutParams)
+                // Verify WindowManager accepts TYPE_ACCESSIBILITY_OVERLAY, then detach when idle
+                // so Android 12+ sensitive system prompts (VPN, Device Admin, PackageInstaller) are never tapjack-blocked.
+                attachOverlayWindow()
+                if (!overlayView.hasRegions()) {
+                    detachOverlayWindow()
+                }
                 showing = true
                 onVisibilityChanged?.invoke(true)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to add the protection overlay", e)
+                detachOverlayWindow()
                 showing = false
                 onVisibilityChanged?.invoke(false)
             }
@@ -89,11 +120,8 @@ class OverlayManager(private val context: Context) {
 
     fun hideOverlay() {
         mainHandler.post {
+            detachOverlayWindow()
             if (showing) {
-                try {
-                    windowManager.removeView(overlayView)
-                } catch (_: IllegalArgumentException) {
-                }
                 showing = false
                 onVisibilityChanged?.invoke(false)
             }
@@ -103,8 +131,18 @@ class OverlayManager(private val context: Context) {
     fun updateBlurRegions(regions: List<BoundingBox>, faces: List<BoundingBox> = emptyList()) {
         mainHandler.post {
             overlayView.setRegions(regions, faces)
-            if (regions.isNotEmpty() && !showing) {
-                showOverlay()
+            if (regions.isNotEmpty()) {
+                try {
+                    attachOverlayWindow()
+                    if (!showing) {
+                        showing = true
+                        onVisibilityChanged?.invoke(true)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to attach blur overlay", e)
+                }
+            } else {
+                detachOverlayWindow()
             }
         }
     }
@@ -124,6 +162,19 @@ class OverlayManager(private val context: Context) {
     fun clearBlurRegions() {
         mainHandler.post {
             overlayView.setRegions(emptyList(), emptyList())
+            detachOverlayWindow()
+        }
+    }
+
+    fun clearBlurRegionsNow() {
+        val clearAction = {
+            overlayView.setRegions(emptyList(), emptyList())
+            detachOverlayWindow()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            clearAction()
+        } else {
+            mainHandler.post(clearAction)
         }
     }
 
@@ -427,6 +478,8 @@ class OverlayManager(private val context: Context) {
                 }
             }
         }
+
+        fun hasRegions(): Boolean = regions.isNotEmpty()
 
         fun setRegions(newRegions: List<BoundingBox>, newFaces: List<BoundingBox> = emptyList()) {
             if (regions == newRegions && faces == newFaces) return

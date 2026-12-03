@@ -154,7 +154,8 @@ object ContentGuardLists {
         "com.huawei.android.launcher", "com.miui.home", "com.oppo.launcher",
         "com.android.dialer", "com.samsung.android.dialer", "com.google.android.dialer",
         "com.android.contacts", "com.samsung.android.app.contacts",
-        "com.google.android.inputmethod.latin", "com.samsung.android.honeyboard"
+        "com.google.android.inputmethod.latin", "com.samsung.android.honeyboard",
+        "com.android.vpndialogs"
     )
 
     val SETTINGS_PACKAGES: Set<String> = setOf(
