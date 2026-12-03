@@ -11,15 +11,15 @@ public static class BrandConfig
     public const string Subtitle = "On-Device AI Screen Shield & Content Guard";
     public const string ArabicTag = "حفظ البصر";
 
-    public const string AppVersion = "1.1.4";
-    public const int AppVersionCode = 10104;
+    public const string AppVersion = "1.1.5";
+    public const int AppVersionCode = 10105;
 
     // GitHub repository & PC release feed (isolated from Android v* releases via pc-v* tag prefix)
     public const string GitHubOwner = "Mahbubulhuq123";
     public const string GitHubRepo = "SaveGaze";
     public const string PcReleaseTagPrefix = "pc-v";
     public const string PcBranch = "pc-version";
-    public const string GitHubReleasesApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=20";
+    public const string GitHubReleasesApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=50";
     public const string FallbackVersionUrl = $"https://raw.githubusercontent.com/{GitHubOwner}/{GitHubRepo}/{PcBranch}/pc-version.json";
 
     // Windows OS identifiers

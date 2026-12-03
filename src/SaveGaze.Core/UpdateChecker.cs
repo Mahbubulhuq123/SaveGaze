@@ -70,6 +70,7 @@ public static class UpdateChecker
         using var doc = JsonDocument.Parse(releasesJson);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
 
+        PcUpdateInfo? best = null;
         foreach (var rel in doc.RootElement.EnumerateArray())
         {
             if (rel.TryGetProperty("draft", out var draft) && draft.GetBoolean()) continue;
@@ -120,10 +121,14 @@ public static class UpdateChecker
             }
 
             if (string.IsNullOrEmpty(dlUrl)) continue;
-            return new PcUpdateInfo(ver, 0, body, dlUrl, size, assetName, htmlUrl, pubAt);
+            var candidate = new PcUpdateInfo(ver, 0, body, dlUrl, size, assetName, htmlUrl, pubAt);
+            if (best == null || IsNewerVersion(candidate.VersionName, best.VersionName))
+            {
+                best = candidate;
+            }
         }
 
-        return null;
+        return best;
     }
 
     public static PcUpdateInfo? ParseFallbackVersionJson(string json)

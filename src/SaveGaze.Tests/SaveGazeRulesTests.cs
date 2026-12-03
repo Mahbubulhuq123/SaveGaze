@@ -160,14 +160,15 @@ public sealed class SaveGazeRulesTests
         const string json = """
         [
           { "tag_name": "v2.2", "draft": false, "assets": [{ "name": "SaveGaze.apk", "browser_download_url": "https://example.com/SaveGaze.apk", "size": 100 }] },
-          { "tag_name": "pc-v1.1.0", "draft": false, "body": "PC release", "assets": [{ "name": "SaveGaze-Setup.exe", "browser_download_url": "https://example.com/SaveGaze-Setup.exe", "size": 500 }] }
+          { "tag_name": "pc-v1.1.0", "draft": false, "body": "Older PC release", "assets": [{ "name": "SaveGaze-Setup.exe", "browser_download_url": "https://example.com/SaveGaze-Setup-110.exe", "size": 500 }] },
+          { "tag_name": "pc-v1.1.5", "draft": false, "body": "Latest PC release", "assets": [{ "name": "SaveGaze-Setup-win-x64.exe", "browser_download_url": "https://example.com/SaveGaze-Setup-115.exe", "size": 600 }] }
         ]
         """;
         var parsed = UpdateChecker.ParsePcReleaseFromGitHubArray(json);
         Assert.NotNull(parsed);
-        Assert.Equal("1.1.0", parsed!.VersionName);
-        Assert.True(UpdateChecker.IsNewerVersion(parsed.VersionName, "1.0.0"));
-        Assert.False(UpdateChecker.IsNewerVersion("1.0.0", "1.0.0"));
+        Assert.Equal("1.1.5", parsed!.VersionName);
+        Assert.True(UpdateChecker.IsNewerVersion(parsed.VersionName, "1.1.2"));
+        Assert.False(UpdateChecker.IsNewerVersion("1.1.5", "1.1.5"));
     }
 
     [Fact]

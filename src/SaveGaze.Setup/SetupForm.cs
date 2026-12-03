@@ -16,10 +16,29 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
 
         bool silent = args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase));
+        string? customDir = null;
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--dir", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(args[i + 1]))
+            {
+                customDir = args[i + 1].Trim().Trim('"');
+                break;
+            }
+        }
         if (silent)
         {
-            string dir = SetupEngine.ResolveDefaultInstallDir();
-            return SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true) ? 0 : 1;
+            string dir = !string.IsNullOrWhiteSpace(customDir) ? customDir! : SetupEngine.ResolveDefaultInstallDir();
+            string lastMsg = "";
+            bool ok = SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true, msg => lastMsg = msg);
+            if (!ok)
+            {
+                MessageBox.Show(
+                    $"Automatic update failed:\n\n{lastMsg}\n\nPlease run the installer manually.",
+                    $"{BrandConfig.DesktopDisplayName} Updater",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            return ok ? 0 : 1;
         }
 
         Application.Run(new SetupForm());
@@ -59,10 +78,13 @@ internal static class SetupEngine
         try
         {
             onProgress?.Invoke("Stopping existing SaveGaze / ContentGuard processes...");
+            Thread.Sleep(400);
+            int selfPid = Process.GetCurrentProcess().Id;
             foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" })
             {
                 foreach (var p in Process.GetProcessesByName(procName))
                 {
+                    if (p.Id == selfPid) continue;
                     try { p.Kill(); p.WaitForExit(3000); } catch { }
                 }
             }
@@ -87,7 +109,18 @@ internal static class SetupEngine
                     if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
                     string? parent = Path.GetDirectoryName(destPath);
                     if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                    entry.ExtractToFile(destPath, overwrite: true);
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        try
+                        {
+                            entry.ExtractToFile(destPath, overwrite: true);
+                            break;
+                        }
+                        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 5)
+                        {
+                            Thread.Sleep(250 * attempt);
+                        }
+                    }
                 }
             }
 

@@ -150,10 +150,19 @@ public sealed class UpdateDialogForm : Form
 
         try
         {
-            string updateDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                BrandConfig.AppName, "updates");
-            Directory.CreateDirectory(updateDir);
+            // Keep update downloads inside install directory (K:\) when writable, falling back to LocalAppData
+            string updateDir = Path.Combine(AppContext.BaseDirectory, "updates");
+            try
+            {
+                Directory.CreateDirectory(updateDir);
+            }
+            catch
+            {
+                updateDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    BrandConfig.AppName, "updates");
+                Directory.CreateDirectory(updateDir);
+            }
             string targetFile = Path.Combine(updateDir, _info.AssetName);
             string tmpFile = targetFile + ".tmp";
 
@@ -188,7 +197,13 @@ public sealed class UpdateDialogForm : Form
 
             if (targetFile.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                Process.Start(new ProcessStartInfo { FileName = targetFile, UseShellExecute = true });
+                string installDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = targetFile,
+                    Arguments = $"--silent --dir \"{installDir}\"",
+                    UseShellExecute = true
+                });
                 Application.Exit();
             }
             else
