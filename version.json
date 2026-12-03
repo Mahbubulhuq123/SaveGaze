@@ -1,8 +1,8 @@
 {
-  "versionCode": 40200,
-  "versionName": "4.2",
-  "publishedAt": "2026-11-27T17:16:00Z",
-  "releaseNotes": "• Fix: Rebuilt MobileCLIP prompts (6 positive, 17 negative) so shirtless night fights, shirtless injured/lone frames, dark hugs, morgue/hospital beds, and close suspense dialogue score negatively instead of false-skipping.\n• Fix: Stopped single-frame MobileCLIP false-skip spikes on dark/1-face frames (requires clipMargin >= 0.038f for instant skip; borderline frames require 2 consecutive confirming scans).\n• Includes all v4.0 / v4.1 Hybrid Community Timestamp Skip features.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.2/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110302498
+  "versionCode": 40300,
+  "versionName": "4.3",
+  "publishedAt": "2026-12-03T15:33:00Z",
+  "releaseNotes": "• Fix: Stabilized blur boxes on Facebook images and videos (filtered phantom SeekBar/zero-delta scroll noise, prevented opaque overlay self-occlusion shrinking/blinking, added face-anchored tracking during video playback, and kept portrait tiles active whenever blur boxes are shown).\n• Includes all v4.2 MobileCLIP protections and v4.0 Hybrid Community Timestamp Skip features.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.3/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110303902
 }
