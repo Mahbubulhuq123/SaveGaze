@@ -195,7 +195,6 @@ class NudeNetDetector(
                     val nearFace = allFaces.any { f ->
                         abs(f.box.centerX - det.box.centerX) < maxOf(f.box.width * 2.5f, det.box.width * 1.5f)
                     }
-                    val nearPerson = personDetections.any { p -> det.box.iou(p.box) > 0.08f }
                     val expandedContextBox = BoundingBox(
                         (det.box.x1 - det.box.width * 0.25f).coerceAtLeast(0f),
                         (det.box.y1 - det.box.height * 0.25f).coerceAtLeast(0f),
@@ -204,17 +203,16 @@ class NudeNetDetector(
                     )
                     when (det.label) {
                         NudeLabel.FEMALE_BREAST_COVERED ->
-                            (det.confidence >= 0.62f && (nearPerson || bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace))) ||
-                                (det.confidence >= 0.44f && bitmap.hasHumanSkin(expandedContextBox, 0.08f, hasNearFace = false)) ||
-                                (det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.20f)
+                            (det.confidence >= 0.50f && bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace)) ||
+                                (det.confidence >= 0.30f && bitmap.getSkinFraction(det.box) >= 0.14f)
                         NudeLabel.MALE_BREAST_EXPOSED -> bitmap.getSkinFraction(det.box) >= 0.22f
                         NudeLabel.ARMPITS_EXPOSED ->
-                            det.confidence >= 0.45f && bitmap.getSkinFraction(det.box) >= 0.22f
+                            det.confidence >= 0.38f && bitmap.getSkinFraction(det.box) >= 0.18f
                         NudeLabel.BUTTOCKS_COVERED,
                         NudeLabel.FEMALE_GENITALIA_COVERED,
                         NudeLabel.ANUS_COVERED ->
-                            (det.confidence >= 0.58f && (nearPerson || bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace))) ||
-                                (det.confidence >= 0.36f && bitmap.hasHumanSkin(expandedContextBox, 0.08f, hasNearFace = false))
+                            (det.confidence >= 0.50f && bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace)) ||
+                                (det.confidence >= 0.34f && bitmap.getSkinFraction(expandedContextBox) >= 0.10f)
                         else -> true
                     }
                 }

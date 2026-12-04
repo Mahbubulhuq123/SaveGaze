@@ -38,7 +38,13 @@ class OverlayManager(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val overlayView = BlurOverlayView(context)
+    private var overlayView: BlurOverlayView? = null
+    private var currentStyle: BlurStyle = BlurStyle.SOLID_BLACK
+    private var currentOpacity: Int = 100
+    private var blurFaces: Boolean = false
+    private var currentRegions: List<BoundingBox> = emptyList()
+    private var currentFaces: List<BoundingBox> = emptyList()
+    private var detachScheduled = false
     private var bannerView: LinearLayout? = null
     private var intimateShieldView: LinearLayout? = null
     private var lockoutView: LinearLayout? = null
@@ -55,31 +61,38 @@ class OverlayManager(private val context: Context) {
     private var onVisibilityChanged: ((Boolean) -> Unit)? = null
 
     private val delayedDetachRunnable = Runnable {
-        if (!overlayView.hasRegions()) {
+        detachScheduled = false
+        if (currentRegions.isEmpty()) {
             detachOverlayWindow()
         }
     }
 
     private fun attachOverlayWindow() {
-        if (windowAttached) return
-        try {
-            windowManager.addView(overlayView, layoutParams)
-            windowAttached = true
-        } catch (_: IllegalStateException) {
-            // Re-attach cleanly if a previous view reference lingered on an OEM WindowManager
-            runCatching { windowManager.removeViewImmediate(overlayView) }
-            windowManager.addView(overlayView, layoutParams)
-            windowAttached = true
+        if (windowAttached && overlayView != null) return
+        overlayView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        val view = BlurOverlayView(context).apply {
+            setStyleAndOpacity(currentStyle, currentOpacity)
+            setBlurFaces(blurFaces)
+            setRegions(currentRegions, currentFaces)
         }
+        windowManager.addView(view, layoutParams)
+        overlayView = view
+        windowAttached = true
+        view.postInvalidate()
     }
 
     private fun detachOverlayWindow() {
-        if (!windowAttached) return
-        try {
-            windowManager.removeViewImmediate(overlayView)
-        } catch (_: Exception) {
+        val view = overlayView
+        if (!windowAttached && view == null) return
+        if (view != null) {
+            try {
+                windowManager.removeViewImmediate(view)
+            } catch (_: Exception) {
+            }
         }
+        overlayView = null
         windowAttached = false
+        detachScheduled = false
     }
 
     private val layoutParams: WindowManager.LayoutParams =
@@ -111,7 +124,7 @@ class OverlayManager(private val context: Context) {
                 // Verify WindowManager accepts TYPE_ACCESSIBILITY_OVERLAY, then detach when idle
                 // so Android 12+ sensitive system prompts (VPN, Device Admin, PackageInstaller) are never tapjack-blocked.
                 attachOverlayWindow()
-                if (!overlayView.hasRegions()) {
+                if (currentRegions.isEmpty()) {
                     detachOverlayWindow()
                 }
                 showing = true
@@ -128,6 +141,7 @@ class OverlayManager(private val context: Context) {
     fun hideOverlay() {
         mainHandler.post {
             mainHandler.removeCallbacks(delayedDetachRunnable)
+            detachScheduled = false
             detachOverlayWindow()
             if (showing) {
                 showing = false
@@ -138,11 +152,17 @@ class OverlayManager(private val context: Context) {
 
     fun updateBlurRegions(regions: List<BoundingBox>, faces: List<BoundingBox> = emptyList()) {
         mainHandler.post {
-            mainHandler.removeCallbacks(delayedDetachRunnable)
-            overlayView.setRegions(regions, faces)
+            currentRegions = regions
+            currentFaces = faces
             if (regions.isNotEmpty()) {
+                mainHandler.removeCallbacks(delayedDetachRunnable)
+                detachScheduled = false
                 try {
+                    val wasAttached = windowAttached && overlayView != null
                     attachOverlayWindow()
+                    if (wasAttached) {
+                        overlayView?.setRegions(regions, faces)
+                    }
                     if (!showing) {
                         showing = true
                         onVisibilityChanged?.invoke(true)
@@ -151,35 +171,41 @@ class OverlayManager(private val context: Context) {
                     Log.e(TAG, "Failed to attach blur overlay", e)
                 }
             } else {
-                mainHandler.postDelayed(delayedDetachRunnable, IDLE_DETACH_DELAY_MS)
+                overlayView?.setRegions(emptyList(), emptyList())
+                if (windowAttached && !detachScheduled) {
+                    detachScheduled = true
+                    mainHandler.postDelayed(delayedDetachRunnable, IDLE_DETACH_DELAY_MS)
+                }
             }
         }
     }
 
     fun setStyleAndOpacity(style: BlurStyle, opacityPercent: Int) {
         mainHandler.post {
-            overlayView.setStyleAndOpacity(style, opacityPercent)
+            currentStyle = style
+            currentOpacity = opacityPercent.coerceIn(50, 100)
+            overlayView?.setStyleAndOpacity(currentStyle, currentOpacity)
         }
     }
 
     fun setBlurFaces(enabled: Boolean) {
         mainHandler.post {
-            overlayView.setBlurFaces(enabled)
+            blurFaces = enabled
+            overlayView?.setBlurFaces(enabled)
         }
     }
 
     fun clearBlurRegions() {
-        mainHandler.post {
-            mainHandler.removeCallbacks(delayedDetachRunnable)
-            overlayView.setRegions(emptyList(), emptyList())
-            mainHandler.postDelayed(delayedDetachRunnable, IDLE_DETACH_DELAY_MS)
-        }
+        updateBlurRegions(emptyList(), emptyList())
     }
 
     fun clearBlurRegionsNow() {
         val clearAction = {
             mainHandler.removeCallbacks(delayedDetachRunnable)
-            overlayView.setRegions(emptyList(), emptyList())
+            detachScheduled = false
+            currentRegions = emptyList()
+            currentFaces = emptyList()
+            overlayView?.setRegions(emptyList(), emptyList())
             detachOverlayWindow()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -494,7 +520,6 @@ class OverlayManager(private val context: Context) {
         fun hasRegions(): Boolean = regions.isNotEmpty()
 
         fun setRegions(newRegions: List<BoundingBox>, newFaces: List<BoundingBox> = emptyList()) {
-            if (regions == newRegions && faces == newFaces) return
             regions = newRegions
             faces = newFaces
             invalidate()

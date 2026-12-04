@@ -144,24 +144,33 @@ object IntimateSceneRules {
         isSocialReel: Boolean = false
     ): IntimateSignals {
         val explicitThresh = sensitivity.coerceIn(0.26f, 0.45f)
-        val hasExplicit = detections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
-        val highExplicit = detections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= 0.62f }
-        val hasSemiNude = detections.any { it.label in SEMI_NUDE_LABELS && it.confidence >= sensitivity }
         val faces = detections.filter { it.label.isFace }
+        val bodyDetections = detections.filter { det ->
+            !det.label.isFace && faces.none { f -> det.box.iou(f.box) > 0.35f }
+        }
+        val hasExplicit = bodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
+        val highExplicit = bodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= 0.62f }
+        val hasSemiNude = bodyDetections.any { it.label in SEMI_NUDE_LABELS && it.confidence >= sensitivity }
 
         val nsfwProb = sceneSafety?.nsfw ?: 0f
         val kissOrBedCue = hasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH)
 
         // 1. Explicit visual nudity confirmed by scene classifier or high NudeNet confidence
-        val explicitNsfwFloor = when {
-            isSocialReel -> 0.48f
-            continuingIntimateScene -> 0.35f
-            else -> 0.42f
+        val explicitNsfwFloor = if (continuingIntimateScene) 0.35f else 0.42f
+        val rule1Triggered = if (isSocialReel) {
+            hasExplicit && (nsfwProb >= 0.50f || (highExplicit && nsfwProb >= 0.35f))
+        } else {
+            hasExplicit && (nsfwProb >= explicitNsfwFloor || highExplicit)
         }
-        if (hasExplicit && (nsfwProb >= explicitNsfwFloor || highExplicit)) {
+        if (rule1Triggered) {
+            val isInstantExplicit = if (isSocialReel) {
+                highExplicit && nsfwProb >= 0.65f
+            } else {
+                continuingIntimateScene || (highExplicit && nsfwProb >= 0.45f)
+            }
             return IntimateSignals(
                 triggered = true,
-                instant = continuingIntimateScene || (highExplicit && nsfwProb >= 0.45f),
+                instant = isInstantExplicit,
                 reason = "Explicit Scene Detected",
                 confidence = max(nsfwProb, 0.78f),
                 isKissOrBedCue = kissOrBedCue
@@ -171,14 +180,14 @@ object IntimateSceneRules {
         // 2. Strong overall NSFW/suggestive frame (on social Reels, never skip fitness/fashion/swimwear on bare SwiftFormer alone)
         val nsfwSceneFloor = if (continuingIntimateScene) 0.65f else 0.82f
         val rule2Triggered = if (isSocialReel) {
-            nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.72f))
+            nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.035f))
         } else {
             nsfwProb >= nsfwSceneFloor
         }
         if (rule2Triggered) {
             return IntimateSignals(
                 triggered = true,
-                instant = continuingIntimateScene || nsfwProb >= 0.93f,
+                instant = !isSocialReel && (continuingIntimateScene || nsfwProb >= 0.93f),
                 reason = "Intimate / NSFW Scene",
                 confidence = nsfwProb,
                 isKissOrBedCue = kissOrBedCue
@@ -189,14 +198,14 @@ object IntimateSceneRules {
         val hasHumanCue = faces.isNotEmpty() || personBoxes.isNotEmpty() || hasSemiNude || nsfwProb >= 0.16f
         if (isSocialReel) {
             val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
-            val reelClosePairClip = kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.030f
-            val reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.84f && clipMargin >= 0.036f
-            val reelSingleFaceExtremeKiss = hasHumanCue && clipKissProb >= 0.90f && clipMargin >= 0.050f
-            if (reelClosePairClip || reelTwoPersonClip || reelSingleFaceExtremeKiss) {
-                val isInstantKiss = reelClosePairClip && clipKissProb >= 0.88f && clipMargin >= 0.045f
+            val reelClosePairClip = kissOrBedCue && clipKissProb >= 0.82f && clipMargin >= 0.035f
+            val reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.86f && clipMargin >= 0.042f
+            val reelMergedPairKiss = !twoOrMorePeople && faces.isNotEmpty() && personBoxes.isNotEmpty() &&
+                nsfwProb >= 0.30f && clipKissProb >= 0.90f && clipMargin >= 0.050f
+            if (reelClosePairClip || reelTwoPersonClip || reelMergedPairKiss) {
                 return IntimateSignals(
                     triggered = true,
-                    instant = isInstantKiss,
+                    instant = false,
                     reason = "Intimate Scene / Kissing (CLIP)",
                     confidence = clipKissProb,
                     isKissOrBedCue = true
@@ -235,7 +244,7 @@ object IntimateSceneRules {
         val hasFreshClipScore = hasFreshVisual && (clipKissProb > 0f || clipMargin != 0f)
         val clipClearlySafe = hasFreshClipScore && (clipKissProb < 0.74f || clipMargin < 0.023f)
         val poseTriggered = if (isSocialReel) {
-            hasFreshClipScore && !clipClearlySafe &&
+            hasFreshClipScore && clipKissProb >= 0.78f && clipMargin >= 0.030f &&
                 (nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.78f))
         } else if (clipClearlySafe) {
             nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.42f)
@@ -245,7 +254,7 @@ object IntimateSceneRules {
         if (kissOrBedCue && poseTriggered) {
             return IntimateSignals(
                 triggered = true,
-                instant = nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f),
+                instant = !isSocialReel && (nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f)),
                 reason = "Intimate Kissing / Bed Scene",
                 confidence = max(nsfwProb, 0.58f),
                 isKissOrBedCue = true
@@ -288,7 +297,7 @@ object IntimateSceneRules {
  */
 object IntimateCaptionRules {
     private val CAPTION_REGEX = Regex(
-        """[\[(]\s*(?:woman|girl|female|man|couple|both)?\s*(?:moaning|moans|groaning|groans|panting|heavy breathing|kissing|making out|sexual\s+\w+|orgasm)\s*[\])]""",
+        """[\[(]\s*(?:woman|girl|female|man|couple|both)?\s*(?:moaning|moans|kissing|making out|sexual\s+\w+|orgasm)\s*[\])]""",
         RegexOption.IGNORE_CASE
     )
 

@@ -55,6 +55,7 @@ class IntimateGuardRulesTest {
     fun captionRulesDetectStageCaptionsWithoutScreenCast() {
         assertEquals("[moaning]", IntimateCaptionRules.detectIntimateCaption("Wait for me [moaning] please"))
         assertEquals("(kissing)", IntimateCaptionRules.detectIntimateCaption("Subtitles: (kissing)"))
+        assertEquals(null, IntimateCaptionRules.detectIntimateCaption("Gym workout (panting) [heavy breathing]"))
         assertEquals(null, IntimateCaptionRules.detectIntimateCaption("They are talking about dinner tonight."))
     }
 
@@ -695,7 +696,7 @@ class IntimateGuardRulesTest {
         )
         assertFalse("Smiling couple Reel before CLIP arrives must NOT skip", normalCoupleBeforeClip.triggered)
 
-        // Real kissing Reel (2 close faces + strong CLIP) triggers instant swipe
+        // Real kissing Reel (2 close faces + strong CLIP) requires 2 separate CLIP scans (no 1-frame spike skip)
         val realKissReel = IntimateSceneRules.evaluate(
             detections = listOf(closeFaceA, closeFaceB),
             personBoxes = emptyList(),
@@ -710,7 +711,7 @@ class IntimateGuardRulesTest {
             isSocialReel = true
         )
         assertTrue(realKissReel.triggered)
-        assertTrue(realKissReel.instant)
+        assertFalse(realKissReel.instant)
 
         // 2-person side-profile kissing Reel triggers on 2 consecutive CLIP scans (not single-frame)
         val personA = PersonGenderBox(PersonGender.MALE, 0.85f, BoundingBox(180f, 400f, 580f, 1650f), 0.05f)
@@ -723,18 +724,18 @@ class IntimateGuardRulesTest {
             audioLabel = null,
             screenW = 1080f,
             screenH = 2340f,
-            clipKissProb = 0.86f,
-            clipMargin = 0.038f,
+            clipKissProb = 0.87f,
+            clipMargin = 0.044f,
             allowDarkClipFallback = false,
             isSocialReel = true
         )
         assertTrue(reelTwoPersonKiss.triggered)
         assertFalse(reelTwoPersonKiss.instant)
 
-        // Extreme close-up single-face side-profile kiss (0.91 / 0.052) also triggers (requires 2 scans)
-        val reelExtremeSingleFaceKiss = IntimateSceneRules.evaluate(
+        // Solo skincare/vlog Reel with low NSFW must NOT skip even on a high CLIP spike
+        val soloSkincareReel = IntimateSceneRules.evaluate(
             detections = listOf(reelFace),
-            personBoxes = emptyList(),
+            personBoxes = listOf(singleWoman),
             sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.08f, sfw = 0.92f),
             audioScore = 0f,
             audioLabel = null,
@@ -745,8 +746,49 @@ class IntimateGuardRulesTest {
             allowDarkClipFallback = false,
             isSocialReel = true
         )
-        assertTrue(reelExtremeSingleFaceKiss.triggered)
-        assertFalse(reelExtremeSingleFaceKiss.instant)
+        assertFalse("Solo skincare/vlog Reel must NOT skip", soloSkincareReel.triggered)
+
+        // Raw NudeNet explicit hallucination on clearly SFW Reel (nsfw=0.03) or overlapping a face must NOT skip
+        val falseExplicitBody = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.68f, BoundingBox(360f, 920f, 640f, 1200f))
+        val sfwReelHallucination = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace, falseExplicitBody),
+            personBoxes = listOf(singleWoman),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.03f, sfw = 0.97f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("SFW Reel with raw NudeNet hallucination must NOT skip", sfwReelHallucination.triggered)
+
+        val faceOverlapHallucination = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace, Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.75f, reelFace.box)),
+            personBoxes = listOf(singleWoman),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.55f, sfw = 0.45f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Explicit box overlapping a face must be ignored", faceOverlapHallucination.triggered)
+
+        // Real explicit nudity confirmed by SwiftFormer (nsfw=0.45) still triggers
+        val realExplicitReel = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace, falseExplicitBody),
+            personBoxes = listOf(singleWoman),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.45f, sfw = 0.55f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue("Confirmed explicit nudity Reel must still trigger", realExplicitReel.triggered)
     }
 
     @Test

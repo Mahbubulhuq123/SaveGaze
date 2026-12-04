@@ -173,7 +173,7 @@ object BlurTrackerRules {
             val holdMs = if (isCleanWindowCapture) {
                 when {
                     didScroll || isSceneCut -> 0L
-                    isStaticScreen -> 1200L
+                    isStaticScreen -> 3000L
                     else -> 850L
                 }
             } else {
@@ -305,7 +305,7 @@ object BlurTrackerRules {
         if (isCleanWindowCapture) {
             when {
                 didScroll || isSceneCut -> trackedBoxes.removeAll { now - it.lastSeenMs > 0L }
-                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 1200L }
+                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 3000L }
                 else -> trackedBoxes.removeAll { t ->
                     val sinceSeen = now - t.lastSeenMs
                     val sinceAnchor = now - t.lastAnchorMs
@@ -495,7 +495,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastFrameTime = 0L
     private var lastNativeShotMs = 0L
     private val windowShotFallbackPackages = mutableSetOf<String>()
-    private val blackCenterStreakByPkg = mutableMapOf<String, Int>()
+    private val windowShotFailStreakByPkg = mutableMapOf<String, Int>()
     @Volatile private var lastWindowClassName = ""
     private var currentSensitivity: Float = 0.25f
     private var activeBlurBoxes: List<BoundingBox> = emptyList()
@@ -792,7 +792,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 (now - lastCastGrantedMs < 3_500L) ||
                 clsName.contains("ProjectionPromptActivity") ||
                 clsName.contains("ChallengeActivity")
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg == packageName && !isOverlayPromptOrRecentDismiss) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                pkg == packageName &&
+                clsName.contains("MainActivity") &&
+                !isOverlayPromptOrRecentDismiss
+            ) {
                 lastForegroundPackage = pkg
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
@@ -868,6 +872,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         // 2. Content & URL inspection + Instant AI Vision scan on scroll / page changes
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                if ((lastForegroundPackage.isNullOrBlank() || lastForegroundPackage == packageName) &&
+                    pkg.isNotBlank() && !isIdleOrSystemPackage(pkg)
+                ) {
+                    lastForegroundPackage = pkg
+                }
                 val cls = event.className?.toString()?.lowercase() ?: ""
                 val isProgressWidget = cls.contains("seekbar") || cls.contains("progressbar")
                 val hasZeroScrollDelta = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -1326,7 +1335,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     }
 
     private fun performScan() {
-        if (!isScreenAwakeAndUnlocked() || isIdleOrSystemPackage(lastForegroundPackage)) return
+        if (!isScreenAwakeAndUnlocked() || isIdleOrSystemPackage(lastForegroundPackage) || intimateActionInProgress.get()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Respect Android's 333ms AccessibilityService screenshot throttle to avoid dropped cycles
             val now = System.currentTimeMillis()
@@ -1357,6 +1366,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         mainExecutor,
                         object : TakeScreenshotCallback {
                             override fun onSuccess(screenshot: ScreenshotResult) {
+                                windowShotFailStreakByPkg.remove(activePkg)
                                 handleScreenshotResult(
                                     screenshot = screenshot,
                                     isCleanWindowCapture = true,
@@ -1366,11 +1376,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             }
 
                             override fun onFailure(errorCode: Int) {
-                                if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-                                    scanning.set(false)
-                                } else {
-                                    performDisplayScreenshot()
+                                if (errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && activePkg.isNotBlank()) {
+                                    val fails = (windowShotFailStreakByPkg[activePkg] ?: 0) + 1
+                                    if (fails >= 3) {
+                                        windowShotFailStreakByPkg.remove(activePkg)
+                                        windowShotFallbackPackages.add(activePkg)
+                                        Log.w(TAG, "takeScreenshotOfWindow failed $fails times (code=$errorCode) for $activePkg; falling back to display capture")
+                                    } else {
+                                        windowShotFailStreakByPkg[activePkg] = fails
+                                    }
                                 }
+                                scanning.set(false)
                             }
                         }
                     )
@@ -1457,27 +1473,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         return transparentCount >= 3
     }
 
-    private fun isAllBlackCenter(bmp: Bitmap): Boolean {
-        val w = bmp.width
-        val h = bmp.height
-        if (w < 16 || h < 16) return false
-        val pts = arrayOf(
-            w / 2 to h / 2,
-            w / 3 to h / 2,
-            (w * 2) / 3 to h / 2,
-            w / 2 to h / 3,
-            w / 2 to (h * 2) / 3
-        )
-        for ((x, y) in pts) {
-            val px = bmp.getPixel(x, y)
-            val r = (px shr 16) and 0xFF
-            val g = (px shr 8) and 0xFF
-            val b = px and 0xFF
-            if (r > 2 || g > 2 || b > 2) return false
-        }
-        return true
-    }
-
     private fun resetIntimateVideoState() {
         clipGeneration.incrementAndGet()
         lastClipScore = null
@@ -1512,23 +1507,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                                 Log.w(TAG, "SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; falling back to display capture")
                             }
                             return@launch
-                        }
-                        if (isCleanWindowCapture && capturePkg.isNotBlank()) {
-                            val checkBlackHole = IntimateExitRules.isSocialFeedApp(capturePkg) ||
-                                cachedAudioManager?.isMusicActive == true
-                            if (checkBlackHole && isAllBlackCenter(softBitmap)) {
-                                val streak = (blackCenterStreakByPkg[capturePkg] ?: 0) + 1
-                                blackCenterStreakByPkg[capturePkg] = streak
-                                if (streak >= 3) {
-                                    blackCenterStreakByPkg.remove(capturePkg)
-                                    windowShotFallbackPackages.add(capturePkg)
-                                    Log.w(TAG, "Opaque black SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; falling back to display capture")
-                                    softBitmap.recycle()
-                                    return@launch
-                                }
-                            } else {
-                                blackCenterStreakByPkg.remove(capturePkg)
-                            }
                         }
                         val offsetX = winBounds?.left?.toFloat() ?: 0f
                         val offsetY = winBounds?.top?.toFloat() ?: 0f
@@ -1634,7 +1612,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         if (!isProtectionEnabled || !intimateGuardEnabled || (!intimateAudioEnabled && !autoMovieAudioCastEnabled)) return
         if (intimateActionInProgress.get()) return
         val pkg = lastForegroundPackage ?: return
-        if (isIdleOrSystemPackage(pkg)) return
+        if (isIdleOrSystemPackage(pkg) || IntimateExitRules.isSocialFeedApp(pkg)) return
 
         val now = System.currentTimeMillis()
         val freshClipScore = lastClipScore?.takeIf { now - lastClipScoredMs < 2_500L }
@@ -1765,8 +1743,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (!screenChange.isStatic || screenChange.isSceneCut) {
                 staticClipEvaluated = false
             }
+            var scanGen = clipGeneration.get()
             if (screenChange.isSceneCut && activeContext == MediaAppContext.REELS_SHORT) {
                 resetIntimateVideoState()
+                scanGen = clipGeneration.get()
             }
 
             if (screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
@@ -1798,7 +1778,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
                 Triple(nudeJob.await(), genderJob.await(), safetyJob.await())
             }
-            if (sceneSafety != null) {
+            if (sceneSafety != null && clipGeneration.get() == scanGen) {
                 lastSceneSafety = sceneSafety
             }
 
@@ -1891,7 +1871,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 activePkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
                 activePkg.contains("launcher", ignoreCase = true)
 
-            if (intimateGuardEnabled && !skipIntimateExit && !intimateActionInProgress.get()) {
+            if (intimateGuardEnabled && clipGeneration.get() == scanGen && !skipIntimateExit && !intimateActionInProgress.get()) {
                 val clipDetector = mobileClipDetector
                 val isSocialFeedBrowse = IntimateExitRules.isSocialFeedApp(activePkg) &&
                     activeContext == MediaAppContext.BROWSER_OR_GENERAL
@@ -1906,7 +1886,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         staticClipEvaluated = true
                     }
                     lastClipLaunchMs = now
-                    val launchGen = clipGeneration.get()
+                    val launchGen = scanGen
                     val clipFocusBoxes = filtered.faces.map { it.box }.ifEmpty { personBoxes.map { it.box } }
                     val clipCrop = createCenterSquareClipCrop(bitmap, clipFocusBoxes)
                     if (clipCrop != null) {
@@ -1930,7 +1910,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                val audioActive = intimateAudioEnabled || (autoMovieAudioCastEnabled && mediaProjection != null)
+                val audioActive = !IntimateExitRules.isSocialFeedApp(activePkg) &&
+                    (intimateAudioEnabled || (autoMovieAudioCastEnabled && mediaProjection != null))
                 val freshAudioScore = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.score else 0f
                 val freshAudioLabel = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.topLabel else ""
                 val evalSafety = sceneSafety ?: if (!lastScreenIsStatic && !isActiveVideoPlayback) null else lastSceneSafety
@@ -2434,7 +2415,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         activeBlurBoxes = emptyList()
         lastScreenSignature = null
         windowShotFallbackPackages.clear()
-        blackCenterStreakByPkg.clear()
+        windowShotFailStreakByPkg.clear()
         notificationShown = false
 
         virtualDisplay?.release(); virtualDisplay = null
