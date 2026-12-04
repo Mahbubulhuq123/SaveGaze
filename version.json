@@ -1,8 +1,8 @@
 {
-  "versionCode": 40700,
-  "versionName": "4.7",
-  "publishedAt": "2026-12-03T20:12:00Z",
-  "releaseNotes": "• Fix: Uses Android 14+ takeScreenshotOfWindow() to capture clean video/Reel frames without SaveGaze's own black overlay boxes, eliminating self-occlusion flickering, gender flips, and stale ghost blur boxes.\n• Fix: Eliminates video/Reel blur lag & wrong blurs by syncing to Android's 333ms capture cadence, running fast single-pass inference on full-screen Reels (~3x faster, no headless half-tile crops), and tightening clothed-body false-positive skin gates.\n• Fix: Facebook & Instagram Reels kissing/intimate auto-skip now works reliably via right-edge action-rail Reel detection, face-centered portrait MobileCLIP crops, instant swipe-up on strong kissing Reels, and caption-safe swipe geometry.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.7/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110318006
+  "versionCode": 40800,
+  "versionName": "4.8",
+  "publishedAt": "2026-12-04T11:40:00Z",
+  "releaseNotes": "• Fix: Stops normal Reels and scrolled Facebook/Instagram Home Feed videos from being falsely skipped by resetting cached MobileCLIP/SwiftFormer scores on scroll/swipe/cut, keeping feed videos out of Reels mode, and separating Reels skip thresholds from Movies while keeping real kissing/intimate Reel auto-skip active.\n• Fix: Stabilizes social media video & Reel blur boxes by debouncing idle overlay detach (1.2s during playback, instant on app switches), falling back from Samsung opaque-black SurfaceView holes to display capture, anchoring tracked blur boxes to live person+face boxes with damped size shrinking, and checking row uniformity in media container bounds.\n• Fix: Tightens clothed-body skin-context gates so modest shirts, jeans, and arm-raises no longer trigger wrong blurs.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.8/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110322346
 }
