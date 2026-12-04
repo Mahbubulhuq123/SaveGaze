@@ -1,8 +1,8 @@
 {
-  "versionCode": 40800,
-  "versionName": "4.8",
-  "publishedAt": "2026-12-04T11:40:00Z",
-  "releaseNotes": "• Fix: Stops normal Reels and scrolled Facebook/Instagram Home Feed videos from being falsely skipped by resetting cached MobileCLIP/SwiftFormer scores on scroll/swipe/cut, keeping feed videos out of Reels mode, and separating Reels skip thresholds from Movies while keeping real kissing/intimate Reel auto-skip active.\n• Fix: Stabilizes social media video & Reel blur boxes by debouncing idle overlay detach (1.2s during playback, instant on app switches), falling back from Samsung opaque-black SurfaceView holes to display capture, anchoring tracked blur boxes to live person+face boxes with damped size shrinking, and checking row uniformity in media container bounds.\n• Fix: Tightens clothed-body skin-context gates so modest shirts, jeans, and arm-raises no longer trigger wrong blurs.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.8/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110322346
+  "versionCode": 40900,
+  "versionName": "4.9",
+  "publishedAt": "2026-12-04T13:20:00Z",
+  "releaseNotes": "• Fix: Fixes blur overlay disappearing after the first blur cycle by creating a fresh BlurOverlayView on attach after idle detach (eliminating Android 14/15 HWUI cached empty RenderNode blanking) and fixing the idle detach timer.\n• Fix: Restricts SaveGaze self-package window events to MainActivity only so overlay views never hijack foreground tracking or wipe blur boxes, recovers foreground tracking on scroll, removes the false dark-mode black-hole fallback, raises static clean-capture hold to 3000ms, and restores balanced skin-gated semi-nude thresholds.\n• Fix: Stops normal Reels from falsely skipping by expanding MobileCLIP prompts with 8 everyday social-Reel negative classes, eliminating in-flight swipe generation races, requiring 2 distinct MobileCLIP confirmations on Reels, requiring SwiftFormer confirmation for explicit Reel triggers, and excluding social feed apps from audio-only skips.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.9/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110335674
 }
