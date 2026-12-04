@@ -196,24 +196,25 @@ class NudeNetDetector(
                         abs(f.box.centerX - det.box.centerX) < maxOf(f.box.width * 2.5f, det.box.width * 1.5f)
                     }
                     val nearPerson = personDetections.any { p -> det.box.iou(p.box) > 0.08f }
-                    val contextBox = BoundingBox(
-                        (det.box.x1 - det.box.width * 0.15f).coerceAtLeast(0f),
-                        (det.box.y1 - det.box.height * 0.15f).coerceAtLeast(0f),
-                        det.box.x2 + det.box.width * 0.15f,
-                        det.box.y2 + det.box.height * 0.15f
+                    val expandedContextBox = BoundingBox(
+                        (det.box.x1 - det.box.width * 0.25f).coerceAtLeast(0f),
+                        (det.box.y1 - det.box.height * 0.25f).coerceAtLeast(0f),
+                        det.box.x2 + det.box.width * 0.25f,
+                        det.box.y2 + det.box.height * 0.25f
                     )
                     when (det.label) {
                         NudeLabel.FEMALE_BREAST_COVERED ->
-                            (det.confidence >= 0.48f && (nearPerson || bitmap.hasHumanSkin(contextBox, 0.06f, nearFace))) ||
-                                (det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.18f)
+                            (det.confidence >= 0.62f && (nearPerson || bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace))) ||
+                                (det.confidence >= 0.44f && bitmap.hasHumanSkin(expandedContextBox, 0.08f, hasNearFace = false)) ||
+                                (det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.20f)
                         NudeLabel.MALE_BREAST_EXPOSED -> bitmap.getSkinFraction(det.box) >= 0.22f
                         NudeLabel.ARMPITS_EXPOSED ->
-                            det.confidence >= 0.36f && bitmap.getSkinFraction(det.box) >= 0.18f
+                            det.confidence >= 0.45f && bitmap.getSkinFraction(det.box) >= 0.22f
                         NudeLabel.BUTTOCKS_COVERED,
                         NudeLabel.FEMALE_GENITALIA_COVERED,
                         NudeLabel.ANUS_COVERED ->
-                            (det.confidence >= 0.42f && (nearPerson || bitmap.hasHumanSkin(contextBox, 0.06f, nearFace))) ||
-                                (det.confidence >= 0.32f && bitmap.getSkinFraction(contextBox) >= 0.10f)
+                            (det.confidence >= 0.58f && (nearPerson || bitmap.hasHumanSkin(expandedContextBox, 0.06f, nearFace))) ||
+                                (det.confidence >= 0.36f && bitmap.hasHumanSkin(expandedContextBox, 0.08f, hasNearFace = false))
                         else -> true
                     }
                 }

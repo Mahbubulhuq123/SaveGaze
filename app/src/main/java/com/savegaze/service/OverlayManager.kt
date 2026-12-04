@@ -30,6 +30,7 @@ class OverlayManager(private val context: Context) {
 
     private companion object {
         private const val TAG = "OverlayManager"
+        private const val IDLE_DETACH_DELAY_MS = 1_200L
     }
 
     private val windowManager: WindowManager =
@@ -52,6 +53,12 @@ class OverlayManager(private val context: Context) {
     private var windowAttached = false
 
     private var onVisibilityChanged: ((Boolean) -> Unit)? = null
+
+    private val delayedDetachRunnable = Runnable {
+        if (!overlayView.hasRegions()) {
+            detachOverlayWindow()
+        }
+    }
 
     private fun attachOverlayWindow() {
         if (windowAttached) return
@@ -120,6 +127,7 @@ class OverlayManager(private val context: Context) {
 
     fun hideOverlay() {
         mainHandler.post {
+            mainHandler.removeCallbacks(delayedDetachRunnable)
             detachOverlayWindow()
             if (showing) {
                 showing = false
@@ -130,6 +138,7 @@ class OverlayManager(private val context: Context) {
 
     fun updateBlurRegions(regions: List<BoundingBox>, faces: List<BoundingBox> = emptyList()) {
         mainHandler.post {
+            mainHandler.removeCallbacks(delayedDetachRunnable)
             overlayView.setRegions(regions, faces)
             if (regions.isNotEmpty()) {
                 try {
@@ -142,7 +151,7 @@ class OverlayManager(private val context: Context) {
                     Log.e(TAG, "Failed to attach blur overlay", e)
                 }
             } else {
-                detachOverlayWindow()
+                mainHandler.postDelayed(delayedDetachRunnable, IDLE_DETACH_DELAY_MS)
             }
         }
     }
@@ -161,13 +170,15 @@ class OverlayManager(private val context: Context) {
 
     fun clearBlurRegions() {
         mainHandler.post {
+            mainHandler.removeCallbacks(delayedDetachRunnable)
             overlayView.setRegions(emptyList(), emptyList())
-            detachOverlayWindow()
+            mainHandler.postDelayed(delayedDetachRunnable, IDLE_DETACH_DELAY_MS)
         }
     }
 
     fun clearBlurRegionsNow() {
         val clearAction = {
+            mainHandler.removeCallbacks(delayedDetachRunnable)
             overlayView.setRegions(emptyList(), emptyList())
             detachOverlayWindow()
         }
@@ -419,10 +430,11 @@ class OverlayManager(private val context: Context) {
 
     fun destroy() {
         mainHandler.post {
+            mainHandler.removeCallbacks(delayedDetachRunnable)
             removeBannerImmediate()
             hideIntimateShieldImmediate()
             hideLockoutOverlay()
-            clearBlurRegions()
+            clearBlurRegionsNow()
             hideOverlay()
         }
     }

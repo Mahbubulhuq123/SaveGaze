@@ -160,7 +160,6 @@ object IntimateExitRules {
                 (!hasHomeComposer && loweredHints.any { h -> REEL_VIEW_HINTS.any { h.contains(it) } })
             if (looksLikeReel) return MediaAppContext.REELS_SHORT
             if (!hasHomeComposer && isLandscape) return MediaAppContext.MOVIE_SERIES_PLAYER
-            if (!hasHomeComposer && hasSeekBarOrPlayerControls) return MediaAppContext.REELS_SHORT
             return MediaAppContext.BROWSER_OR_GENERAL
         }
 

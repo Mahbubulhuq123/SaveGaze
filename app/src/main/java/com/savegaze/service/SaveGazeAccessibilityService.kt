@@ -61,6 +61,7 @@ import com.savegaze.ml.IntimateSceneRules
 import com.savegaze.ml.IntimateSignals
 import com.savegaze.ml.MobileClipIntimateDetector
 import com.savegaze.ml.NudeNetDetector
+import com.savegaze.ml.PersonGender
 import com.savegaze.ml.PersonGenderBox
 import com.savegaze.ml.SceneSafetyScores
 import com.savegaze.util.Constants
@@ -92,7 +93,8 @@ object BlurTrackerRules {
     data class TrackedBox(
         var box: BoundingBox,
         var lastSeenMs: Long = 0L,
-        var associatedFace: BoundingBox? = null
+        var associatedFace: BoundingBox? = null,
+        var lastAnchorMs: Long = lastSeenMs
     )
 
     data class ScreenChangeResult(val isStatic: Boolean, val isSceneCut: Boolean)
@@ -129,7 +131,8 @@ object BlurTrackerRules {
         isStaticScreen: Boolean,
         isSceneCut: Boolean,
         didScroll: Boolean,
-        isCleanWindowCapture: Boolean = false
+        isCleanWindowCapture: Boolean = false,
+        matchingPersons: List<BoundingBox> = emptyList()
     ): List<BoundingBox> {
         val confidentOpposite = oppositeFaces.filter { it.confidence >= 0.55f }
         if (confidentOpposite.isNotEmpty()) {
@@ -159,16 +162,19 @@ object BlurTrackerRules {
             return emptyList()
         }
 
-        if (candidateBoxes.isEmpty() && matchingFaces.isEmpty()) {
+        if (candidateBoxes.isEmpty() && matchingFaces.isEmpty() && matchingPersons.isEmpty()) {
             if (!isCleanWindowCapture && isStaticScreen && !didScroll && !isSceneCut && trackedBoxes.isNotEmpty()) {
-                trackedBoxes.forEach { it.lastSeenMs = now }
+                trackedBoxes.forEach {
+                    it.lastSeenMs = now
+                    it.lastAnchorMs = now
+                }
                 return trackedBoxes.map { it.box }
             }
             val holdMs = if (isCleanWindowCapture) {
                 when {
                     didScroll || isSceneCut -> 0L
                     isStaticScreen -> 1200L
-                    else -> 480L
+                    else -> 850L
                 }
             } else {
                 when {
@@ -186,6 +192,9 @@ object BlurTrackerRules {
         for (cand in candidateBoxes) {
             var bestIdx = -1
             var bestScore = 0f
+            var bestDist = Float.MAX_VALUE
+            val reachXFactor = if (isStaticScreen) 0.55f else 0.85f
+            val reachYFactor = if (isStaticScreen) 0.55f else 0.70f
             for (i in trackedBoxes.indices) {
                 if (i in matched) continue
                 val t = trackedBoxes[i]
@@ -196,8 +205,14 @@ object BlurTrackerRules {
                 } else if (bestScore == 0f) {
                     val dx = abs(cand.centerX - t.box.centerX)
                     val dy = abs(cand.centerY - t.box.centerY)
-                    if (dx < maxOf(cand.width, t.box.width) * 0.55f && dy < maxOf(cand.height, t.box.height) * 0.55f) {
-                        bestIdx = i
+                    if (dx < maxOf(cand.width, t.box.width) * reachXFactor &&
+                        dy < maxOf(cand.height, t.box.height) * reachYFactor
+                    ) {
+                        val dist = hypot(dx, dy)
+                        if (dist < bestDist) {
+                            bestDist = dist
+                            bestIdx = i
+                        }
                     }
                 }
             }
@@ -210,6 +225,7 @@ object BlurTrackerRules {
                 matched.add(bestIdx)
                 val t = trackedBoxes[bestIdx]
                 t.lastSeenMs = now
+                t.lastAnchorMs = now
                 if (nearFace != null) t.associatedFace = nearFace
                 val clampedCand = BoundingBox(
                     cand.x1.coerceIn(0f, screenW),
@@ -229,16 +245,21 @@ object BlurTrackerRules {
                 val isOccludedShrink = !isCleanWindowCapture && !didScroll && !isSceneCut && overlapsTracked &&
                     (clampedCand.width < t.box.width * 0.85f || clampedCand.height < t.box.height * 0.85f)
                 if (!withinDeadband && !isOccludedShrink) {
-                    val alpha = when {
+                    val posAlpha = when {
                         isStaticScreen -> 0.50f
                         isSceneCut || bestScore < 0.35f -> 1.0f
-                        isCleanWindowCapture -> 0.90f
                         else -> 0.85f
                     }
-                    val cx = t.box.centerX * (1f - alpha) + clampedCand.centerX * alpha
-                    val cy = t.box.centerY * (1f - alpha) + clampedCand.centerY * alpha
-                    val w = t.box.width * (1f - alpha) + clampedCand.width * alpha
-                    val h = t.box.height * (1f - alpha) + clampedCand.height * alpha
+                    val growing = clampedCand.width > t.box.width * 1.05f || clampedCand.height > t.box.height * 1.05f
+                    val sizeAlpha = when {
+                        isStaticScreen -> 0.45f
+                        isSceneCut || bestScore < 0.35f || growing -> 0.82f
+                        else -> 0.38f
+                    }
+                    val cx = t.box.centerX * (1f - posAlpha) + clampedCand.centerX * posAlpha
+                    val cy = t.box.centerY * (1f - posAlpha) + clampedCand.centerY * posAlpha
+                    val w = t.box.width * (1f - sizeAlpha) + clampedCand.width * sizeAlpha
+                    val h = t.box.height * (1f - sizeAlpha) + clampedCand.height * sizeAlpha
                     t.box = BoundingBox(
                         (cx - w / 2f).coerceIn(0f, screenW),
                         (cy - h / 2f).coerceIn(0f, screenH),
@@ -256,7 +277,8 @@ object BlurTrackerRules {
                             cand.y2.coerceIn(0f, screenH)
                         ),
                         now,
-                        nearFace
+                        nearFace,
+                        now
                     )
                 )
                 matched.add(trackedBoxes.lastIndex)
@@ -266,29 +288,74 @@ object BlurTrackerRules {
         for (i in trackedBoxes.indices) {
             if (i in matched) continue
             val t = trackedBoxes[i]
-            if (!isCleanWindowCapture && !didScroll && !isSceneCut) {
-                if (isStaticScreen || refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now)) {
-                    t.lastSeenMs = now
+            if (!didScroll && !isSceneCut) {
+                if (!isCleanWindowCapture) {
+                    if (isStaticScreen || refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now, updateLastSeen = true)) {
+                        t.lastSeenMs = now
+                        t.lastAnchorMs = now
+                    }
+                } else if (now - t.lastSeenMs <= 1_800L) {
+                    if (!refreshPersonAnchor(t, matchingPersons, screenW, screenH, now)) {
+                        refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now, updateLastSeen = false)
+                    }
                 }
             }
         }
 
-        val holdTimeMs = if (isCleanWindowCapture) {
+        if (isCleanWindowCapture) {
             when {
-                didScroll || isSceneCut -> 0L
-                isStaticScreen -> 1200L
-                else -> 480L
+                didScroll || isSceneCut -> trackedBoxes.removeAll { now - it.lastSeenMs > 0L }
+                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 1200L }
+                else -> trackedBoxes.removeAll { t ->
+                    val sinceSeen = now - t.lastSeenMs
+                    val sinceAnchor = now - t.lastAnchorMs
+                    !(sinceSeen <= 850L || (sinceAnchor <= 450L && sinceSeen <= 1_800L))
+                }
             }
         } else {
-            when {
+            val holdTimeMs = when {
                 didScroll -> 120L
                 isSceneCut -> 450L
                 isStaticScreen -> 2400L
                 else -> 1200L
             }
+            trackedBoxes.removeAll { now - it.lastSeenMs > holdTimeMs }
         }
-        trackedBoxes.removeAll { now - it.lastSeenMs > holdTimeMs }
         return trackedBoxes.map { it.box }
+    }
+
+    private fun refreshPersonAnchor(
+        t: TrackedBox,
+        matchingPersons: List<BoundingBox>,
+        screenW: Float,
+        screenH: Float,
+        now: Long
+    ): Boolean {
+        if (matchingPersons.isEmpty()) return false
+        val best = matchingPersons
+            .filter { p ->
+                val iou = p.iou(t.box)
+                val dx = abs(p.centerX - t.box.centerX)
+                val dy = abs(p.centerY - t.box.centerY)
+                iou > 0.18f || (dx <= maxOf(p.width, t.box.width) * 0.65f && dy <= maxOf(p.height, t.box.height) * 0.65f)
+            }
+            .minByOrNull { p -> hypot(p.centerX - t.box.centerX, p.centerY - t.box.centerY) }
+            ?: return false
+        val posAlpha = 0.85f
+        val cx = t.box.centerX * (1f - posAlpha) + best.centerX * posAlpha
+        val cy = t.box.centerY * (1f - posAlpha) + best.centerY * posAlpha
+        val w = t.box.width
+        val h = t.box.height
+        val newLeft = (cx - w / 2f).coerceIn(0f, (screenW - w).coerceAtLeast(0f))
+        val newTop = (cy - h / 2f).coerceIn(0f, (screenH - h).coerceAtLeast(0f))
+        t.box = BoundingBox(
+            newLeft,
+            newTop,
+            (newLeft + w).coerceAtMost(screenW),
+            (newTop + h).coerceAtMost(screenH)
+        )
+        t.lastAnchorMs = now
+        return true
     }
 
     private fun refreshOccludedFaceAnchor(
@@ -296,7 +363,8 @@ object BlurTrackerRules {
         matchingFaces: List<Detection>,
         screenW: Float,
         screenH: Float,
-        now: Long
+        now: Long,
+        updateLastSeen: Boolean = true
     ): Boolean {
         val af = t.associatedFace ?: return false
         val bestFace = matchingFaces
@@ -319,7 +387,8 @@ object BlurTrackerRules {
             (newTop + h).coerceAtMost(screenH)
         )
         t.associatedFace = bestFace.box
-        t.lastSeenMs = now
+        t.lastAnchorMs = now
+        if (updateLastSeen) t.lastSeenMs = now
         return true
     }
 }
@@ -426,6 +495,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastFrameTime = 0L
     private var lastNativeShotMs = 0L
     private val windowShotFallbackPackages = mutableSetOf<String>()
+    private val blackCenterStreakByPkg = mutableMapOf<String, Int>()
     @Volatile private var lastWindowClassName = ""
     private var currentSensitivity: Float = 0.25f
     private var activeBlurBoxes: List<BoundingBox> = emptyList()
@@ -727,7 +797,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = null
-                overlayManager?.clearBlurRegions()
+                resetIntimateVideoState()
+                overlayManager?.clearBlurRegionsNow()
                 evaluateAutoMovieCast()
             }
             return
@@ -783,7 +854,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     consecutiveAudioHits = 0
                     consecutiveSkipsOnSameVideo = 0
                     cleanFramesSinceSkip = 0
-                    overlayManager?.clearBlurRegions()
+                    resetIntimateVideoState()
+                    overlayManager?.clearBlurRegionsNow()
                 }
             }
             evaluateAutoMovieCast()
@@ -804,6 +876,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 if (!isProgressWidget && !hasZeroScrollDelta) {
                     userJustScrolled = true
                     lastScrollTimestamp = now
+                    // Invalidate previous Reel/post CLIP & SwiftFormer scores immediately on manual scroll/swipe
+                    resetIntimateVideoState()
                 }
                 if (now - lastGuardCheckMs >= 450L) {
                     checkContentGuardWindow(pkg, forceCheck = false)
@@ -1383,6 +1457,37 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         return transparentCount >= 3
     }
 
+    private fun isAllBlackCenter(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 16 || h < 16) return false
+        val pts = arrayOf(
+            w / 2 to h / 2,
+            w / 3 to h / 2,
+            (w * 2) / 3 to h / 2,
+            w / 2 to h / 3,
+            w / 2 to (h * 2) / 3
+        )
+        for ((x, y) in pts) {
+            val px = bmp.getPixel(x, y)
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            if (r > 2 || g > 2 || b > 2) return false
+        }
+        return true
+    }
+
+    private fun resetIntimateVideoState() {
+        clipGeneration.incrementAndGet()
+        lastClipScore = null
+        lastClipScoredMs = 0L
+        lastEvaluatedClipMs = 0L
+        lastSceneSafety = null
+        consecutiveIntimateHits = 0
+        staticClipEvaluated = false
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     private fun handleScreenshotResult(
         screenshot: ScreenshotResult,
@@ -1407,6 +1512,23 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                                 Log.w(TAG, "SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; falling back to display capture")
                             }
                             return@launch
+                        }
+                        if (isCleanWindowCapture && capturePkg.isNotBlank()) {
+                            val checkBlackHole = IntimateExitRules.isSocialFeedApp(capturePkg) ||
+                                cachedAudioManager?.isMusicActive == true
+                            if (checkBlackHole && isAllBlackCenter(softBitmap)) {
+                                val streak = (blackCenterStreakByPkg[capturePkg] ?: 0) + 1
+                                blackCenterStreakByPkg[capturePkg] = streak
+                                if (streak >= 3) {
+                                    blackCenterStreakByPkg.remove(capturePkg)
+                                    windowShotFallbackPackages.add(capturePkg)
+                                    Log.w(TAG, "Opaque black SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; falling back to display capture")
+                                    softBitmap.recycle()
+                                    return@launch
+                                }
+                            } else {
+                                blackCenterStreakByPkg.remove(capturePkg)
+                            }
                         }
                         val offsetX = winBounds?.left?.toFloat() ?: 0f
                         val offsetY = winBounds?.top?.toFloat() ?: 0f
@@ -1643,6 +1765,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (!screenChange.isStatic || screenChange.isSceneCut) {
                 staticClipEvaluated = false
             }
+            if (screenChange.isSceneCut && activeContext == MediaAppContext.REELS_SHORT) {
+                resetIntimateVideoState()
+            }
 
             if (screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
                 publishHealth {
@@ -1705,6 +1830,12 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 GenderFilter.MALE_ONLY -> filtered.faces.filter { it.label.isFemale == true }
             }
 
+            val matchingPersons = when (genderFilter) {
+                GenderFilter.BOTH -> personBoxes.map { it.box }
+                GenderFilter.FEMALE_ONLY -> personBoxes.filter { it.gender == PersonGender.FEMALE && it.confidence >= 0.30f }.map { it.box }
+                GenderFilter.MALE_ONLY -> personBoxes.filter { it.gender == PersonGender.MALE && it.confidence >= 0.30f }.map { it.box }
+            }
+
             val needsTransform = winOffsetX != 0f || winOffsetY != 0f || winScaleX != 1f || winScaleY != 1f
             fun mapBox(b: BoundingBox): BoundingBox = if (!needsTransform) b else BoundingBox(
                 winOffsetX + b.x1 * winScaleX,
@@ -1716,6 +1847,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val screenProtected = if (needsTransform) filtered.protectedFaces.map(::mapBox) else filtered.protectedFaces
             val screenMatchingFaces = if (needsTransform) matchingFaces.map { it.copy(box = mapBox(it.box)) } else matchingFaces
             val screenOppositeFaces = if (needsTransform) oppositeFaces.map { it.copy(box = mapBox(it.box)) } else oppositeFaces
+            val screenMatchingPersons = if (needsTransform) matchingPersons.map(::mapBox) else matchingPersons
             val trackScreenW = if (needsTransform) maxOf(winOffsetX + bWidth * winScaleX, resources.displayMetrics.widthPixels.toFloat()) else bWidth
             val trackScreenH = if (needsTransform) maxOf(winOffsetY + bHeight * winScaleY, resources.displayMetrics.heightPixels.toFloat()) else bHeight
 
@@ -1730,14 +1862,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 isStaticScreen = lastScreenIsStatic,
                 isSceneCut = screenChange.isSceneCut,
                 didScroll = didScrollRecently && !screenChange.isStatic,
-                isCleanWindowCapture = isCleanWindowCapture
+                isCleanWindowCapture = isCleanWindowCapture,
+                matchingPersons = screenMatchingPersons
             )
 
             if (preferencesManager?.getIsEnabled() != true || isIdleOrSystemPackage(lastForegroundPackage)) {
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = currentSignature
-                overlayManager?.clearBlurRegions()
+                overlayManager?.clearBlurRegionsNow()
             } else if (boxesToApply.isNotEmpty()) {
                 activeBlurBoxes = boxesToApply
                 if (currentSignature.count { it != -1 } >= 8) {
@@ -1819,7 +1952,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     clipMargin = freshClip?.margin ?: 0f,
                     allowDarkClipFallback = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER),
                     continuingIntimateScene = continuingIntimateScene,
-                    hasFreshVisual = hasFreshVisual
+                    hasFreshVisual = hasFreshVisual,
+                    isSocialReel = (activeContext == MediaAppContext.REELS_SHORT)
                 )
                 // On social home feeds (reading text/posts), blur boxes still protect media; never auto-scroll/back unless explicit nudity
                 val signals = if (isSocialFeedBrowse && rawSignals.triggered && !rawSignals.reason.contains("Explicit")) {
@@ -2299,6 +2433,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         trackedBoxes.clear()
         activeBlurBoxes = emptyList()
         lastScreenSignature = null
+        windowShotFallbackPackages.clear()
+        blackCenterStreakByPkg.clear()
         notificationShown = false
 
         virtualDisplay?.release(); virtualDisplay = null

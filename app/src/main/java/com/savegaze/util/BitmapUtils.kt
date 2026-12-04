@@ -422,13 +422,20 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
 
     for (y in checkYStart until bHeight - 4 step 3) {
         var uiBgCount = 0
+        var actionBtnCount = 0
         var total = 0
+        var minR = 255; var maxR = 0
+        var minG = 255; var maxG = 0
+        var minB = 255; var maxB = 0
         var x = sampleLeft
         while (x <= sampleRight) {
             val p = this.getPixel(x, y)
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
+            if (r < minR) minR = r; if (r > maxR) maxR = r
+            if (g < minG) minG = g; if (g > maxG) maxG = g
+            if (b < minB) minB = b; if (b > maxB) maxB = b
 
             // Web dark mode page background / card footer (#181818 to #343434)
             val isDarkUi = (r in 20..52 && g in 20..52 && b in 20..56 && kotlin.math.abs(r - g) <= 5 && kotlin.math.abs(g - b) <= 5)
@@ -437,14 +444,18 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
             // Blue action buttons ("Visit")
             val isActionBtn = (b > 190 && b > r + 38 && b > g + 20)
 
-            if (isDarkUi || isLightUi || isActionBtn) {
+            if (isDarkUi || isLightUi) {
                 uiBgCount++
+            }
+            if (isActionBtn) {
+                actionBtnCount++
             }
             total++
             x += step
         }
 
-        if (total > 0 && uiBgCount.toFloat() / total >= 0.80f) {
+        val isUniformRow = (maxR - minR <= 8) && (maxG - minG <= 8) && (maxB - minB <= 8)
+        if (total > 0 && ((isUniformRow && uiBgCount.toFloat() / total >= 0.80f) || actionBtnCount.toFloat() / total >= 0.80f)) {
             return y.toFloat()
         }
     }

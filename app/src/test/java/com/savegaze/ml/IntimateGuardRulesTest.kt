@@ -634,9 +634,105 @@ class IntimateGuardRulesTest {
         )
         assertEquals(MediaAppContext.BROWSER_OR_GENERAL, fbHomeWithComposer)
 
-        // Side-profile kissing Reel with 1 detected face + strong CLIP triggers instant swipe on Reels
+        // Scrolled Facebook Home Feed video (composer scrolled off-screen, SeekBar visible, no Reel hints) must stay BROWSER_OR_GENERAL
+        val fbScrolledFeedVideo = IntimateExitRules.classifyContext(
+            packageName = "com.facebook.katana",
+            treeHints = setOf("com.facebook.katana:id/feed_story_container"),
+            hasSeekBarOrPlayerControls = true,
+            isLandscape = false
+        )
+        assertEquals(MediaAppContext.BROWSER_OR_GENERAL, fbScrolledFeedVideo)
+
+        // Normal fitness/fashion/swimwear Reel (high SwiftFormer nsfw, low CLIP) must NOT skip
+        val singleWoman = PersonGenderBox(PersonGender.FEMALE, 0.88f, BoundingBox(260f, 320f, 820f, 1800f), 0.05f)
         val reelFace = Detection(NudeLabel.FACE_FEMALE, 0.85f, BoundingBox(380f, 520f, 620f, 780f))
-        val reelSideProfileKiss = IntimateSceneRules.evaluate(
+        val normalFitnessReel = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace),
+            personBoxes = listOf(singleWoman),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.88f, sfw = 0.12f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.25f,
+            clipMargin = -0.04f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Normal fitness/fashion Reel must blur only, NOT skip", normalFitnessReel.triggered)
+
+        // Normal 1-person vlog/selfie Reel with moderate CLIP spike must NOT skip
+        val singleVlogReel = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace),
+            personBoxes = listOf(singleWoman),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.12f, sfw = 0.88f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.84f,
+            clipMargin = 0.036f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Single-person vlog/selfie Reel must NOT skip", singleVlogReel.triggered)
+
+        // Normal 2-friends/smiling-couple Reel on Frame 1 before MobileCLIP scores must NOT skip
+        val closeFaceA = Detection(NudeLabel.FACE_MALE, 0.84f, BoundingBox(260f, 520f, 490f, 770f))
+        val closeFaceB = Detection(NudeLabel.FACE_FEMALE, 0.86f, BoundingBox(480f, 530f, 710f, 780f))
+        val normalCoupleBeforeClip = IntimateSceneRules.evaluate(
+            detections = listOf(closeFaceA, closeFaceB),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.40f, sfw = 0.60f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0f,
+            clipMargin = 0f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Smiling couple Reel before CLIP arrives must NOT skip", normalCoupleBeforeClip.triggered)
+
+        // Real kissing Reel (2 close faces + strong CLIP) triggers instant swipe
+        val realKissReel = IntimateSceneRules.evaluate(
+            detections = listOf(closeFaceA, closeFaceB),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.15f, sfw = 0.85f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.89f,
+            clipMargin = 0.048f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue(realKissReel.triggered)
+        assertTrue(realKissReel.instant)
+
+        // 2-person side-profile kissing Reel triggers on 2 consecutive CLIP scans (not single-frame)
+        val personA = PersonGenderBox(PersonGender.MALE, 0.85f, BoundingBox(180f, 400f, 580f, 1650f), 0.05f)
+        val personB = PersonGenderBox(PersonGender.FEMALE, 0.86f, BoundingBox(480f, 420f, 880f, 1680f), 0.05f)
+        val reelTwoPersonKiss = IntimateSceneRules.evaluate(
+            detections = listOf(reelFace),
+            personBoxes = listOf(personA, personB),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.10f, sfw = 0.90f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.86f,
+            clipMargin = 0.038f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue(reelTwoPersonKiss.triggered)
+        assertFalse(reelTwoPersonKiss.instant)
+
+        // Extreme close-up single-face side-profile kiss (0.91 / 0.052) also triggers (requires 2 scans)
+        val reelExtremeSingleFaceKiss = IntimateSceneRules.evaluate(
             detections = listOf(reelFace),
             personBoxes = emptyList(),
             sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.08f, sfw = 0.92f),
@@ -644,12 +740,13 @@ class IntimateGuardRulesTest {
             audioLabel = null,
             screenW = 1080f,
             screenH = 2340f,
-            clipKissProb = 0.88f,
-            clipMargin = 0.040f,
-            allowDarkClipFallback = false
+            clipKissProb = 0.91f,
+            clipMargin = 0.052f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
         )
-        assertTrue(reelSideProfileKiss.triggered)
-        assertTrue(reelSideProfileKiss.instant)
+        assertTrue(reelExtremeSingleFaceKiss.triggered)
+        assertFalse(reelExtremeSingleFaceKiss.instant)
     }
 
     @Test
@@ -673,7 +770,7 @@ class IntimateGuardRulesTest {
         )
         assertEquals(1, f1.size)
 
-        // With clean window capture (no overlay in screenshot), moving further away shrinks the box cleanly
+        // With clean window capture, sudden shrink is damped smoothly (no wild jump) while still shrinking toward real bounds
         val f2 = BlurTrackerRules.updateTrackedBoxes(
             trackedBoxes = tracked,
             candidateBoxes = listOf(furtherBody),
@@ -688,39 +785,59 @@ class IntimateGuardRulesTest {
             isCleanWindowCapture = true
         )
         assertEquals(1, f2.size)
-        assertTrue("Clean window capture must allow shrinking to match real subject", f2[0].width < closeUpBody.width * 0.7f)
+        assertTrue("Clean window capture must shrink smoothly toward real subject", f2[0].width < closeUpBody.width * 0.92f)
+        assertTrue("Damped size EMA must avoid violent single-frame collapse", f2[0].width > furtherBody.width * 1.15f)
 
-        // Single missed frame (340ms < 480ms hold) stays rock-solid with zero flicker
-        val f3SingleMiss = BlurTrackerRules.updateTrackedBoxes(
+        // Survives 2 missed detection frames (680ms <= 850ms) with zero flicker
+        val f3DoubleMiss = BlurTrackerRules.updateTrackedBoxes(
             trackedBoxes = tracked,
             candidateBoxes = emptyList(),
             matchingFaces = emptyList(),
             oppositeFaces = emptyList(),
             screenW = 1080f,
             screenH = 2340f,
-            now = 1_680L,
+            now = 2_020L,
             isStaticScreen = false,
             isSceneCut = false,
             didScroll = false,
             isCleanWindowCapture = true
         )
-        assertEquals(1, f3SingleMiss.size)
+        assertEquals(1, f3DoubleMiss.size)
 
-        // Swiping to a clean Reel drops the old box immediately (zero ghost box!)
-        val f4SwipeClean = BlurTrackerRules.updateTrackedBoxes(
+        // Live matchingPerson box keeps tracking the moving person smoothly past 850ms up to 1.8s
+        val movedPerson = BoundingBox(420f, 600f, 800f, 1360f)
+        val f4PersonAnchor = BlurTrackerRules.updateTrackedBoxes(
             trackedBoxes = tracked,
             candidateBoxes = emptyList(),
             matchingFaces = emptyList(),
             oppositeFaces = emptyList(),
             screenW = 1080f,
             screenH = 2340f,
-            now = 1_750L,
+            now = 2_600L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true,
+            matchingPersons = listOf(movedPerson)
+        )
+        assertEquals(1, f4PersonAnchor.size)
+        assertTrue("Person anchor must follow moving subject right", f4PersonAnchor[0].centerX > f3DoubleMiss[0].centerX + 30f)
+
+        // Swiping to a clean Reel drops the old box immediately (zero ghost box!)
+        val f5SwipeClean = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 2_700L,
             isStaticScreen = false,
             isSceneCut = false,
             didScroll = true,
             isCleanWindowCapture = true
         )
-        assertTrue(f4SwipeClean.isEmpty())
+        assertTrue(f5SwipeClean.isEmpty())
     }
 
     @Test

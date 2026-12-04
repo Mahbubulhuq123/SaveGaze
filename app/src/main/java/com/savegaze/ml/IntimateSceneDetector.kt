@@ -140,7 +140,8 @@ object IntimateSceneRules {
         clipMargin: Float = 0f,
         allowDarkClipFallback: Boolean = false,
         continuingIntimateScene: Boolean = false,
-        hasFreshVisual: Boolean = (sceneSafety != null || clipKissProb > 0f || clipMargin != 0f)
+        hasFreshVisual: Boolean = (sceneSafety != null || clipKissProb > 0f || clipMargin != 0f),
+        isSocialReel: Boolean = false
     ): IntimateSignals {
         val explicitThresh = sensitivity.coerceIn(0.26f, 0.45f)
         val hasExplicit = detections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
@@ -152,7 +153,11 @@ object IntimateSceneRules {
         val kissOrBedCue = hasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH)
 
         // 1. Explicit visual nudity confirmed by scene classifier or high NudeNet confidence
-        val explicitNsfwFloor = if (continuingIntimateScene) 0.35f else 0.42f
+        val explicitNsfwFloor = when {
+            isSocialReel -> 0.48f
+            continuingIntimateScene -> 0.35f
+            else -> 0.42f
+        }
         if (hasExplicit && (nsfwProb >= explicitNsfwFloor || highExplicit)) {
             return IntimateSignals(
                 triggered = true,
@@ -163,9 +168,14 @@ object IntimateSceneRules {
             )
         }
 
-        // 2. Strong overall NSFW/suggestive frame (bed scenes, lingerie/partial nudity)
+        // 2. Strong overall NSFW/suggestive frame (on social Reels, never skip fitness/fashion/swimwear on bare SwiftFormer alone)
         val nsfwSceneFloor = if (continuingIntimateScene) 0.65f else 0.82f
-        if (nsfwProb >= nsfwSceneFloor) {
+        val rule2Triggered = if (isSocialReel) {
+            nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.72f))
+        } else {
+            nsfwProb >= nsfwSceneFloor
+        }
+        if (rule2Triggered) {
             return IntimateSignals(
                 triggered = true,
                 instant = continuingIntimateScene || nsfwProb >= 0.93f,
@@ -175,39 +185,59 @@ object IntimateSceneRules {
             )
         }
 
-        // 3. MobileCLIP2-S0 clothed kissing / bed / romantic embrace detector (daylight, night, heterosexual & same-sex)
+        // 3. MobileCLIP2-S0 clothed kissing / bed / romantic embrace detector
         val hasHumanCue = faces.isNotEmpty() || personBoxes.isNotEmpty() || hasSemiNude || nsfwProb >= 0.16f
-        val closePairClip = kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f
-        val humanBackedClip = hasHumanCue && clipKissProb >= 0.75f && clipMargin >= 0.025f
-        val darkMovieBedClip = allowDarkClipFallback && clipKissProb >= 0.82f && clipMargin >= 0.027f
-        val continueMovieClip = continuingIntimateScene && allowDarkClipFallback &&
-            ((kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f) ||
-                (clipKissProb >= 0.80f && clipMargin >= 0.026f))
-        if (closePairClip || humanBackedClip || darkMovieBedClip || continueMovieClip) {
-            val isInstantKiss = if (continueMovieClip) {
-                true
-            } else if (allowDarkClipFallback) {
-                (closePairClip && clipKissProb >= 0.78f && clipMargin >= 0.028f) ||
-                    (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f) ||
-                    (darkMovieBedClip && clipKissProb >= 0.87f && clipMargin >= 0.038f)
-            } else {
-                (closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f) ||
-                    (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f)
+        if (isSocialReel) {
+            val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
+            val reelClosePairClip = kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.030f
+            val reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.84f && clipMargin >= 0.036f
+            val reelSingleFaceExtremeKiss = hasHumanCue && clipKissProb >= 0.90f && clipMargin >= 0.050f
+            if (reelClosePairClip || reelTwoPersonClip || reelSingleFaceExtremeKiss) {
+                val isInstantKiss = reelClosePairClip && clipKissProb >= 0.88f && clipMargin >= 0.045f
+                return IntimateSignals(
+                    triggered = true,
+                    instant = isInstantKiss,
+                    reason = "Intimate Scene / Kissing (CLIP)",
+                    confidence = clipKissProb,
+                    isKissOrBedCue = true
+                )
             }
-            return IntimateSignals(
-                triggered = true,
-                instant = isInstantKiss,
-                reason = "Intimate Scene / Kissing (CLIP)",
-                confidence = clipKissProb,
-                isKissOrBedCue = true
-            )
+        } else {
+            val closePairClip = kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f
+            val humanBackedClip = hasHumanCue && clipKissProb >= 0.75f && clipMargin >= 0.025f
+            val darkMovieBedClip = allowDarkClipFallback && clipKissProb >= 0.82f && clipMargin >= 0.027f
+            val continueMovieClip = continuingIntimateScene && allowDarkClipFallback &&
+                ((kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f) ||
+                    (clipKissProb >= 0.80f && clipMargin >= 0.026f))
+            if (closePairClip || humanBackedClip || darkMovieBedClip || continueMovieClip) {
+                val isInstantKiss = if (continueMovieClip) {
+                    true
+                } else if (allowDarkClipFallback) {
+                    (closePairClip && clipKissProb >= 0.78f && clipMargin >= 0.028f) ||
+                        (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f) ||
+                        (darkMovieBedClip && clipKissProb >= 0.87f && clipMargin >= 0.038f)
+                } else {
+                    (closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f) ||
+                        (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f)
+                }
+                return IntimateSignals(
+                    triggered = true,
+                    instant = isInstantKiss,
+                    reason = "Intimate Scene / Kissing (CLIP)",
+                    confidence = clipKissProb,
+                    isKissOrBedCue = true
+                )
+            }
         }
 
         // 4. Kissing / bed pose must have real NSFW, semi-nude, or intimate audio support;
-        // never let noisy low SwiftFormer scores override a fresh safe CLIP score (prevents post-skip loops)
+        // on social Reels, never fire before a fresh CLIP score arrives (avoids skipping smiling couples/friends on Frame 1)
         val hasFreshClipScore = hasFreshVisual && (clipKissProb > 0f || clipMargin != 0f)
         val clipClearlySafe = hasFreshClipScore && (clipKissProb < 0.74f || clipMargin < 0.023f)
-        val poseTriggered = if (clipClearlySafe) {
+        val poseTriggered = if (isSocialReel) {
+            hasFreshClipScore && !clipClearlySafe &&
+                (nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.78f))
+        } else if (clipClearlySafe) {
             nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.42f)
         } else {
             nsfwProb >= 0.36f || (nsfwProb >= 0.24f && (hasSemiNude || audioScore >= 0.35f))
