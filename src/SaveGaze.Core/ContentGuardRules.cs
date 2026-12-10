@@ -221,18 +221,28 @@ public static class ContentGuardRules
                string.Equals(HashLegacyUnsalted(inputPassword), storedHash, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool IsExtensionManagementScreen(string processName, string windowTitle, string? urlText)
+    /// <summary>
+    /// Matches ONLY SaveGaze's own extension details page, never the general extensions list or other extensions.
+    /// </summary>
+    public static bool IsSaveGazeExtensionPage(
+        string processName,
+        string windowTitle,
+        string? urlText,
+        string? extensionId = null)
     {
         if (!ContentGuardLists.DesktopBrowserProcesses.Contains(processName)) return false;
         string title = (windowTitle ?? "").ToLowerInvariant();
         string url = (urlText ?? "").ToLowerInvariant();
-        return title.StartsWith("extensions -") ||
-               title.StartsWith("extensions –") ||
-               title.Equals("extensions") ||
-               title.Contains("extensions - " + BrandConfig.AppName.ToLowerInvariant()) ||
-               title.Contains("addons") ||
-               url.Contains("://extensions") ||
-               url.Contains("about:addons");
+        bool isExtContext = url.Contains("://extensions") || url.Contains("about:addons") || title.Contains("extensions");
+        if (!isExtContext) return false;
+
+        if (url.Contains($"id={BrandConfig.DefaultExtensionId}", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrWhiteSpace(extensionId) &&
+            url.Contains($"id={extensionId.Trim()}", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return title.Contains("extensions - " + BrandConfig.AppName.ToLowerInvariant());
     }
 
     /// <summary>

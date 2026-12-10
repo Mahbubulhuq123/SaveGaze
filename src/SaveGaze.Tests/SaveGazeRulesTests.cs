@@ -183,6 +183,13 @@ public sealed class SaveGazeRulesTests
         Assert.True(ContentGuardRules.IsWindowsUninstallTamperWindow("mmc", "Task Scheduler"));
         Assert.True(ContentGuardRules.IsWindowsUninstallTamperWindow("systemsettings", "Uninstall SaveGaze"));
         Assert.False(ContentGuardRules.IsWindowsUninstallTamperWindow("SaveGaze-Setup-win-x64", "SaveGaze PC Setup"));
+
+        // Extension tamper guard protects ONLY SaveGaze's own extension, never the general extensions page or other extensions
+        Assert.False(ContentGuardRules.IsSaveGazeExtensionPage("brave", "Extensions - Brave", "brave://extensions/"));
+        Assert.False(ContentGuardRules.IsSaveGazeExtensionPage("chrome", "Extensions - Google Chrome", "chrome://extensions/"));
+        Assert.False(ContentGuardRules.IsSaveGazeExtensionPage("brave", "Extensions - Brave", "brave://extensions/?id=otherextensionid123456"));
+        Assert.True(ContentGuardRules.IsSaveGazeExtensionPage("brave", "Extensions - Brave", $"brave://extensions/?id={BrandConfig.DefaultExtensionId}"));
+        Assert.True(ContentGuardRules.IsSaveGazeExtensionPage("chrome", "Extensions - Google Chrome", "chrome://extensions/?id=customsavegazeid", "customsavegazeid"));
     }
 
     [Fact]

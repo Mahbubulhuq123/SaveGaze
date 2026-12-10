@@ -1,11 +1,11 @@
 ﻿{
     "installerSize":  181761536,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.2.1: Mobile v4.6 parity — all protection toggles \u0026 Uninstall Protection default OFF for new users, \u0027Are you sure?\u0027 confirmation before enabling Uninstall Protection, strict uninstall block while Uninstall Protection is ON (in-app \u0026 installer updates stay allowed).",
-    "tagName":  "pc-v1.2.1",
-    "publishedAt":  "2026-12-03T19:42:10Z",
-    "versionName":  "1.2.1",
-    "versionCode":  10201,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.1/SaveGaze-Extension.zip"
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.2.2: Scope browser extension protection strictly to SaveGaze\u0027s own extension (general brave://extensions \u0026 chrome://extensions pages and all other extensions are never blocked).",
+    "tagName":  "pc-v1.2.2",
+    "publishedAt":  "2026-12-10T13:36:43Z",
+    "versionName":  "1.2.2",
+    "versionCode":  10202,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-Extension.zip"
 }

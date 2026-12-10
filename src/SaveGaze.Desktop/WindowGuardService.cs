@@ -23,7 +23,6 @@ public sealed class WindowGuardService : IDisposable
 
     private readonly System.Windows.Forms.Timer _tickTimer;
     private readonly HashSet<string> _drmWarnedSession = new(StringComparer.OrdinalIgnoreCase);
-    private bool _challengeActive;
     private long _lastBlockMs;
     private long _lastCaptionTriggerMs;
     private long _lastPolicySyncMs;
@@ -107,7 +106,7 @@ public sealed class WindowGuardService : IDisposable
         }
 
         // 4. Browser Extension Removal Dialog Defense
-        if (cfg.TamperGuardEnabled && !_challengeActive)
+        if (cfg.TamperGuardEnabled)
         {
             CheckBrowserExtensionRemoveDialogs(cfg);
         }
@@ -147,27 +146,14 @@ public sealed class WindowGuardService : IDisposable
         bool isBrowser = ContentGuardLists.DesktopBrowserProcesses.Contains(procName);
         string urlText = isBrowser ? ContextExitController.TryReadBrowserAddressBar(hwnd) : "";
 
-        // 7. Extension settings tamper protection
-        if (cfg.TamperGuardEnabled && isBrowser && !_challengeActive &&
-            ContentGuardRules.IsExtensionManagementScreen(procName, title, urlText))
+        // 7. SaveGaze-only extension details protection (never blocks general extensions page or other extensions)
+        if (cfg.TamperGuardEnabled && isBrowser &&
+            ContentGuardRules.IsSaveGazeExtensionPage(procName, title, urlText, cfg.ExtensionId))
         {
-            _challengeActive = true;
-            try
-            {
-                bool passed = VerificationDialogForm.VerifyProtectionChange(
-                    "Extension Management & Deactivation", cfg.PasswordHash, null, requireSentence: true);
-                if (!passed)
-                {
-                    CloseActiveTab(hwnd);
-                    _overlay.ShowBlockBanner("Extension Shield Active",
-                        $"Extension settings closed to protect {BrandConfig.AppName}.");
-                    return;
-                }
-            }
-            finally
-            {
-                _challengeActive = false;
-            }
+            CloseActiveTab(hwnd);
+            _overlay.ShowBlockBanner("SaveGaze Extension Protected",
+                $"Turn OFF Uninstall Protection in {BrandConfig.DesktopDisplayName} first to modify the {BrandConfig.AppName} extension.");
+            return;
         }
 
         // 8. DRM App/Site Policy (Warn Only / Auto-Block / Off)
@@ -282,18 +268,8 @@ public sealed class WindowGuardService : IDisposable
                         if (dlg != null)
                         {
                             NativeMethods.SendKey(NativeMethods.VK_ESCAPE);
-                            _challengeActive = true;
-                            try
-                            {
-                                _overlay.ShowBlockBanner("Extension Protected",
-                                    $"{BrandConfig.AppName} extension removal was blocked.");
-                                VerificationDialogForm.VerifyProtectionChange(
-                                    $"Uninstall {BrandConfig.AppName} Extension", cfg.PasswordHash, null, requireSentence: true);
-                            }
-                            finally
-                            {
-                                _challengeActive = false;
-                            }
+                            _overlay.ShowBlockBanner("SaveGaze Extension Protected",
+                                $"{BrandConfig.AppName} extension cannot be removed while Uninstall Protection is ON.");
                             return;
                         }
                     }
