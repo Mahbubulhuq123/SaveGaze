@@ -199,6 +199,7 @@ public sealed class UpdateDialogForm : Form
 
             if (targetFile.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
+                ProcessGuard.PrepareForGracefulExit();
                 string installDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
                 Process.Start(new ProcessStartInfo
                 {

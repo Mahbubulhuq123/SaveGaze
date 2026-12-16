@@ -1,4 +1,7 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using SaveGaze.Core;
+using SaveGaze.Desktop;
 using Xunit;
 
 namespace SaveGaze.Tests;
@@ -293,5 +296,41 @@ public sealed class SaveGazeRulesTests
         var hit = CommunitySkipRules.FindActiveSkipWindow(59_650L, segs);
         Assert.NotNull(hit);
         Assert.Equal(95_400L, hit!.TargetEndMs);
+    }
+
+    [Fact]
+    public void ProcessGuardBuildsTerminateDenyDaclAndExitMarkerRoundTrips()
+    {
+        var baseSd = new RawSecurityDescriptor("D:(A;;GA;;;BA)");
+        byte[] orig = new byte[baseSd.BinaryLength];
+        baseSd.GetBinaryForm(orig, 0);
+
+        byte[] hardened = ProcessGuard.BuildTerminateDenyDacl(orig);
+        var updatedSd = new RawSecurityDescriptor(hardened, 0);
+        Assert.NotNull(updatedSd.DiscretionaryAcl);
+        Assert.True(updatedSd.DiscretionaryAcl!.Count >= 2);
+
+        var firstAce = Assert.IsType<CommonAce>(updatedSd.DiscretionaryAcl[0]);
+        Assert.Equal(AceQualifier.AccessDenied, firstAce.AceQualifier);
+        Assert.Equal(0x0001, firstAce.AccessMask);
+        Assert.Equal(new SecurityIdentifier(WellKnownSidType.WorldSid, null), firstAce.SecurityIdentifier);
+
+        string? prevDir = Environment.GetEnvironmentVariable("SAVEGAZE_DATA_DIR");
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"sg_pg_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            Environment.SetEnvironmentVariable("SAVEGAZE_DATA_DIR", tmpDir);
+            Assert.False(File.Exists(ProcessGuard.ExitMarkerPath));
+            ProcessGuard.MarkGracefulExit();
+            Assert.True(File.Exists(ProcessGuard.ExitMarkerPath));
+            ProcessGuard.ClearGracefulExitMarker();
+            Assert.False(File.Exists(ProcessGuard.ExitMarkerPath));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SAVEGAZE_DATA_DIR", prevDir);
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
     }
 }

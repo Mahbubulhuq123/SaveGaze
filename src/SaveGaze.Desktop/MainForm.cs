@@ -203,9 +203,10 @@ public sealed class MainForm : Form
     private static readonly Color AccentPurple = Color.FromArgb(124, 58, 237);
     private static readonly Color AccentGreen = Color.FromArgb(34, 197, 94);
 
-    public MainForm(bool startMinimized)
+    public MainForm(bool startMinimized, bool tamperRestarted = false)
     {
         _config = AppConfig.Load();
+        ProcessGuard.Apply(_config.TamperGuardEnabled);
         _overlay = new OverlayManager(this);
         _overlay.SetStyleAndOpacity(_config.BlurStyle, _config.BlurOpacity);
 
@@ -237,6 +238,12 @@ public sealed class MainForm : Form
                 Hide();
                 ShowInTaskbar = false;
             }
+            if (tamperRestarted && _config.TamperGuardEnabled)
+            {
+                _overlay.ShowBlockBanner(
+                    "Uninstall Protection Active",
+                    $"{BrandConfig.DesktopDisplayName} was forcibly ended and automatically restored.");
+            }
             await InitializeAiEnginesAsync();
             if (_config.AutoCheckUpdates)
             {
@@ -250,6 +257,7 @@ public sealed class MainForm : Form
     public void ExitForUpdate()
     {
         if (InvokeRequired) { BeginInvoke(ExitForUpdate); return; }
+        ProcessGuard.PrepareForGracefulExit();
         _allowExit = true;
         Application.Exit();
     }
@@ -918,6 +926,7 @@ public sealed class MainForm : Form
     {
         _config.TamperGuardEnabled = enabled;
         SaveAndSync();
+        ProcessGuard.Apply(enabled);
         BindConfigToUi();
     }
 
@@ -1226,6 +1235,7 @@ public sealed class MainForm : Form
 
     private void RefreshHealthLabels()
     {
+        ProcessGuard.Apply(_config.TamperGuardEnabled);
         var snap = _scanner?.Health;
         if (snap != null)
         {
@@ -1609,6 +1619,8 @@ public sealed class MainForm : Form
 
         _uiRefreshTimer.Stop();
         _uiRefreshTimer.Dispose();
+        // Legit exits (update/uninstall/shutdown) release deny DACL and stop watchdog cleanly
+        ProcessGuard.PrepareForGracefulExit();
         _guardService.Dispose();
         _scanner?.Dispose();
         _audioMonitor?.Dispose();

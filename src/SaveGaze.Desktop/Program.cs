@@ -23,6 +23,11 @@ internal static class Program
             return NativeMessagingHost.RunLoop();
         }
 
+        if (args.Any(a => a.Equals("--watchdog", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ProcessGuard.RunWatchdog();
+        }
+
         if (args.Any(a => a.Equals("--verify", StringComparison.OrdinalIgnoreCase)))
         {
             int idx = Array.FindIndex(args, a => a.Equals("--verify", StringComparison.OrdinalIgnoreCase));
@@ -65,8 +70,10 @@ internal static class Program
             return 0;
         }
 
+        ProcessGuard.ClearGracefulExitMarker();
         bool minimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-        var form = new MainForm(startMinimized: minimized);
+        bool tamperRestarted = args.Any(a => a.Equals("--tamper-restarted", StringComparison.OrdinalIgnoreCase));
+        var form = new MainForm(startMinimized: minimized, tamperRestarted: tamperRestarted);
         StartPipeListener(form);
         Application.Run(form);
         return 0;
@@ -140,6 +147,7 @@ internal static class Program
                         string installerPath = line["apply_update:".Length..].Trim();
                         if (IsVerifiedSaveGazeInstaller(installerPath))
                         {
+                            ProcessGuard.PrepareForGracefulExit();
                             string installDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
                             Process.Start(new ProcessStartInfo
                             {

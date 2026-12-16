@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181761536,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.2.2: Scope browser extension protection strictly to SaveGaze\u0027s own extension (general brave://extensions \u0026 chrome://extensions pages and all other extensions are never blocked).",
-    "tagName":  "pc-v1.2.2",
-    "publishedAt":  "2026-12-10T13:36:43Z",
-    "versionName":  "1.2.2",
-    "versionCode":  10202,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.2/SaveGaze-Extension.zip"
+    "installerSize":  181762048,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.3/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.3/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.2.3: Uninstall Protection now denies Task Manager End-task on SaveGaze (Access Denied) and runs a hidden companion watchdog that relaunches SaveGaze within ~1s if forcibly terminated, while keeping Task Manager normal for other apps and allowing seamless in-app/installer updates.",
+    "tagName":  "pc-v1.2.3",
+    "publishedAt":  "2026-12-16T17:24:33Z",
+    "versionName":  "1.2.3",
+    "versionCode":  10203,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.2.3/SaveGaze-Extension.zip"
 }
