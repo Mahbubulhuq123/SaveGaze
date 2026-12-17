@@ -1,8 +1,8 @@
 {
-  "versionCode": 50200,
-  "versionName": "5.2",
-  "publishedAt": "2026-12-17T18:17:59Z",
-  "releaseNotes": "• Fix: Matched release APK signing certificate so in-app updates install cleanly over v5.0 without 'App not installed'.\n• Fix: Stopped Guard screen vertical jitter after returning from Telegram (removed infinite ON_RESUME re-trigger loop) and added direct tg:// link + direct pairing-code support in @SaveGaze_Bot.\n• Security & UI: Includes all v5.1 updates — current-email OTP gate on email changes, Gender filter None + all settings off by default, Uninstall lock on gender changes, and matte UI cleanup.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.2/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110422602
+  "versionCode": 50300,
+  "versionName": "5.3",
+  "publishedAt": "2026-12-17T18:57:25Z",
+  "releaseNotes": "• Fix: Moved Telegram pairing state to strongly consistent Cloudflare D1 so Check status succeeds immediately after tapping Start in @SaveGaze_Bot.\n• Improvement: Added 52 built-in severe nudity movies and series plus broader browser search database checks alongside the manual Blocked titles list.\n• UI: Grouped Settings and Guard into flat native sections, replaced mint chrome with monochrome buttons and a muted slate-blue selection accent, collapsed verified email display, removed duplicate stacked Telegram buttons, and tightened copy including Blur faces.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.3/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110422258
 }
