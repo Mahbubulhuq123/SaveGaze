@@ -1,8 +1,8 @@
 {
-  "versionCode": 40900,
-  "versionName": "4.9",
-  "publishedAt": "2026-12-04T13:20:00Z",
-  "releaseNotes": "• Fix: Fixes blur overlay disappearing after the first blur cycle by creating a fresh BlurOverlayView on attach after idle detach (eliminating Android 14/15 HWUI cached empty RenderNode blanking) and fixing the idle detach timer.\n• Fix: Restricts SaveGaze self-package window events to MainActivity only so overlay views never hijack foreground tracking or wipe blur boxes, recovers foreground tracking on scroll, removes the false dark-mode black-hole fallback, raises static clean-capture hold to 3000ms, and restores balanced skin-gated semi-nude thresholds.\n• Fix: Stops normal Reels from falsely skipping by expanding MobileCLIP prompts with 8 everyday social-Reel negative classes, eliminating in-flight swipe generation races, requiring 2 distinct MobileCLIP confirmations on Reels, requiring SwiftFormer confirmation for explicit Reel triggers, and excluding social feed apps from audio-only skips.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v4.9/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110335674
+  "versionCode": 50000,
+  "versionName": "5.0",
+  "publishedAt": "2026-12-17T15:51:44Z",
+  "releaseNotes": "• Fix: Improved social media blurring for darker skin tones and low-light photos, extended blur to cover bare legs, added settled high-res tile scans, and added synthetic/3D animation rejection.\n• Feature: Added FocusGuard-style Uninstall Protection unlock methods — Master Password + 40s Sentence, zero-setup Email OTP, or zero-setup 1-tap Telegram OTP (@SaveGaze_Bot) powered by a dedicated Cloudflare Worker relay.\n• Feature: Added Severe/Extreme Nudity Movie & Series Blocker using Nuvio/Tiffara Parents Guide ratings across Nuvio, streaming/video apps, and browsers.\n• Feature: Added progressive intimate scene skipping — skips 10s twice, escalates to 20s if the scene continues, and jumps 30s immediately for two-person fully nude intimate scenes.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.0/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110437122
 }
