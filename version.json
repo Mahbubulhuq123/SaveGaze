@@ -1,8 +1,8 @@
 {
-  "versionCode": 50000,
-  "versionName": "5.0",
-  "publishedAt": "2026-12-17T15:51:44Z",
-  "releaseNotes": "• Fix: Improved social media blurring for darker skin tones and low-light photos, extended blur to cover bare legs, added settled high-res tile scans, and added synthetic/3D animation rejection.\n• Feature: Added FocusGuard-style Uninstall Protection unlock methods — Master Password + 40s Sentence, zero-setup Email OTP, or zero-setup 1-tap Telegram OTP (@SaveGaze_Bot) powered by a dedicated Cloudflare Worker relay.\n• Feature: Added Severe/Extreme Nudity Movie & Series Blocker using Nuvio/Tiffara Parents Guide ratings across Nuvio, streaming/video apps, and browsers.\n• Feature: Added progressive intimate scene skipping — skips 10s twice, escalates to 20s if the scene continues, and jumps 30s immediately for two-person fully nude intimate scenes.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.0/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110437122
+  "versionCode": 50100,
+  "versionName": "5.1",
+  "publishedAt": "2026-12-17T17:43:34Z",
+  "releaseNotes": "• Security: Changing or removing a verified email now requires entering a 6-digit code sent to the current verified email first.\n• Defaults & Lock: Added a None option to Gender filter, defaulted all protection toggles and Uninstall lock to off for new installs, and required the active unlock method to change a selected gender while Uninstall lock is on.\n• UI & Copy: Redesigned the app with a matte graphite/paper palette, consistent hairline cards, and plain labels across Home, Guard, Settings, unlock dialogs, update dialogs, and overlays.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.1/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110421854
 }
