@@ -118,4 +118,18 @@ class OtpAuthRulesTest {
         val errorResp = """{"error":"Invite link expired.\nGenerate a new one."}"""
         assertEquals("Invite link expired.\nGenerate a new one.", OtpRules.extractJsonString(errorResp, "error"))
     }
+
+    @Test
+    fun requiresCurrentEmailVerificationOnlyWhenReplacingVerifiedEmail() {
+        val unverified = EmailOtpConfig(recipientEmail = "old@example.com", verified = false)
+        assertFalse(OtpRules.requiresCurrentEmailVerification(unverified, "new@example.com"))
+
+        val empty = EmailOtpConfig()
+        assertFalse(OtpRules.requiresCurrentEmailVerification(empty, "new@example.com"))
+
+        val verified = EmailOtpConfig(recipientEmail = "old@example.com", verified = true)
+        assertTrue(OtpRules.requiresCurrentEmailVerification(verified, "new@example.com"))
+        assertFalse(OtpRules.requiresCurrentEmailVerification(verified, " OLD@EXAMPLE.COM "))
+        assertFalse(OtpRules.requiresCurrentEmailVerification(verified, "   "))
+    }
 }

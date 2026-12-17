@@ -250,9 +250,8 @@ class DetectionFilterTest {
     fun testBlurStyleValues() {
         val style = com.savegaze.data.BlurStyle.SOLID_BLACK
         assertEquals("SOLID_BLACK", style.name)
-        assertTrue(style.displayName.contains("Solid Black"))
-        assertTrue(style.displayName.contains("HaramBlur"))
-        assertTrue(style.description.contains("pitch black"))
+        assertEquals("Solid black", style.displayName)
+        assertTrue(style.description.contains("Opaque black"))
     }
 
     @Test
@@ -946,6 +945,7 @@ class DetectionFilterTest {
                 sceneHasMaleSpecific
             )
             when (genderFilter) {
+                GenderFilter.NONE -> false
                 GenderFilter.BOTH -> true
                 GenderFilter.FEMALE_ONLY -> {
                     gender == ClusterGender.FEMALE ||
@@ -973,6 +973,7 @@ class DetectionFilterTest {
         val femaleFaces = allFaces.filter { it.label == NudeLabel.FACE_FEMALE }
 
         val finalShields = when (genderFilter) {
+            GenderFilter.NONE -> emptyList()
             GenderFilter.FEMALE_ONLY -> {
                 if (maleFaces.isNotEmpty()) {
                     shields.mapNotNull { s ->
@@ -1025,6 +1026,7 @@ class DetectionFilterTest {
         }
 
         val finalToBlur = when (genderFilter) {
+            GenderFilter.NONE -> emptyList()
             GenderFilter.FEMALE_ONLY -> {
                 if (maleFaces.isNotEmpty()) {
                     rawToBlur.filterNot { b ->

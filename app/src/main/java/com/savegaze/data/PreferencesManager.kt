@@ -29,9 +29,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class BlurStyle(val displayName: String, val description: String) {
-    SOLID_BLACK("Solid Black (HaramBlur)", "100% pitch black privacy blocks. Completely opaque, zero see-through."),
-    DARK_FROSTED("Dark Frosted Glass", "Sophisticated deep frosted-glass privacy blocks with subtle accent rims."),
-    LIGHT_CENSOR("Light Censor Card", "Clean light-colored censor cards.")
+    SOLID_BLACK("Solid black", "Opaque black cover."),
+    DARK_FROSTED("Dark frosted", "Matte dark cover with a thin border."),
+    LIGHT_CENSOR("Light card", "Opaque light neutral cover.")
 }
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "savegaze_settings")
@@ -90,11 +90,11 @@ class PreferencesManager(private val context: Context) {
     // ── Flow-based reactive getters ─────────────────────────────────────
 
     val genderFilterFlow: Flow<GenderFilter> = context.dataStore.data.map { prefs ->
-        val raw = prefs[Keys.GENDER_FILTER] ?: GenderFilter.BOTH.name
+        val raw = prefs[Keys.GENDER_FILTER] ?: GenderFilter.NONE.name
         try {
             GenderFilter.valueOf(raw)
         } catch (_: IllegalArgumentException) {
-            GenderFilter.BOTH
+            GenderFilter.NONE
         }
     }
 
@@ -264,7 +264,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val severeNudityBlockerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.SEVERE_NUDITY_BLOCKER_ENABLED] ?: true
+        prefs[Keys.SEVERE_NUDITY_BLOCKER_ENABLED] ?: false
     }
 
     val blockedSevereTitlesFlow: Flow<List<SevereTitleEntry>> = context.dataStore.data.map { prefs ->

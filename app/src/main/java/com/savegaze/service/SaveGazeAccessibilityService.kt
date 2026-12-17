@@ -561,7 +561,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastIntimateActionMs = 0L
     private val communitySkipRepository = CommunitySkipRepository()
     @Volatile private var communitySkipEnabled = false
-    @Volatile private var severeNudityBlockerEnabled = true
+    @Volatile private var severeNudityBlockerEnabled = false
     @Volatile private var blockedSevereTitles: List<SevereTitleEntry> = emptyList()
     private var lastSevereBlockMs = 0L
     private var lastSevereBlockTitle = ""
@@ -1962,7 +1962,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 lastSceneSafety = sceneSafety
             }
 
-            val genderFilter = preferencesManager?.getGenderFilter() ?: GenderFilter.BOTH
+            val genderFilter = preferencesManager?.getGenderFilter() ?: GenderFilter.NONE
             if (lastGenderFilter != null && lastGenderFilter != genderFilter) {
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
@@ -1980,17 +1980,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             )
 
             val matchingFaces = when (genderFilter) {
+                GenderFilter.NONE -> emptyList()
                 GenderFilter.BOTH -> filtered.faces
                 GenderFilter.FEMALE_ONLY -> filtered.faces.filter { it.label.isFemale == true }
                 GenderFilter.MALE_ONLY -> filtered.faces.filter { it.label.isFemale == false }
             }
             val oppositeFaces = when (genderFilter) {
+                GenderFilter.NONE -> emptyList()
                 GenderFilter.BOTH -> emptyList()
                 GenderFilter.FEMALE_ONLY -> filtered.faces.filter { it.label.isFemale == false }
                 GenderFilter.MALE_ONLY -> filtered.faces.filter { it.label.isFemale == true }
             }
 
             val matchingPersons = when (genderFilter) {
+                GenderFilter.NONE -> emptyList()
                 GenderFilter.BOTH -> personBoxes.map { it.box }
                 GenderFilter.FEMALE_ONLY -> personBoxes.filter { it.gender == PersonGender.FEMALE && it.confidence >= 0.30f }.map { it.box }
                 GenderFilter.MALE_ONLY -> personBoxes.filter { it.gender == PersonGender.MALE && it.confidence >= 0.30f }.map { it.box }

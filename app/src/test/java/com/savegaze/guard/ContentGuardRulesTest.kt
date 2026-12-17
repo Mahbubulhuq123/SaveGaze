@@ -215,4 +215,47 @@ class ContentGuardRulesTest {
         assertEquals(0, DnsPacketCodec.computeIpv4Checksum(ipv4Reply, 0, 20))
         assertNotNull(ipv4Reply)
     }
+
+    @Test
+    fun genderChangeRequiresChallengeOnlyWhenProtectedAndAlreadySelected() {
+        // Tamper lock off -> free to change anywhere
+        assertFalse(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = false,
+                current = com.savegaze.ml.GenderFilter.FEMALE_ONLY,
+                target = com.savegaze.ml.GenderFilter.NONE
+            )
+        )
+        // Tamper lock on, fresh NONE -> selecting an initial gender is allowed
+        assertFalse(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.NONE,
+                target = com.savegaze.ml.GenderFilter.FEMALE_ONLY
+            )
+        )
+        // Tamper lock on, already selected -> switching gender or clearing to NONE requires challenge
+        assertTrue(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.FEMALE_ONLY,
+                target = com.savegaze.ml.GenderFilter.MALE_ONLY
+            )
+        )
+        assertTrue(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.FEMALE_ONLY,
+                target = com.savegaze.ml.GenderFilter.NONE
+            )
+        )
+        // Same selection -> no-op
+        assertFalse(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.FEMALE_ONLY,
+                target = com.savegaze.ml.GenderFilter.FEMALE_ONLY
+            )
+        )
+    }
 }

@@ -266,4 +266,13 @@ object ContentGuardRules {
             lower.contains("turn off") ||
             lower.contains("remove")
     }
+
+    fun requiresChallengeForGenderChange(
+        tamperEnabled: Boolean,
+        current: com.savegaze.ml.GenderFilter,
+        target: com.savegaze.ml.GenderFilter
+    ): Boolean {
+        if (current == target) return false
+        return tamperEnabled && current != com.savegaze.ml.GenderFilter.NONE
+    }
 }

@@ -10,27 +10,27 @@ enum class MediaAppContext {
 
 enum class IntimateActionMode(val displayName: String, val description: String) {
     SMART_CONTEXT(
-        "Smart Auto-Skip / Next Reel / Back",
-        "Next Reel on Reels/Shorts, skip scene forward on Movies/Series, and Back on browsers"
+        "Adaptive skip",
+        "Swipes past reels, seeks forward in players, and goes back in browsers."
     ),
     BACK_ONLY(
-        "Always Exit Video (Back)",
-        "Blur screen, pause playback, and press Back immediately in every app"
+        "Pause and go back",
+        "Covers the screen, pauses playback, and navigates back."
     )
 }
 
 enum class DrmAppPolicy(val displayName: String, val description: String) {
     WARN_ONLY(
-        "Show Warning Notice",
-        "Warn once per session that DRM apps (Netflix, Prime, etc.) block screen & audio scanning"
+        "Show notice",
+        "Shows a brief notice when a DRM app blocks screen scanning."
     ),
     AUTO_BLOCK(
-        "Auto-Block DRM Apps",
-        "Prevent opening DRM streaming apps where SaveGaze cannot scan intimate scenes"
+        "Block DRM apps",
+        "Blocks streaming apps that prevent screen scanning."
     ),
     OFF(
-        "No Notice",
-        "Allow DRM apps silently without warning or blocking"
+        "Off",
+        "Do not warn or block DRM apps."
     )
 }
 

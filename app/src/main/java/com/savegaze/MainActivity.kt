@@ -14,16 +14,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +54,7 @@ import com.savegaze.ui.screens.HomeScreen
 import com.savegaze.ui.screens.SettingsScreen
 import com.savegaze.ui.screens.SettingsSection
 import com.savegaze.ui.theme.SaveGazeTheme
+import com.savegaze.ui.theme.saveGazeColors
 import com.savegaze.update.AppUpdateManager
 import com.savegaze.update.UpdateDialog
 import com.savegaze.update.UpdateStatus
@@ -181,7 +188,8 @@ class MainActivity : ComponentActivity() {
 
 private data class NavigationItem(
     val label: String,
-    val icon: ImageVector
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 @Composable
@@ -234,29 +242,47 @@ private fun SaveGazeApp(
 
     val navigationItems = remember {
         listOf(
-            NavigationItem(label = "Home", icon = Icons.Default.Home),
-            NavigationItem(label = "Guard", icon = Icons.Default.Security),
-            NavigationItem(label = "Settings", icon = Icons.Default.Settings)
+            NavigationItem(label = "Home", selectedIcon = Icons.Filled.Home, unselectedIcon = Icons.Outlined.Home),
+            NavigationItem(label = "Guard", selectedIcon = Icons.Filled.Shield, unselectedIcon = Icons.Outlined.Shield),
+            NavigationItem(label = "Settings", selectedIcon = Icons.Filled.Settings, unselectedIcon = Icons.Outlined.Settings)
         )
     }
+    val extColors = MaterialTheme.saveGazeColors
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                navigationItems.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = {
-                            pendingSettingsSection = null
-                            selectedTab = index
-                        },
-                        icon = { Icon(imageVector = item.icon, contentDescription = item.label) },
-                        label = { Text(text = item.label) }
-                    )
+            Column {
+                HorizontalDivider(color = extColors.cardBorder)
+                NavigationBar(
+                    containerColor = extColors.cardSurface,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ) {
+                    navigationItems.forEachIndexed { index, item ->
+                        val isSelected = selectedTab == index
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = {
+                                pendingSettingsSection = null
+                                selectedTab = index
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label
+                                )
+                            },
+                            label = { Text(text = item.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
                 }
             }
         }

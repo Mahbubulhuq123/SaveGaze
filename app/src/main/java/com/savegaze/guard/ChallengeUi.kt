@@ -7,7 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
-import com.savegaze.service.SaveGazeAccessibilityService
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
@@ -59,14 +58,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.savegaze.service.SaveGazeAccessibilityService
+import com.savegaze.ui.theme.saveGazeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * FocusGuard / BlockP-grade protection challenge modal supporting 3 unlock methods:
- * 1. Master Password + 40-second Canvas-rendered commitment sentence (default).
- * 2. Zero-setup Email OTP via SaveGaze Cloudflare Relay (fail-closed if offline or delivery fails).
- * 3. Zero-setup Telegram OTP via SaveGaze Cloudflare Relay (fail-closed if offline or delivery fails).
+ * Unlock challenge dialog supporting 3 methods:
+ * 1. Master password + 40-second Canvas-rendered confirmation phrase.
+ * 2. Email verification code (fail-closed if offline or delivery fails).
+ * 3. Telegram verification code (fail-closed if offline or delivery fails).
  */
 @Composable
 fun BlockPChallengeDialog(
@@ -90,6 +91,8 @@ fun BlockPChallengeDialog(
         )
         return
     }
+
+    val ext = MaterialTheme.saveGazeColors
     val hasPassword = !storedPasswordHash.isNullOrBlank()
     var step by remember { mutableIntStateOf(if (hasPassword) 0 else 1) }
     var passwordInput by remember { mutableStateOf("") }
@@ -103,7 +106,6 @@ fun BlockPChallengeDialog(
 
     if (step == 1 && requireSentenceChallenge) {
         LaunchedEffect(step) {
-            // Clear clipboard to discourage pasting the commitment sentence
             try {
                 clipboard.setText(AnnotatedString(""))
             } catch (_: Exception) {
@@ -121,9 +123,9 @@ fun BlockPChallengeDialog(
         properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF0F172A),
-            tonalElevation = 8.dp
+            shape = RoundedCornerShape(16.dp),
+            color = ext.cardSurface,
+            border = BorderStroke(1.dp, ext.cardBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -131,19 +133,18 @@ fun BlockPChallengeDialog(
                     .padding(20.dp)
             ) {
                 Text(
-                    text = if (step == 0) "Master Password Required" else "40s Commitment Challenge",
-                    color = Color(0xFFF43F5E),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = if (step == 0) "Master password" else "Confirm change",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (step == 0) {
-                        "Enter your Master Password to authorize: $actionTitle"
+                        "Enter your master password to continue: $actionTitle."
                     } else {
-                        "Type the entire sentence shown in the image box below before 40s expires to authorize: $actionTitle. Copy/paste is blocked."
+                        "Type the phrase shown below before the timer ends to continue: $actionTitle. Copy and paste is disabled."
                     },
-                    color = Color(0xFFCBD5E1),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -156,7 +157,7 @@ fun BlockPChallengeDialog(
                             passwordInput = it
                             passwordError = null
                         },
-                        label = { Text("Master Password") },
+                        label = { Text("Master password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -166,7 +167,7 @@ fun BlockPChallengeDialog(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = passwordError!!,
-                            color = Color(0xFFF43F5E),
+                            color = ext.destructive,
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -176,8 +177,9 @@ fun BlockPChallengeDialog(
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("Cancel", color = Color(0xFF94A3B8))
+                            Text("Cancel")
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             onClick = {
                                 if (ContentGuardRules.verifyPassword(passwordInput, storedPasswordHash)) {
@@ -190,23 +192,21 @@ fun BlockPChallengeDialog(
                                     passwordError = "Incorrect password."
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(if (requireSentenceChallenge) "Next" else "Unlock")
                         }
                     }
                 } else {
-                    // Countdown header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Time Remaining: 0:%02d".format(remainingSeconds),
-                            color = if (remainingSeconds <= 10) Color(0xFFEF4444) else Color(0xFFFACC15),
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium
+                            text = "Time remaining: 0:%02d".format(remainingSeconds),
+                            color = if (remainingSeconds <= 10) ext.destructive else ext.warning,
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -214,13 +214,13 @@ fun BlockPChallengeDialog(
                         progress = { remainingSeconds / ContentGuardRules.CHALLENGE_SECONDS.toFloat() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp),
-                        color = if (remainingSeconds <= 10) Color(0xFFEF4444) else Color(0xFFFACC15)
+                            .height(4.dp),
+                        color = if (remainingSeconds <= 10) ext.destructive else ext.warning,
+                        trackColor = ext.subtleSurface
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Non-selectable Canvas sentence box (blocks text selection & accessibility scraping)
                     CanvasSentenceBox(sentence = targetSentence)
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -236,16 +236,15 @@ fun BlockPChallengeDialog(
                     OutlinedTextField(
                         value = typedSentence,
                         onValueChange = { incoming ->
-                            // Reject bulk paste while allowing mobile keyboard single-word autocomplete
                             val delta = incoming.length - typedSentence.length
                             if (delta > 15) {
-                                pasteNotice = "Paste is strictly blocked! Type manually."
+                                pasteNotice = "Paste is disabled. Type the sentence manually."
                             } else {
                                 pasteNotice = null
                                 typedSentence = incoming
                             }
                         },
-                        label = { Text("Type exact sentence above") },
+                        label = { Text("Type exact phrase") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
@@ -255,14 +254,14 @@ fun BlockPChallengeDialog(
                     Text(
                         text = when {
                             pasteNotice != null -> pasteNotice!!
-                            perfectMatch -> "Sentence matched perfectly!"
+                            perfectMatch -> "Sentence matched"
                             else -> "$matchPrefixLen / ${targetSentence.length} characters matched"
                         },
                         color = when {
-                            pasteNotice != null -> Color(0xFFF43F5E)
-                            perfectMatch -> Color(0xFF4ADE80)
-                            matchPrefixLen == typedSentence.length -> Color(0xFF94A3B8)
-                            else -> Color(0xFFF43F5E)
+                            pasteNotice != null -> ext.destructive
+                            perfectMatch -> ext.positive
+                            matchPrefixLen == typedSentence.length -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> ext.destructive
                         },
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -273,14 +272,15 @@ fun BlockPChallengeDialog(
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("Cancel", color = Color(0xFF94A3B8))
+                            Text("Cancel")
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             onClick = { if (perfectMatch) onSuccess() },
                             enabled = perfectMatch && remainingSeconds > 0,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Verify & Proceed")
+                            Text("Confirm")
                         }
                     }
                 }
@@ -292,11 +292,16 @@ fun BlockPChallengeDialog(
 @Composable
 private fun CanvasSentenceBox(sentence: String) {
     val textMeasurer = rememberTextMeasurer()
-    val style = remember {
+    val ext = MaterialTheme.saveGazeColors
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val bgColor = ext.subtleSurface
+    val borderColor = ext.cardBorder
+    val gridColor = ext.cardBorder.copy(alpha = 0.55f)
+    val style = remember(textColor) {
         TextStyle(
-            color = Color(0xFFF8FAFC),
+            color = textColor,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             lineHeight = 19.sp
         )
     }
@@ -305,20 +310,19 @@ private fun CanvasSentenceBox(sentence: String) {
         modifier = Modifier
             .fillMaxWidth()
             .height(112.dp)
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+            .background(bgColor, RoundedCornerShape(8.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
             .clearAndSetSemantics {}
     ) {
-        val gridColor = Color(0xFF283246)
         val step = 22.dp.toPx()
         var x = 0f
         while (x < size.width) {
-            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5f)
+            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
             x += step
         }
         var y = 0f
         while (y < size.height) {
-            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
             y += step
         }
 
@@ -335,7 +339,7 @@ private fun CanvasSentenceBox(sentence: String) {
 }
 
 @Composable
-private fun OtpChallengeDialog(
+fun OtpChallengeDialog(
     actionTitle: String,
     unlockMethod: UnlockMethod,
     emailOtpConfig: EmailOtpConfig,
@@ -344,6 +348,7 @@ private fun OtpChallengeDialog(
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val ext = MaterialTheme.saveGazeColors
     val isEmail = unlockMethod == UnlockMethod.EMAIL_OTP
     val isConfigured = if (isEmail) emailOtpConfig.isValid else telegramOtpConfig.isValid
     val destinationLabel = if (isEmail) emailOtpConfig.maskedRecipient() else telegramOtpConfig.displayLabel()
@@ -359,21 +364,21 @@ private fun OtpChallengeDialog(
         if (sending) return
         if (!isConfigured) {
             errorMessage = if (isEmail) {
-                "Email OTP is not verified yet. Cannot bypass protection."
+                "No verified email is configured."
             } else {
-                "Telegram OTP is not connected yet. Cannot bypass protection."
+                "Telegram is not connected."
             }
             return
         }
         val currentNow = System.currentTimeMillis()
         if (!OtpRules.canResend(session, currentNow)) {
             val waitSec = OtpRules.resendCooldownRemainingSec(session, currentNow)
-            errorMessage = "Please wait ${waitSec}s before requesting another code."
+            errorMessage = "Wait ${waitSec}s before requesting another code."
             return
         }
         sending = true
         errorMessage = null
-        statusMessage = if (isEmail) "Sending OTP to $destinationLabel..." else "Sending OTP to Telegram ($destinationLabel)..."
+        statusMessage = if (isEmail) "Sending code to $destinationLabel..." else "Sending code to $destinationLabel..."
         val code = OtpRules.generateOtpCode()
         scope.launch {
             val result = if (isEmail) {
@@ -399,14 +404,14 @@ private fun OtpChallengeDialog(
                 otpInput = ""
                 errorMessage = null
                 statusMessage = if (isEmail) {
-                    "6-digit OTP sent to $destinationLabel. Check inbox/spam."
+                    "Code sent to $destinationLabel. Check inbox or spam."
                 } else {
-                    "6-digit OTP sent to Telegram ($destinationLabel)."
+                    "Code sent to Telegram ($destinationLabel)."
                 }
             } else {
                 statusMessage = null
                 errorMessage = result.exceptionOrNull()?.message
-                    ?: "Delivery failed. Internet connection is required to unlock."
+                    ?: "Could not send code. An internet connection is required."
             }
         }
     }
@@ -416,9 +421,9 @@ private fun OtpChallengeDialog(
             sendCode()
         } else {
             errorMessage = if (isEmail) {
-                "Email OTP is selected but not configured."
+                "Email verification is not set up."
             } else {
-                "Telegram OTP is selected but not configured."
+                "Telegram verification is not set up."
             }
         }
     }
@@ -444,9 +449,9 @@ private fun OtpChallengeDialog(
         properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF0F172A),
-            tonalElevation = 8.dp
+            shape = RoundedCornerShape(16.dp),
+            color = ext.cardSurface,
+            border = BorderStroke(1.dp, ext.cardBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -454,15 +459,14 @@ private fun OtpChallengeDialog(
                     .padding(20.dp)
             ) {
                 Text(
-                    text = if (isEmail) "Email OTP Required" else "Telegram OTP Required",
-                    color = Color(0xFFF43F5E),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = if (isEmail) "Email verification" else "Telegram verification",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Enter the 6-digit verification code sent to $destinationLabel to authorize: $actionTitle",
-                    color = Color(0xFFCBD5E1),
+                    text = "Enter the 6-digit code sent to $destinationLabel to continue: $actionTitle.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -471,14 +475,14 @@ private fun OtpChallengeDialog(
                 if (sending) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = Color(0xFFFACC15)
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = statusMessage ?: "Sending OTP...",
-                            color = Color(0xFFFACC15),
+                            text = statusMessage ?: "Sending code...",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -486,7 +490,7 @@ private fun OtpChallengeDialog(
                 } else if (statusMessage != null) {
                     Text(
                         text = statusMessage!!,
-                        color = Color(0xFF4ADE80),
+                        color = ext.positive,
                         style = MaterialTheme.typography.labelMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -501,13 +505,12 @@ private fun OtpChallengeDialog(
                     ) {
                         Text(
                             text = if (expirySec > 0) "Expires in %02d:%02d".format(mins, secs) else "Code expired",
-                            color = if (expirySec <= 30) Color(0xFFEF4444) else Color(0xFFFACC15),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            color = if (expirySec <= 30) ext.destructive else ext.warning,
+                            style = MaterialTheme.typography.labelMedium
                         )
                         Text(
                             text = "Attempts left: $attemptsLeft",
-                            color = if (attemptsLeft <= 2) Color(0xFFF43F5E) else Color(0xFF94A3B8),
+                            color = if (attemptsLeft <= 2) ext.destructive else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -520,7 +523,7 @@ private fun OtpChallengeDialog(
                         otpInput = incoming.filter { it.isDigit() }.take(OtpRules.OTP_LENGTH)
                         errorMessage = null
                     },
-                    label = { Text("6-Digit OTP Code") },
+                    label = { Text("6-digit code") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -530,7 +533,7 @@ private fun OtpChallengeDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = errorMessage!!,
-                        color = Color(0xFFF43F5E),
+                        color = ext.destructive,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -540,14 +543,15 @@ private fun OtpChallengeDialog(
                 OutlinedButton(
                     onClick = { sendCode() },
                     enabled = !sending && isConfigured && resendCooldownSec == 0,
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = when {
                             sending -> "Sending..."
-                            resendCooldownSec > 0 -> "Resend OTP (${resendCooldownSec}s)"
-                            activeSession == null -> "Send OTP"
-                            else -> "Resend New OTP"
+                            resendCooldownSec > 0 -> "Resend code (${resendCooldownSec}s)"
+                            activeSession == null -> "Send code"
+                            else -> "Resend code"
                         }
                     )
                 }
@@ -558,10 +562,12 @@ private fun OtpChallengeDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = Color(0xFF94A3B8))
+                        Text("Cancel")
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         enabled = !sending && activeSession != null && otpInput.length == OtpRules.OTP_LENGTH,
+                        shape = RoundedCornerShape(8.dp),
                         onClick = {
                             val (res, updated) = OtpRules.verify(otpInput, session, System.currentTimeMillis())
                             session = updated
@@ -569,23 +575,22 @@ private fun OtpChallengeDialog(
                                 OtpVerifyResult.VALID -> onSuccess()
                                 OtpVerifyResult.INVALID -> {
                                     val left = updated?.let { (OtpRules.MAX_ATTEMPTS - it.attempts).coerceAtLeast(0) } ?: 0
-                                    errorMessage = "Incorrect OTP code ($left attempt(s) remaining)."
+                                    errorMessage = "Incorrect code. $left attempt(s) remaining."
                                 }
                                 OtpVerifyResult.EXPIRED -> {
-                                    errorMessage = "OTP expired. Tap 'Send OTP' to get a new code."
+                                    errorMessage = "Code expired. Request a new code."
                                 }
                                 OtpVerifyResult.TOO_MANY_ATTEMPTS -> {
                                     session = null
-                                    errorMessage = "Too many wrong attempts. Request a new OTP code."
+                                    errorMessage = "Too many attempts. Request a new code."
                                 }
                                 OtpVerifyResult.NOT_SENT -> {
-                                    errorMessage = "Send an OTP code first."
+                                    errorMessage = "Send a code first."
                                 }
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+                        }
                     ) {
-                        Text("Verify & Proceed")
+                        Text("Verify")
                     }
                 }
             }
@@ -601,29 +606,38 @@ fun EnableUninstallProtectionDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val ext = MaterialTheme.saveGazeColors
     val methodSummary = when (unlockMethod) {
-        UnlockMethod.PASSWORD_AND_SENTENCE -> "your Master Password (if set) + the 40-second Commitment Challenge"
-        UnlockMethod.EMAIL_OTP -> "a 6-digit Email OTP sent to ${emailOtpConfig.maskedRecipient()}"
-        UnlockMethod.TELEGRAM_OTP -> "a 6-digit Telegram OTP sent to ${telegramOtpConfig.displayLabel()}"
+        UnlockMethod.PASSWORD_AND_SENTENCE -> "your master password (if set) and a 40-second typed phrase"
+        UnlockMethod.EMAIL_OTP -> "a 6-digit code sent to ${emailOtpConfig.maskedRecipient()}"
+        UnlockMethod.TELEGRAM_OTP -> "a 6-digit code sent to ${telegramOtpConfig.displayLabel()}"
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Are you sure?") },
+        containerColor = ext.cardSurface,
+        title = {
+            Text(
+                text = "Turn on uninstall protection?",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
         text = {
             Text(
-                "Turning ON Uninstall Protection activates Device Admin lock and Settings Tamper Shield.\n\n" +
-                    "• SaveGaze cannot be uninstalled until you disable this protection.\n" +
-                    "• Turning OFF any protection toggle, switching unlock method, or removing custom timestamps, severe-nudity blocks, keywords, websites, or apps will require $methodSummary.\n" +
-                    "• In-app and ADB updates will still work normally.\n\n" +
-                    "Are you sure you want to enable Uninstall Protection?"
+                text = "Device admin and settings lock will be turned on.\n\n" +
+                    "• SaveGaze cannot be uninstalled until this lock is disabled.\n" +
+                    "• Turning off filters, changing a selected gender filter, switching unlock methods, or removing blocked items will require $methodSummary.\n" +
+                    "• In-app and ADB updates continue to work normally.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         },
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ext.destructive)
             ) {
-                Text("Yes, Enable")
+                Text("Enable")
             }
         },
         dismissButton = {
@@ -644,7 +658,7 @@ object DeviceAdminHelper {
 
     fun requestEnable(context: Context) {
         if (isActive(context)) {
-            Toast.makeText(context, "Device Admin is already active", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Device admin is already active", Toast.LENGTH_SHORT).show()
             return
         }
         SaveGazeAccessibilityService.clearBlurForSystemPrompt()
@@ -652,13 +666,12 @@ object DeviceAdminHelper {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, SaveGazeDeviceAdminReceiver.componentName(context))
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Keeps SaveGaze content protection active on this device."
+                "Keeps SaveGaze protection active on this device."
             )
         }
         val activity = context.findActivity()
         try {
             if (activity != null) {
-                // DeviceAdminAdd immediately calls finish() if FLAG_ACTIVITY_NEW_TASK is set and verifies callingPackage.
                 @Suppress("DEPRECATION")
                 activity.startActivityForResult(intent, REQUEST_CODE_ADD_ADMIN)
                 return
@@ -672,13 +685,13 @@ object DeviceAdminHelper {
             (activity ?: context).startActivity(fallback)
             Toast.makeText(
                 context,
-                "Open Device admin apps and enable SaveGaze (allow Restricted Settings in App Info if greyed out)",
+                "Open Device admin apps and enable SaveGaze",
                 Toast.LENGTH_LONG
             ).show()
         } catch (_: Exception) {
             Toast.makeText(
                 context,
-                "Could not open Device Admin screen. Enable SaveGaze in Settings > Security > Device admin apps.",
+                "Enable SaveGaze under Settings > Security > Device admin apps.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -698,4 +711,3 @@ object DeviceAdminHelper {
         }
     }
 }
-

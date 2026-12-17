@@ -285,4 +285,23 @@ class HybridGenderFilterTest {
         assertFalse("3D workout mannequin with weak headless gender/armpit must NOT blur", filtered.hasNsfwContent)
         assertTrue(filtered.mergedBlurBoxes.isEmpty())
     }
+
+    @Test
+    fun genderFilterNoneBlursNothingEvenWithNudityAndFaceBlurOn() {
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.90f, BoundingBox(300f, 100f, 500f, 300f))
+        val breast = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.92f, BoundingBox(260f, 350f, 540f, 600f))
+        val person = PersonGenderBox(PersonGender.FEMALE, 0.95f, BoundingBox(220f, 90f, 580f, 1200f), 0.01f)
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, breast),
+            personDetections = listOf(person),
+            genderFilter = GenderFilter.NONE,
+            blurFaces = true
+        )
+
+        assertFalse(filtered.hasNsfwContent)
+        assertTrue(filtered.toBlur.isEmpty())
+        assertTrue(filtered.mergedBlurBoxes.isEmpty())
+        assertTrue(filtered.faceBlurBoxes.isEmpty())
+    }
 }

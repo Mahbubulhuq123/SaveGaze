@@ -1,10 +1,8 @@
 package com.savegaze.update
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,15 +22,10 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,12 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.savegaze.ui.theme.saveGazeColors
 import java.util.Locale
 
 private fun formatBytes(bytes: Long): String {
@@ -81,28 +71,28 @@ private data class ReminderOption(
 
 private val reminderOptions = listOf(
     ReminderOption(
-        title = "Next app opening",
-        subtitle = "Prompt me again next time SaveGaze opens",
+        title = "Next launch",
+        subtitle = "Ask again next time SaveGaze opens",
         delayMillis = 0L
     ),
     ReminderOption(
         title = "In 4 hours",
-        subtitle = "Snooze update prompt for 4 hours (later today)",
+        subtitle = "Snooze reminder for 4 hours",
         delayMillis = 4 * 3600 * 1000L
     ),
     ReminderOption(
-        title = "Tomorrow (24 hours)",
-        subtitle = "Remind me tomorrow around this time",
+        title = "Tomorrow",
+        subtitle = "Remind in 24 hours",
         delayMillis = 24 * 3600 * 1000L
     ),
     ReminderOption(
         title = "In 3 days",
-        subtitle = "Postpone update prompt for 3 days",
+        subtitle = "Remind in 3 days",
         delayMillis = 3 * 24 * 3600 * 1000L
     ),
     ReminderOption(
-        title = "I'll update manually via Settings",
-        subtitle = "Do not show popups on launch; I'll check in Settings",
+        title = "Manual only",
+        subtitle = "Check from Settings when ready",
         delayMillis = Long.MAX_VALUE - 1000000000L
     )
 )
@@ -124,8 +114,9 @@ fun UpdateDialog(
         return
     }
 
+    val ext = MaterialTheme.saveGazeColors
     val isDownloading = status is UpdateStatus.Downloading
-    var showCancelWarning by remember { mutableStateOf(false) }
+    var showCancelConfirm by remember { mutableStateOf(false) }
     var showReminderOptions by remember { mutableStateOf(false) }
     var selectedReminderIndex by remember { mutableIntStateOf(0) }
     var dontShowAgain by remember { mutableStateOf(false) }
@@ -135,11 +126,7 @@ fun UpdateDialog(
             if (!isDownloading) {
                 when {
                     showReminderOptions -> showReminderOptions = false
-                    showCancelWarning -> showCancelWarning = false
-                    status is UpdateStatus.UpdateAvailable -> {
-                        // Dismiss for now
-                        onDismiss()
-                    }
+                    showCancelConfirm -> showCancelConfirm = false
                     else -> onDismiss()
                 }
             }
@@ -148,55 +135,42 @@ fun UpdateDialog(
             dismissOnBackPress = !isDownloading,
             dismissOnClickOutside = !isDownloading
         ),
-        shape = RoundedCornerShape(24.dp),
+        containerColor = ext.cardSurface,
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier.padding(16.dp),
         title = null,
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(top = 4.dp)
             ) {
                 when (status) {
                     is UpdateStatus.UpdateAvailable -> {
                         if (showReminderOptions) {
-                            // ── Remind Me Later Options View ──────────────────────────
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Schedule,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(36.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Remind later",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            Text(
-                                text = "Remind Me Later",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
-                            )
-
                             Spacer(modifier = Modifier.height(6.dp))
-
                             Text(
-                                text = "Choose when you would like to be reminded about v${status.info.versionName}:",
+                                text = "Choose when to be reminded about v${status.info.versionName}.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
                             Column(
                                 modifier = Modifier
@@ -208,13 +182,13 @@ fun UpdateDialog(
                                 reminderOptions.forEachIndexed { index, option ->
                                     val selected = selectedReminderIndex == index
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else ext.subtleSurface,
                                         border = BorderStroke(
                                             width = 1.dp,
                                             color = if (selected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.outlineVariant
+                                            else ext.cardBorder
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -223,7 +197,7 @@ fun UpdateDialog(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(12.dp),
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             RadioButton(
@@ -238,7 +212,6 @@ fun UpdateDialog(
                                                 Text(
                                                     text = option.title,
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Text(
@@ -251,98 +224,23 @@ fun UpdateDialog(
                                     }
                                 }
                             }
-                        } else if (showCancelWarning) {
-                            // ── Cancel Risk Warning View ──────────────────────────────
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFFF3E0)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.WarningAmber,
-                                    contentDescription = null,
-                                    tint = Color(0xFFE65100),
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
+                        } else if (showCancelConfirm) {
                             Text(
-                                text = "Keep Using Older Version?",
+                                text = "Skip v${status.info.versionName}?",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
+                                color = MaterialTheme.colorScheme.onSurface
                             )
 
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                text = "Skipping this update may impact protection accuracy, privacy, and video stability.",
+                                text = "You can update later from Settings.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 220.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(14.dp)
-                                ) {
-                                    Text(
-                                        text = "What You Will Miss:",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF2E7D32)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "• Zero-blinking video tracking & stabilized blur boxes.\n" +
-                                                "• Strictly accurate gender isolation for chosen targets.\n" +
-                                                "• Optimized battery efficiency and faster frame scanning.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    Text(
-                                        text = "Problems Your Device May Face:",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFD32F2F)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "⚠️ Blur boxes flickering/strobing on videos or reels.\n" +
-                                                "⚠️ Accidental exposure due to missing anatomy clusters.\n" +
-                                                "⚠️ Incompatibility with upcoming Android system security.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // "Don't show this again" Checkbox
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -360,46 +258,34 @@ fun UpdateDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Don't show this update prompt again for v${status.info.versionName}",
+                                    text = "Don't show again for v${status.info.versionName}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         } else {
-                            // ── Standard Update Prompt View ───────────────────────────
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.SystemUpdate,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Update available",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                            Text(
-                                text = "Update Available",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = ext.subtleSurface,
+                                    border = BorderStroke(1.dp, ext.cardBorder)
                                 ) {
                                     Text(
                                         text = "v$currentVersion",
@@ -410,29 +296,26 @@ fun UpdateDialog(
                                 }
 
                                 Text(
-                                    text = "  ➔  ",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
+                                    text = "  ->  ",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
                                 ) {
                                     Text(
                                         text = "v${status.info.versionName}",
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                            // Release size and published date
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -445,9 +328,8 @@ fun UpdateDialog(
                                     )
                                 }
                                 if (status.info.publishedAt.isNotBlank()) {
-                                    val dateDisplay = status.info.publishedAt.take(10)
                                     Text(
-                                        text = "Released: $dateDisplay",
+                                        text = "Released: ${status.info.publishedAt.take(10)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -456,15 +338,13 @@ fun UpdateDialog(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Release notes card
-                            Card(
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(max = 160.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
+                                shape = RoundedCornerShape(8.dp),
+                                color = ext.subtleSurface,
+                                border = BorderStroke(1.dp, ext.cardBorder)
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -473,14 +353,13 @@ fun UpdateDialog(
                                         .padding(12.dp)
                                 ) {
                                     Text(
-                                        text = "What's New:",
+                                        text = "Release notes",
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = status.info.releaseNotes.ifBlank { "Performance improvements and bug fixes." },
+                                        text = status.info.releaseNotes.ifBlank { "Bug fixes and stability improvements." },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -490,38 +369,30 @@ fun UpdateDialog(
                     }
 
                     is UpdateStatus.Downloading -> {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.CloudDownload,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Downloading update",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        Text(
-                            text = "Downloading Update",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
                         LinearProgressIndicator(
-                            progress = status.progress,
+                            progress = { status.progress },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            trackColor = ext.subtleSurface
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -533,14 +404,11 @@ fun UpdateDialog(
                             val percent = (status.progress * 100).toInt()
                             Text(
                                 text = "$percent%",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            val downloadedStr = formatBytes(status.downloadedBytes)
-                            val totalStr = formatBytes(status.totalBytes)
                             Text(
-                                text = "$downloadedStr / $totalStr",
+                                text = "${formatBytes(status.downloadedBytes)} / ${formatBytes(status.totalBytes)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -548,107 +416,77 @@ fun UpdateDialog(
                     }
 
                     is UpdateStatus.DownloadCompleted -> {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
+                                tint = ext.positive,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Ready to install",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text(
-                            text = "Ready to Install",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = "SaveGaze v${status.info.versionName} has downloaded successfully. Proceed to install the update.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            text = "SaveGaze v${status.info.versionName} is downloaded and ready to install.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     is UpdateStatus.PermissionRequired -> {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Security,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(32.dp)
+                                tint = ext.warning,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Install permission needed",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text(
-                            text = "Permission Required",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = "To install the update, please enable 'Install unknown apps' permission for SaveGaze in Android settings.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            text = "Allow 'Install unknown apps' for SaveGaze in Android settings to finish updating.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     is UpdateStatus.Error -> {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.errorContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.ErrorOutline,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(32.dp)
+                                tint = ext.destructive,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Update failed",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text(
-                            text = "Update Problem",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
                             text = status.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.destructive
                         )
                     }
 
@@ -666,48 +504,30 @@ fun UpdateDialog(
                                 showReminderOptions = false
                                 onRemindLater(delay)
                             },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Set Reminder")
+                            Text("Save")
                         }
-                    } else if (showCancelWarning) {
+                    } else if (showCancelConfirm) {
                         Button(
                             onClick = {
-                                showCancelWarning = false
+                                showCancelConfirm = false
                                 onStartDownload(status.info)
                             },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Update Now")
+                            Text("Update now")
                         }
                     } else {
                         Button(
                             onClick = {
-                                showCancelWarning = false
+                                showCancelConfirm = false
                                 showReminderOptions = false
                                 onStartDownload(status.info)
                             },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Update Now")
+                            Text("Update")
                         }
                     }
                 }
@@ -715,7 +535,7 @@ fun UpdateDialog(
                 is UpdateStatus.Downloading -> {
                     OutlinedButton(
                         onClick = onCancelDownload,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Cancel")
                     }
@@ -724,27 +544,27 @@ fun UpdateDialog(
                 is UpdateStatus.DownloadCompleted -> {
                     Button(
                         onClick = { onInstallApk(status.apkFile) },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Install Now")
+                        Text("Install")
                     }
                 }
 
                 is UpdateStatus.PermissionRequired -> {
                     Button(
                         onClick = onOpenSettings,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Open Settings")
+                        Text("Open settings")
                     }
                 }
 
                 is UpdateStatus.Error -> {
                     Button(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Dismiss")
+                        Text("Close")
                     }
                 }
 
@@ -757,8 +577,8 @@ fun UpdateDialog(
                     TextButton(onClick = { showReminderOptions = false }) {
                         Text("Back")
                     }
-                } else if (showCancelWarning) {
-                    OutlinedButton(
+                } else if (showCancelConfirm) {
+                    TextButton(
                         onClick = {
                             val info = status.info
                             if (dontShowAgain) {
@@ -766,40 +586,30 @@ fun UpdateDialog(
                             } else {
                                 onDismiss()
                             }
-                            showCancelWarning = false
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        )
+                            showCancelConfirm = false
+                        }
                     ) {
-                        Text("Cancel Anyway")
+                        Text("Skip")
                     }
                 } else {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { showCancelWarning = true }) {
-                            Text("Cancel")
+                        TextButton(onClick = { showCancelConfirm = true }) {
+                            Text("Skip")
                         }
                         OutlinedButton(
                             onClick = { showReminderOptions = true },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Remind Later")
+                            Text("Later")
                         }
                     }
                 }
             } else if (status is UpdateStatus.PermissionRequired) {
                 TextButton(onClick = { onInstallApk(status.apkFile) }) {
-                    Text("Try Install")
+                    Text("Try install")
                 }
             }
         }

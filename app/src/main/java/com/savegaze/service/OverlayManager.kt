@@ -224,17 +224,17 @@ class OverlayManager(private val context: Context) {
             val container = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(44, 34, 44, 34)
-                setBackgroundColor(Color.argb(242, 15, 23, 42))
+                setBackgroundColor(Color.argb(245, 16, 18, 20))
             }
             val titleTv = TextView(context).apply {
                 text = title
-                setTextColor(Color.rgb(244, 63, 94))
-                textSize = 16f
+                setTextColor(Color.rgb(224, 90, 90))
+                textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
             }
             val detailTv = TextView(context).apply {
                 text = detail
-                setTextColor(Color.rgb(226, 232, 240))
+                setTextColor(Color.rgb(236, 237, 240))
                 textSize = 13f
                 setPadding(0, 8, 0, 0)
             }
@@ -293,37 +293,37 @@ class OverlayManager(private val context: Context) {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(64, 80, 64, 80)
-                setBackgroundColor(Color.rgb(15, 23, 42))
+                setBackgroundColor(Color.rgb(16, 18, 20))
                 isClickable = true
                 isFocusable = true
             }
 
             val badge = TextView(context).apply {
-                text = "LOCKDOWN ACTIVE"
-                setTextColor(Color.rgb(244, 63, 94))
-                textSize = 22f
+                text = "Temporarily locked"
+                setTextColor(Color.rgb(224, 90, 90))
+                textSize = 20f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
             }
             val desc = TextView(context).apply {
-                text = "Multiple blocked access attempts were detected.\nScreen access is temporarily locked for discipline recovery."
-                setTextColor(Color.rgb(203, 213, 225))
+                text = "Repeated blocked attempts were detected.\nAccess will resume when the timer ends."
+                setTextColor(Color.rgb(154, 162, 174))
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setPadding(0, 24, 0, 36)
+                setPadding(0, 20, 0, 32)
             }
             val countdown = TextView(context).apply {
                 text = "05:00"
-                setTextColor(Color.rgb(250, 204, 21))
-                textSize = 48f
+                setTextColor(Color.rgb(236, 237, 240))
+                textSize = 44f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setPadding(0, 12, 0, 40)
+                setPadding(0, 8, 0, 36)
             }
             val unlockBtn = Button(context).apply {
-                text = "Unlock Early"
+                text = "Unlock early"
                 visibility = if (hasMasterPassword) View.VISIBLE else View.GONE
-                setBackgroundColor(Color.rgb(225, 29, 72))
+                setBackgroundColor(Color.rgb(224, 90, 90))
                 setTextColor(Color.WHITE)
                 setPadding(36, 22, 36, 22)
                 setOnClickListener { onUnlockClick() }
@@ -400,21 +400,21 @@ class OverlayManager(private val context: Context) {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(64, 80, 64, 80)
-                setBackgroundColor(Color.argb(248, 8, 12, 22))
+                setBackgroundColor(Color.argb(248, 16, 18, 20))
             }
             val titleTv = TextView(context).apply {
-                text = "SaveGaze Shield Active"
-                setTextColor(Color.rgb(244, 63, 94))
-                textSize = 20f
+                text = "Scene blocked"
+                setTextColor(Color.rgb(224, 90, 90))
+                textSize = 18f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
             }
             val reasonTv = TextView(context).apply {
                 text = "$reason\n$actionDetail"
-                setTextColor(Color.rgb(226, 232, 240))
+                setTextColor(Color.rgb(236, 237, 240))
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setPadding(0, 18, 0, 0)
+                setPadding(0, 16, 0, 0)
             }
             container.addView(titleTv)
             container.addView(reasonTv)

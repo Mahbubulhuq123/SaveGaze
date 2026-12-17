@@ -77,6 +77,7 @@ data class BoundingBox(
 }
 
 enum class GenderFilter {
+    NONE,
     MALE_ONLY,
     FEMALE_ONLY,
     BOTH

@@ -22,16 +22,16 @@ const val DEFAULT_OTP_RELAY_URL = "https://savegaze-otp-relay.focusguard-app.wor
 
 enum class UnlockMethod(val displayName: String, val description: String) {
     PASSWORD_AND_SENTENCE(
-        "Master Password + 40s Sentence",
-        "Verify your Master Password (if set) and type the 40-second commitment sentence."
+        "Password & phrase",
+        "Master password and a 40-second typed confirmation phrase."
     ),
     EMAIL_OTP(
-        "Email OTP",
-        "Send a 6-digit verification code to your email (no setup required)."
+        "Email code",
+        "6-digit code sent to your verified email address."
     ),
     TELEGRAM_OTP(
-        "Telegram OTP",
-        "Send a 6-digit verification code to your linked Telegram chat."
+        "Telegram code",
+        "6-digit code sent via @SaveGaze_Bot."
     )
 }
 
@@ -177,6 +177,12 @@ object OtpRules {
             dotIdx > 0 &&
             dotIdx < token.length - 8 &&
             !token.any { it.isWhitespace() }
+    }
+
+    fun requiresCurrentEmailVerification(current: EmailOtpConfig, newEmail: String): Boolean {
+        if (!current.isValid) return false
+        val target = newEmail.trim()
+        return target.isNotEmpty() && !target.equals(current.recipientEmail.trim(), ignoreCase = true)
     }
 
     fun mapActionToRelayKey(actionTitle: String): String {

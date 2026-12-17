@@ -203,6 +203,16 @@ class NudeNetDetector(
             blurFaces: Boolean = false,
             bitmap: Bitmap? = null
         ): FilteredDetections {
+            if (genderFilter == GenderFilter.NONE) {
+                return FilteredDetections(
+                    toBlur = emptyList(),
+                    faces = emptyList(),
+                    hasNsfwContent = false,
+                    mergedBlurBoxes = emptyList(),
+                    faceBlurBoxes = emptyList(),
+                    protectedFaces = emptyList()
+                )
+            }
             val allFaces = suppressOverlappingOppositeFaces(detections.filter { it.label.isFace })
 
             val rawNsfwParts = detections.filter { det ->
@@ -398,6 +408,7 @@ class NudeNetDetector(
                 for (c in clusters) {
                     val g = clusterGenderMap[c] ?: ClusterGender.UNKNOWN
                     val matchesFilter = when (genderFilter) {
+                        GenderFilter.NONE -> false
                         GenderFilter.BOTH -> g == ClusterGender.FEMALE || g == ClusterGender.MALE
                         GenderFilter.FEMALE_ONLY -> g == ClusterGender.FEMALE
                         GenderFilter.MALE_ONLY -> g == ClusterGender.MALE
@@ -454,6 +465,7 @@ class NudeNetDetector(
                 val hasFemaleFace = c.faces.any { it.label == NudeLabel.FACE_FEMALE }
 
                 when (genderFilter) {
+                    GenderFilter.NONE -> false
                     GenderFilter.BOTH -> {
                         if (g == ClusterGender.MALE || (hasMaleFace && !hasFemaleFace)) {
                             c.intimateDetections.any {
@@ -550,6 +562,7 @@ class NudeNetDetector(
 
             // Strip any intimate part directly under an opposite-gender face or opposite-gender person cluster
             val oppositeGenderClusters = when (genderFilter) {
+                GenderFilter.NONE -> emptyList()
                 GenderFilter.FEMALE_ONLY -> clusters.filter { clusterGenderMap[it] == ClusterGender.MALE }
                 GenderFilter.MALE_ONLY -> clusters.filter { clusterGenderMap[it] == ClusterGender.FEMALE }
                 GenderFilter.BOTH -> emptyList()
@@ -754,6 +767,7 @@ class NudeNetDetector(
             maleFaces: List<Detection>
         ): Boolean {
             val (oppFaces, sameFaces) = when (genderFilter) {
+                GenderFilter.NONE -> return false
                 GenderFilter.FEMALE_ONLY -> maleFaces to femaleFaces
                 GenderFilter.MALE_ONLY -> femaleFaces to maleFaces
                 GenderFilter.BOTH -> return false
