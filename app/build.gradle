@@ -7,7 +7,7 @@ def getGitVersionName = { ->
     try {
         def stdout = new ByteArrayOutputStream()
         exec {
-            commandLine 'git', 'describe', '--tags', '--abbrev=0'
+            commandLine 'git', 'describe', '--tags', '--abbrev=0', '--match', 'v*'
             standardOutput = stdout
             errorOutput = new ByteArrayOutputStream()
             ignoreExitValue = true
