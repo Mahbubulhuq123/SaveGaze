@@ -11,26 +11,26 @@ enum class MediaAppContext {
 enum class IntimateActionMode(val displayName: String, val description: String) {
     SMART_CONTEXT(
         "Adaptive skip",
-        "Swipes past reels, seeks forward in players, and goes back in browsers."
+        "Swipes reels, seeks forward in players, goes back in browsers"
     ),
     BACK_ONLY(
         "Pause and go back",
-        "Covers the screen, pauses playback, and navigates back."
+        "Covers screen, pauses playback, navigates back"
     )
 }
 
 enum class DrmAppPolicy(val displayName: String, val description: String) {
     WARN_ONLY(
         "Show notice",
-        "Shows a brief notice when a DRM app blocks screen scanning."
+        "Warns when a DRM app blocks screen scanning"
     ),
     AUTO_BLOCK(
         "Block DRM apps",
-        "Blocks streaming apps that prevent screen scanning."
+        "Blocks streaming apps that block screen scanning"
     ),
     OFF(
         "Off",
-        "Do not warn or block DRM apps."
+        "Allow DRM apps without notice"
     )
 }
 

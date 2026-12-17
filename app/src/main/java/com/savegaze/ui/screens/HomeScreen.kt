@@ -73,7 +73,9 @@ import com.savegaze.service.DetectorStatus
 import com.savegaze.service.SaveGazeAccessibilityService
 import com.savegaze.service.SaveGazeMediaListenerService
 import com.savegaze.ui.theme.SaveGazeCard
+import com.savegaze.ui.theme.SettingsSectionHeader
 import com.savegaze.ui.theme.StatusDot
+import com.savegaze.ui.theme.ctaButtonColors
 import com.savegaze.ui.theme.saveGazeColors
 import com.savegaze.update.AppUpdateManager
 import com.savegaze.update.UpdateStatus
@@ -124,8 +126,8 @@ private fun frameHealthLevel(lastFrameAtMillis: Long, nowMillis: Long): HealthLe
 
 private fun genderDisplayLabel(filter: GenderFilter): String = when (filter) {
     GenderFilter.NONE -> "None"
-    GenderFilter.FEMALE_ONLY -> "Female only"
-    GenderFilter.MALE_ONLY -> "Male only"
+    GenderFilter.FEMALE_ONLY -> "Female"
+    GenderFilter.MALE_ONLY -> "Male"
     GenderFilter.BOTH -> "Both"
 }
 
@@ -295,7 +297,7 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Outlined.SystemUpdate,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -306,7 +308,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Tap Update to download and install",
+                            text = "Download and install in place",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -314,6 +316,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = { updateManager.startDownload(info) },
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Update")
@@ -323,7 +326,7 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // Protection Status & Master Switch Card
+        // Protection & Gender quick control (one cohesive primary card)
         SaveGazeCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -359,11 +362,11 @@ fun HomeScreen(
                             ProtectionState.OFF -> "Enable accessibility access to start"
                             ProtectionState.PAUSED -> "Scanning and blurring are off"
                             ProtectionState.STARTING -> "Loading detector and overlay"
-                            ProtectionState.ERROR -> health.lastError ?: "Could not start. Reopen the app."
+                            ProtectionState.ERROR -> health.lastError ?: "Could not start — reopen the app"
                             ProtectionState.ACTIVE -> if (selectedGender == GenderFilter.NONE) {
-                                "Running. Select a gender below to blur content."
+                                "Running — select a gender below to blur content"
                             } else {
-                                "Monitoring screen for ${genderDisplayLabel(selectedGender).lowercase(Locale.getDefault())}"
+                                "Blurring ${genderDisplayLabel(selectedGender).lowercase(Locale.getDefault())} content"
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -392,6 +395,7 @@ fun HomeScreen(
                     onClick = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
+                    colors = ctaButtonColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp),
@@ -403,8 +407,75 @@ fun HomeScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open Accessibility Settings")
+                    Text("Open accessibility settings")
                 }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = ext.cardBorder)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Gender filter",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = genderDisplayLabel(selectedGender),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GenderQuickChip(
+                    label = "None",
+                    selected = selectedGender == GenderFilter.NONE,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectGender(GenderFilter.NONE) }
+                )
+                GenderQuickChip(
+                    label = "Female",
+                    selected = selectedGender == GenderFilter.FEMALE_ONLY,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectGender(GenderFilter.FEMALE_ONLY) }
+                )
+                GenderQuickChip(
+                    label = "Male",
+                    selected = selectedGender == GenderFilter.MALE_ONLY,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectGender(GenderFilter.MALE_ONLY) }
+                )
+                GenderQuickChip(
+                    label = "Both",
+                    selected = selectedGender == GenderFilter.BOTH,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectGender(GenderFilter.BOTH) }
+                )
+            }
+
+            val genderHint = when {
+                selectedGender == GenderFilter.NONE -> "Select a gender to enable screen blurring"
+                tamperEnabled -> "Locked while Uninstall lock is on"
+                else -> null
+            }
+            if (genderHint != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = genderHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -439,9 +510,9 @@ fun HomeScreen(
                 if (!intimateAudioEnabled && !hasMediaProjection) {
                     Text(
                         text = if (autoMovieCastEnabled) {
-                            "Audio capture idle. Starts automatically during long videos."
+                            "Audio capture idle — starts in movie players"
                         } else {
-                            "Visual and caption detection active."
+                            "Visual and caption detection active"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -491,91 +562,10 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Gender Filter Card
-        SaveGazeCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Gender filter",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = genderDisplayLabel(selectedGender),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selectedGender == GenderFilter.NONE) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GenderQuickChip(
-                    label = "None",
-                    selected = selectedGender == GenderFilter.NONE,
-                    modifier = Modifier.weight(1f),
-                    onClick = { selectGender(GenderFilter.NONE) }
-                )
-                GenderQuickChip(
-                    label = "Female",
-                    selected = selectedGender == GenderFilter.FEMALE_ONLY,
-                    modifier = Modifier.weight(1f),
-                    onClick = { selectGender(GenderFilter.FEMALE_ONLY) }
-                )
-                GenderQuickChip(
-                    label = "Male",
-                    selected = selectedGender == GenderFilter.MALE_ONLY,
-                    modifier = Modifier.weight(1f),
-                    onClick = { selectGender(GenderFilter.MALE_ONLY) }
-                )
-                GenderQuickChip(
-                    label = "Both",
-                    selected = selectedGender == GenderFilter.BOTH,
-                    modifier = Modifier.weight(1f),
-                    onClick = { selectGender(GenderFilter.BOTH) }
-                )
-            }
-
-            val genderHint = when {
-                selectedGender == GenderFilter.NONE -> "Select a gender to enable screen blurring."
-                tamperEnabled -> "Changing this filter requires your unlock method."
-                else -> null
-            }
-            if (genderHint != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = genderHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // System Status Card
+        // System Status
         if (systemEnabled && masterEnabled == true) {
-            Spacer(modifier = Modifier.height(12.dp))
-
+            SettingsSectionHeader(title = "Status")
             SaveGazeCard {
-                Text(
-                    text = "Status",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
                 HealthRow(
                     label = "Detector",
                     value = when (health.detectorStatus) {
@@ -678,18 +668,9 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Quick Shortcuts Card
+        // Shortcuts
+        SettingsSectionHeader(title = "Shortcuts")
         SaveGazeCard {
-            Text(
-                text = "Shortcuts",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             SettingsShortcutRow(
                 icon = Icons.Outlined.People,
                 title = "Gender filter",
@@ -701,7 +682,7 @@ fun HomeScreen(
 
             SettingsShortcutRow(
                 icon = Icons.Outlined.Tune,
-                title = "Detection sensitivity",
+                title = "Sensitivity",
                 value = String.format(Locale.getDefault(), "Threshold %.2f", sensitivity),
                 onClick = { onOpenSettings(SettingsSection.SENSITIVITY) }
             )
@@ -710,7 +691,7 @@ fun HomeScreen(
 
             SettingsShortcutRow(
                 icon = Icons.Outlined.Palette,
-                title = "Overlay style",
+                title = "Overlay",
                 value = "${blurStyle.displayName} · $blurOpacity%",
                 onClick = { onOpenSettings(SettingsSection.STYLE) }
             )
@@ -725,7 +706,7 @@ fun HomeScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 

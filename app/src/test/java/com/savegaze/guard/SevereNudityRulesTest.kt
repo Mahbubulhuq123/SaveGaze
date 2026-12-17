@@ -155,4 +155,41 @@ class SevereNudityRulesTest {
         val best = SevereNudityRules.matchBestTiffaraCandidate("Game of Thrones", null, parsed)
         assertEquals("tt0944947", best?.id)
     }
+
+    @Test
+    fun builtInSevereTitlesMatchZeroMsAndBrowserSearchQueriesExtractCleanly() {
+        val active = SevereNudityRules.buildActiveSevereTitles(
+            listOf(SevereTitleEntry("custom movie", "Custom Movie", "tt1234567", "severe"))
+        )
+        assertTrue(active.size > SevereNudityRules.DEFAULT_SEVERE_NUDITY_TITLES.size)
+        assertNotNull(
+            SevereNudityRules.matchesBlockedSevereTitle(
+                text = "Fifty Shades of Grey",
+                blockedEntries = active,
+                isMediaContext = false
+            )
+        )
+        assertNotNull(
+            SevereNudityRules.matchesBlockedSevereTitle(
+                text = "https://www.imdb.com/title/tt0944947/",
+                blockedEntries = active,
+                isMediaContext = false
+            )
+        )
+        assertNotNull(
+            SevereNudityRules.matchesBlockedSevereTitle(
+                text = "Custom Movie",
+                blockedEntries = active,
+                isMediaContext = false
+            )
+        )
+
+        val plainGoogleSearch = SevereNudityRules.extractMediaTitleCandidates(
+            pkg = "com.android.chrome",
+            urls = listOf("https://www.google.com/search?q=Poor+Things"),
+            searchTexts = emptyList(),
+            visibleLines = emptyList()
+        )
+        assertTrue("Expected Poor Things in $plainGoogleSearch", plainGoogleSearch.any { it.equals("Poor Things", ignoreCase = true) })
+    }
 }

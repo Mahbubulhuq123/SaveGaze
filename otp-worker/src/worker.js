@@ -8,6 +8,7 @@ const PAIR_CODE_RE = /^[A-Z0-9]{8,20}$/;
 const OTP_CODE_RE = /^\d{6}$/;
 
 const PAIR_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PAIR_TTL_MS = 600_000;
 const MAX_PER_TARGET_HOUR = 8;
 const MAX_PER_IP_HOUR = 20;
 
@@ -141,6 +142,72 @@ async function checkRateLimit(env, key, limit) {
   return true;
 }
 
+async function createPendingPair(env, pairCode, now = Date.now()) {
+  if (env.DB) {
+    await env.DB.prepare(
+      'INSERT OR REPLACE INTO pairings (code, status, chat_id, name, username, created_at, paired_at, expires_at) VALUES (?1, ?2, NULL, NULL, NULL, ?3, NULL, ?4)'
+    )
+      .bind(pairCode, 'pending', now, now + PAIR_TTL_MS)
+      .run();
+    return;
+  }
+  await env.PAIRINGS.put(
+    `pair:${pairCode}`,
+    JSON.stringify({ status: 'pending', createdAt: now }),
+    { expirationTtl: 600 }
+  );
+}
+
+async function markPairConnected(env, code, { chatId, name, username }, now = Date.now()) {
+  if (env.DB) {
+    const existing = await env.DB.prepare(
+      'SELECT code FROM pairings WHERE code = ?1 AND expires_at > ?2'
+    )
+      .bind(code, now)
+      .first();
+    if (!existing) return false;
+    await env.DB.prepare(
+      'UPDATE pairings SET status = ?1, chat_id = ?2, name = ?3, username = ?4, paired_at = ?5, expires_at = ?6 WHERE code = ?7'
+    )
+      .bind('paired', String(chatId), name, username, now, now + PAIR_TTL_MS, code)
+      .run();
+    return true;
+  }
+  if (!env.PAIRINGS) return false;
+  const existing = await env.PAIRINGS.get(`pair:${code}`);
+  if (!existing) return false;
+  const rec = {
+    status: 'paired',
+    chatId: String(chatId),
+    name,
+    username,
+    pairedAt: now
+  };
+  await env.PAIRINGS.put(`pair:${code}`, JSON.stringify(rec), { expirationTtl: 600 });
+  return true;
+}
+
+async function getPairRecord(env, code, now = Date.now()) {
+  if (env.DB) {
+    const row = await env.DB.prepare(
+      'SELECT status, chat_id, name, username FROM pairings WHERE code = ?1 AND expires_at > ?2'
+    )
+      .bind(code, now)
+      .first();
+    if (!row) return null;
+    return {
+      status: row.status,
+      chatId: row.chat_id || '',
+      name: row.name || 'Telegram User',
+      username: row.username || ''
+    };
+  }
+  if (!env.PAIRINGS) return null;
+  const raw = await env.PAIRINGS.get(`pair:${code}`);
+  if (!raw) return null;
+  return JSON.parse(raw);
+}
+
 async function resolveBotUsername(env) {
   if (env.TELEGRAM_BOT_USERNAME) {
     return String(env.TELEGRAM_BOT_USERNAME).replace(/^@/, '').trim();
@@ -264,7 +331,8 @@ export default {
           telegramEnabled: Boolean(env.TELEGRAM_BOT_TOKEN),
           emailEnabled: Boolean(env.EMAIL_API_KEY),
           emailFromConfigured: Boolean(env.EMAIL_FROM || provider === 'resend'),
-          webhookSecretConfigured: Boolean(env.TELEGRAM_WEBHOOK_SECRET)
+          webhookSecretConfigured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
+          strongPairingStore: Boolean(env.DB)
         });
       }
 
@@ -287,19 +355,15 @@ export default {
         const startMatch = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{8,20})$/);
         const bareCodeMatch = !startMatch && text.match(/^([A-Za-z0-9]{8,20})$/);
         const matchedCode = startMatch ? startMatch[1] : (bareCodeMatch ? bareCodeMatch[1] : null);
-        if (matchedCode && chat && chat.id && env.PAIRINGS) {
+        if (matchedCode && chat && chat.id && (env.DB || env.PAIRINGS)) {
           const code = matchedCode.toUpperCase();
-          const existing = await env.PAIRINGS.get(`pair:${code}`);
-          if (existing) {
-            const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim() || chat.username || 'Telegram User';
-            const rec = {
-              status: 'paired',
-              chatId: String(chat.id),
-              name: name.slice(0, 60),
-              username: chat.username ? `@${chat.username}` : '',
-              pairedAt: Date.now()
-            };
-            await env.PAIRINGS.put(`pair:${code}`, JSON.stringify(rec), { expirationTtl: 600 });
+          const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim() || chat.username || 'Telegram User';
+          const updated = await markPairConnected(env, code, {
+            chatId: String(chat.id),
+            name: name.slice(0, 60),
+            username: chat.username ? `@${chat.username}` : ''
+          });
+          if (updated) {
             logEvent('info', 'telegram_paired', { chatIdMasked: maskChatId(chat.id) });
             await sendTelegram(
               env,
@@ -321,8 +385,8 @@ export default {
         if (!env.TELEGRAM_BOT_TOKEN) {
           return jsonResp(503, { error: 'Telegram relay is not configured on savegaze-otp-relay.' });
         }
-        if (!env.PAIRINGS) {
-          return jsonResp(503, { error: 'KV namespace PAIRINGS is not bound on savegaze-otp-relay.' });
+        if (!env.DB && !env.PAIRINGS) {
+          return jsonResp(503, { error: 'Pairing store is not bound on savegaze-otp-relay.' });
         }
         const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
         if (!(await checkRateLimit(env, `ip:${ip}`, MAX_PER_IP_HOUR))) {
@@ -333,11 +397,7 @@ export default {
           return jsonResp(503, { error: 'Could not resolve Telegram bot username.' });
         }
         const pairCode = randomPairCode(10);
-        await env.PAIRINGS.put(
-          `pair:${pairCode}`,
-          JSON.stringify({ status: 'pending', createdAt: Date.now() }),
-          { expirationTtl: 600 }
-        );
+        await createPendingPair(env, pairCode);
         logEvent('info', 'telegram_pair_started');
         return jsonResp(200, {
           ok: true,
@@ -352,14 +412,13 @@ export default {
         if (!PAIR_CODE_RE.test(code)) {
           return jsonResp(400, { error: 'Invalid pair code.' });
         }
-        if (!env.PAIRINGS) {
-          return jsonResp(503, { error: 'KV namespace PAIRINGS is not bound on savegaze-otp-relay.' });
+        if (!env.DB && !env.PAIRINGS) {
+          return jsonResp(503, { error: 'Pairing store is not bound on savegaze-otp-relay.' });
         }
-        const raw = await env.PAIRINGS.get(`pair:${code}`);
-        if (!raw) {
+        const rec = await getPairRecord(env, code);
+        if (!rec) {
           return jsonResp(404, { error: 'Invite link expired. Generate a new invite link.' });
         }
-        const rec = JSON.parse(raw);
         if (rec.status !== 'paired' || !rec.chatId) {
           return jsonResp(200, { ok: true, paired: false });
         }

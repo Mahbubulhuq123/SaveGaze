@@ -92,6 +92,82 @@ object SevereNudityRules {
         "aniyomi", "dantotsu", "youtube"
     )
 
+    private val SEARCH_OR_MEDIA_HOST_HINTS = listOf(
+        "imdb.", "themoviedb.", "rottentomatoes.", "letterboxd.", "justwatch.",
+        "stremio", "nuvio", "google.", "bing.", "duckduckgo.", "youtube.", "youtu.be"
+    )
+
+    /**
+     * Built-in list of IMDb Parents Guide verified Severe/Extreme nudity movies and series
+     * so blocking works in 0ms (offline too) alongside live api.tiffara.com checks and user entries.
+     */
+    val DEFAULT_SEVERE_NUDITY_TITLES: List<SevereTitleEntry> = listOf(
+        SevereTitleEntry("game of thrones", "Game of Thrones", "tt0944947", "severe"),
+        SevereTitleEntry("house of the dragon", "House of the Dragon", "tt11198330", "severe"),
+        SevereTitleEntry("euphoria", "Euphoria", "tt8772296", "severe"),
+        SevereTitleEntry("spartacus", "Spartacus", "tt1442449", "severe"),
+        SevereTitleEntry("shameless", "Shameless", "tt1586680", "severe"),
+        SevereTitleEntry("fifty shades of grey", "Fifty Shades of Grey", "tt2322441", "severe"),
+        SevereTitleEntry("fifty shades darker", "Fifty Shades Darker", "tt4465564", "severe"),
+        SevereTitleEntry("fifty shades freed", "Fifty Shades Freed", "tt4477536", "severe"),
+        SevereTitleEntry("365 days", "365 Days", "tt10886166", "severe"),
+        SevereTitleEntry("the wolf of wall street", "The Wolf of Wall Street", "tt0993846", "severe"),
+        SevereTitleEntry("californication", "Californication", "tt0904208", "severe"),
+        SevereTitleEntry("banshee", "Banshee", "tt2017109", "severe"),
+        SevereTitleEntry("true blood", "True Blood", "tt0844441", "severe"),
+        SevereTitleEntry("westworld", "Westworld", "tt0475784", "severe"),
+        SevereTitleEntry("altered carbon", "Altered Carbon", "tt2261227", "severe"),
+        SevereTitleEntry("sense8", "Sense8", "tt2431438", "severe"),
+        SevereTitleEntry("sex life", "Sex/Life", "tt10839422", "severe"),
+        SevereTitleEntry("sex education", "Sex Education", "tt7767422", "severe"),
+        SevereTitleEntry("bridgerton", "Bridgerton", "tt8740790", "severe"),
+        SevereTitleEntry("outlander", "Outlander", "tt3006802", "severe"),
+        SevereTitleEntry("the witcher", "The Witcher", "tt5180504", "severe"),
+        SevereTitleEntry("the boys", "The Boys", "tt1190634", "severe"),
+        SevereTitleEntry("the tudors", "The Tudors", "tt0758790", "severe"),
+        SevereTitleEntry("black sails", "Black Sails", "tt2375692", "severe"),
+        SevereTitleEntry("narcos", "Narcos", "tt2707408", "severe"),
+        SevereTitleEntry("the idol", "The Idol", "tt14954666", "severe"),
+        SevereTitleEntry("normal people", "Normal People", "tt9059760", "severe"),
+        SevereTitleEntry("babylon", "Babylon", "tt10640346", "severe"),
+        SevereTitleEntry("poor things", "Poor Things", "tt14230458", "severe"),
+        SevereTitleEntry("saltburn", "Saltburn", "tt17351924", "severe"),
+        SevereTitleEntry("nymphomaniac", "Nymphomaniac", "tt1937390", "severe"),
+        SevereTitleEntry("blue is the warmest colour", "Blue Is the Warmest Colour", "tt2278871", "severe"),
+        SevereTitleEntry("eyes wide shut", "Eyes Wide Shut", "tt0120663", "severe"),
+        SevereTitleEntry("basic instinct", "Basic Instinct", "tt0103772", "severe"),
+        SevereTitleEntry("showgirls", "Showgirls", "tt0114436", "severe"),
+        SevereTitleEntry("anora", "Anora", "tt28607951", "severe"),
+        SevereTitleEntry("the dreamers", "The Dreamers", "tt0309987", "severe"),
+        SevereTitleEntry("boogie nights", "Boogie Nights", "tt0118749", "severe"),
+        SevereTitleEntry("the handmaiden", "The Handmaiden", "tt4016934", "severe"),
+        SevereTitleEntry("the housemaid", "The Housemaid", "tt27543632", "severe"),
+        SevereTitleEntry("hotel desire", "Hotel Desire", "tt2087807", "severe"),
+        SevereTitleEntry("american pie", "American Pie", "tt0163651", "severe"),
+        SevereTitleEntry("magic mike", "Magic Mike", "tt1915581", "severe"),
+        SevereTitleEntry("dark desire", "Dark Desire", "tt11107074", "severe"),
+        SevereTitleEntry("obsession", "Obsession", "tt15700704", "severe"),
+        SevereTitleEntry("lady chatterleys lover", "Lady Chatterley's Lover", "tt14369780", "severe"),
+        SevereTitleEntry("blonde", "Blonde", "tt1655389", "severe"),
+        SevereTitleEntry("mirzapur", "Mirzapur", "tt6473300", "severe"),
+        SevereTitleEntry("sacred games", "Sacred Games", "tt6077448", "severe"),
+        SevereTitleEntry("gandi baat", "Gandi Baat", "tt8459296", "severe"),
+        SevereTitleEntry("mastram", "Mastram", "tt12145966", "severe"),
+        SevereTitleEntry("lust stories", "Lust Stories", "tt8439854", "severe")
+    )
+
+    fun buildActiveSevereTitles(customOrDiscovered: List<SevereTitleEntry>): List<SevereTitleEntry> {
+        val merged = LinkedHashMap<String, SevereTitleEntry>(DEFAULT_SEVERE_NUDITY_TITLES.size + customOrDiscovered.size)
+        for (entry in DEFAULT_SEVERE_NUDITY_TITLES) {
+            merged[entry.key] = entry
+        }
+        for (entry in customOrDiscovered) {
+            val k = entry.key.ifBlank { normalizeTitleKey(entry.title) }
+            if (k.isNotBlank()) merged[k] = entry.copy(key = k)
+        }
+        return merged.values.toList()
+    }
+
     fun isStreamingOrVideoApp(pkg: String): Boolean {
         val lower = pkg.lowercase(Locale.US)
         return STREAMING_APP_HINTS.any { lower.contains(it) } ||
@@ -250,10 +326,14 @@ object SevereNudityRules {
 
             for (u in urls) {
                 val decoded = ContentGuardRules.safeUrlDecode(u)
+                val lowerUrl = decoded.lowercase(Locale.US)
+                val isSearchOrMediaHost = SEARCH_OR_MEDIA_HOST_HINTS.any { lowerUrl.contains(it) }
                 val paramMatch = SEARCH_PARAM_REGEX.find(decoded)
                 if (paramMatch != null) {
                     val q = paramMatch.groupValues[1].replace('+', ' ')
-                    if (hasMediaIntent(q) || pageMediaIntent) {
+                    val cleanedQ = cleanQueryToTitle(q)
+                    val wordCount = cleanedQ.split(' ').count { it.isNotBlank() }
+                    if (hasMediaIntent(q) || pageMediaIntent || (isSearchOrMediaHost && wordCount in 2..5)) {
                         addCleaned(q)
                     }
                 }

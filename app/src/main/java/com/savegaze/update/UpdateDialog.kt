@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.savegaze.ui.theme.ctaButtonColors
 import com.savegaze.ui.theme.saveGazeColors
 import java.util.Locale
 
@@ -504,6 +505,7 @@ fun UpdateDialog(
                                 showReminderOptions = false
                                 onRemindLater(delay)
                             },
+                            colors = ctaButtonColors(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Save")
@@ -514,6 +516,7 @@ fun UpdateDialog(
                                 showCancelConfirm = false
                                 onStartDownload(status.info)
                             },
+                            colors = ctaButtonColors(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Update now")
@@ -525,6 +528,7 @@ fun UpdateDialog(
                                 showReminderOptions = false
                                 onStartDownload(status.info)
                             },
+                            colors = ctaButtonColors(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Update")
@@ -544,6 +548,7 @@ fun UpdateDialog(
                 is UpdateStatus.DownloadCompleted -> {
                     Button(
                         onClick = { onInstallApk(status.apkFile) },
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Install")
@@ -553,6 +558,7 @@ fun UpdateDialog(
                 is UpdateStatus.PermissionRequired -> {
                     Button(
                         onClick = onOpenSettings,
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Open settings")
@@ -562,6 +568,7 @@ fun UpdateDialog(
                 is UpdateStatus.Error -> {
                     Button(
                         onClick = onDismiss,
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Close")

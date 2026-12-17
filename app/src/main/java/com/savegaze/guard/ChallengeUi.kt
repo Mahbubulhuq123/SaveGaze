@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.savegaze.service.SaveGazeAccessibilityService
+import com.savegaze.ui.theme.ctaButtonColors
 import com.savegaze.ui.theme.saveGazeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -189,9 +190,10 @@ fun BlockPChallengeDialog(
                                         onSuccess()
                                     }
                                 } else {
-                                    passwordError = "Incorrect password."
+                                    passwordError = "Incorrect password"
                                 }
                             },
+                            colors = ctaButtonColors(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(if (requireSentenceChallenge) "Next" else "Unlock")
@@ -278,6 +280,7 @@ fun BlockPChallengeDialog(
                         Button(
                             onClick = { if (perfectMatch) onSuccess() },
                             enabled = perfectMatch && remainingSeconds > 0,
+                            colors = ctaButtonColors(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Confirm")
@@ -567,6 +570,7 @@ fun OtpChallengeDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         enabled = !sending && activeSession != null && otpInput.length == OtpRules.OTP_LENGTH,
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp),
                         onClick = {
                             val (res, updated) = OtpRules.verify(otpInput, session, System.currentTimeMillis())

@@ -1044,29 +1044,29 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     return
                 }
 
-                // 2. Instant 0ms match against cached Severe/Extreme titles across URLs, search inputs, playback & screen
-                val cachedList = blockedSevereTitles
-                if (cachedList.isNotEmpty()) {
+                // 2. Instant 0ms match against built-in + cached Severe/Extreme titles across URLs, search inputs, playback & screen
+                val activeSevereList = SevereNudityRules.buildActiveSevereTitles(blockedSevereTitles)
+                if (activeSevereList.isNotEmpty()) {
                     if (!activePlaybackTitle.isNullOrBlank()) {
-                        SevereNudityRules.matchesBlockedSevereTitle(activePlaybackTitle, cachedList, isMediaContext = true)?.let { hit ->
+                        SevereNudityRules.matchesBlockedSevereTitle(activePlaybackTitle, activeSevereList, isMediaContext = true)?.let { hit ->
                             blockSevereNudityTitle(hit.title, pkg)
                             return
                         }
                     }
                     for (u in urls) {
-                        SevereNudityRules.matchesBlockedSevereTitle(u, cachedList, isMediaContext = true)?.let { hit ->
+                        SevereNudityRules.matchesBlockedSevereTitle(u, activeSevereList, isMediaContext = true)?.let { hit ->
                             blockSevereNudityTitle(hit.title, pkg)
                             return
                         }
                     }
                     for (q in searchTexts) {
-                        SevereNudityRules.matchesBlockedSevereTitle(q, cachedList, isMediaContext = true)?.let { hit ->
+                        SevereNudityRules.matchesBlockedSevereTitle(q, activeSevereList, isMediaContext = true)?.let { hit ->
                             blockSevereNudityTitle(hit.title, pkg)
                             return
                         }
                     }
                     if (allText.isNotEmpty()) {
-                        SevereNudityRules.matchesBlockedSevereTitle(allText, cachedList, isMediaContext = isMediaContext)?.let { hit ->
+                        SevereNudityRules.matchesBlockedSevereTitle(allText, activeSevereList, isMediaContext = isMediaContext)?.let { hit ->
                             blockSevereNudityTitle(hit.title, pkg)
                             return
                         }
@@ -2240,7 +2240,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         val rawTitle = snapshot.title.trim()
         if (rawTitle.length < 3) return false
 
-        SevereNudityRules.matchesBlockedSevereTitle(rawTitle, blockedSevereTitles, isMediaContext = true)?.let { hit ->
+        val activeSevereList = SevereNudityRules.buildActiveSevereTitles(blockedSevereTitles)
+        SevereNudityRules.matchesBlockedSevereTitle(rawTitle, activeSevereList, isMediaContext = true)?.let { hit ->
             blockSevereNudityTitle(hit.title, pkg)
             return true
         }

@@ -23,15 +23,15 @@ const val DEFAULT_OTP_RELAY_URL = "https://savegaze-otp-relay.focusguard-app.wor
 enum class UnlockMethod(val displayName: String, val description: String) {
     PASSWORD_AND_SENTENCE(
         "Password & phrase",
-        "Master password and a 40-second typed confirmation phrase."
+        "Master password and 40-second typed phrase"
     ),
     EMAIL_OTP(
         "Email code",
-        "6-digit code sent to your verified email address."
+        "6-digit code sent to your verified email"
     ),
     TELEGRAM_OTP(
         "Telegram code",
-        "6-digit code sent via @SaveGaze_Bot."
+        "6-digit code sent via @SaveGaze_Bot"
     )
 }
 

@@ -23,6 +23,13 @@
       "id": "e251c833f6bb4088ae176b4df2e28d4d"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "savegaze-pairings",
+      "database_id": "6a22ae32-0ecc-469d-9c04-5dac84db84e8"
+    }
+  ],
   "vars": {
     "EMAIL_PROVIDER": "brevo",
     "EMAIL_FROM": "",

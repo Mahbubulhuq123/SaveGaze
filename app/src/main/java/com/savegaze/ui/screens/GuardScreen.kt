@@ -26,12 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.AlertDialog
@@ -86,7 +84,9 @@ import com.savegaze.guard.SevereTitleEntry
 import com.savegaze.guard.TelegramOtpConfig
 import com.savegaze.guard.UnlockMethod
 import com.savegaze.ui.theme.SaveGazeCard
+import com.savegaze.ui.theme.SettingsSectionHeader
 import com.savegaze.ui.theme.StatusDot
+import com.savegaze.ui.theme.ctaButtonColors
 import com.savegaze.ui.theme.saveGazeColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -144,7 +144,7 @@ fun GuardScreen(
     var challengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showEnableTamperConfirm by remember { mutableStateOf(false) }
 
-    // Dedicated current-email verification gate (required whenever changing or removing a verified email)
+    // Current-email verification gate (required whenever changing or removing a verified email)
     var pendingEmailCurrentCheck by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingEmailCheckTitle by remember { mutableStateOf("Change Verified Email") }
 
@@ -220,6 +220,7 @@ fun GuardScreen(
     var newPassword by remember { mutableStateOf("") }
 
     // Email code state
+    var editingEmail by remember { mutableStateOf(false) }
     var recipientEmailInput by remember { mutableStateOf("") }
     var emailSetupTarget by remember { mutableStateOf("") }
     var emailSetupSession by remember { mutableStateOf<OtpSession?>(null) }
@@ -239,12 +240,6 @@ fun GuardScreen(
     var telegramSetupStatus by remember { mutableStateOf<String?>(null) }
     var telegramSetupError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(emailOtpConfig) {
-        if (recipientEmailInput.isEmpty() && emailOtpConfig.recipientEmail.isNotEmpty()) {
-            recipientEmailInput = emailOtpConfig.recipientEmail
-        }
-    }
-
     fun sendNewEmailSetupCode(targetEmail: String) {
         val code = OtpRules.generateOtpCode()
         sendingEmailSetup = true
@@ -263,11 +258,51 @@ fun GuardScreen(
                 emailSetupCodeInput = ""
                 Toast.makeText(
                     context,
-                    "Code sent to ${OtpRules.maskEmail(targetEmail)}. Check inbox or spam.",
+                    "Code sent to ${OtpRules.maskEmail(targetEmail)}. Check inbox or spam",
                     Toast.LENGTH_LONG
                 ).show()
             } else {
-                emailSetupError = res.exceptionOrNull()?.message ?: "Could not send verification code."
+                emailSetupError = res.exceptionOrNull()?.message ?: "Could not send verification code"
+            }
+        }
+    }
+
+    fun startTelegramConnect() {
+        startingTelegramPair = true
+        telegramSetupError = null
+        telegramSetupStatus = "Creating connect link..."
+        scope.launch {
+            val res = OtpDeliveryClient.startTelegramPairing()
+            startingTelegramPair = false
+            if (res.isFailure) {
+                telegramSetupStatus = null
+                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not start Telegram pairing"
+                return@launch
+            }
+            val pair = res.getOrThrow()
+            pendingPairCode = pair.pairCode
+            pendingInviteUrl = pair.inviteUrl
+            pendingTelegramDraft = null
+            telegramSetupSession = null
+            telegramSetupCodeInput = ""
+            telegramSetupStatus = "Tap Start in @${pair.botUsername} or send ${pair.pairCode}, then tap Check status"
+            val directUri = Uri.parse("tg://resolve?domain=${pair.botUsername}&start=${pair.pairCode}")
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, directUri))
+                true
+            }.getOrElse {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pair.inviteUrl)))
+                    true
+                }.getOrDefault(false)
+            }
+            if (!opened) {
+                clipboard.setText(AnnotatedString(pair.inviteUrl))
+                Toast.makeText(
+                    context,
+                    "Link copied. Open it in Telegram and tap Start",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -288,10 +323,10 @@ fun GuardScreen(
             if (res.isSuccess) {
                 telegramSetupSession = OtpRules.createSession(code)
                 telegramSetupCodeInput = ""
-                telegramSetupStatus = "Code sent to ${draft.displayLabel()}. Enter it below to finish."
+                telegramSetupStatus = "Code sent to ${draft.displayLabel()}. Enter it below"
             } else {
                 telegramSetupStatus = null
-                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not send Telegram code."
+                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not send Telegram code"
             }
         }
     }
@@ -307,12 +342,12 @@ fun GuardScreen(
             checkingTelegramPair = false
             if (res.isFailure) {
                 telegramSetupStatus = null
-                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not check Telegram status."
+                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not check Telegram status"
                 return@launch
             }
             val status = res.getOrNull()
             if (status == null || !status.paired) {
-                telegramSetupStatus = "Not connected yet. Open the link in Telegram, tap Start, then check again."
+                telegramSetupStatus = "Not connected yet — open @SaveGaze_Bot, tap Start or send $code, then check again"
                 return@launch
             }
             val draft = TelegramOtpConfig(
@@ -383,16 +418,9 @@ fun GuardScreen(
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "Websites, keywords, apps, and uninstall lock",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // DNS Filter Status Card
+        // 1. DNS filter
+        SettingsSectionHeader(title = "DNS filter")
         SaveGazeCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -407,49 +435,45 @@ fun GuardScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = if (vpnRunning) "DNS filter active" else "DNS filter off",
+                            text = if (vpnRunning) "Active" else "Off",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Recent: $recentBlocks / ${ContentGuardRules.CROSS_BLOCK_LIMIT} (10m) · Total: $totalBlocks",
+                            text = "Recent $recentBlocks / ${ContentGuardRules.CROSS_BLOCK_LIMIT} · Total $totalBlocks",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Button(
-                    onClick = {
-                        if (vpnRunning) {
-                            runGatedIfProtected("Stop DNS Filter") { onStopVpn() }
-                        } else {
-                            onRequestVpnStart()
-                        }
-                    },
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Outlined.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (vpnRunning) "Stop" else "Start")
+                if (vpnRunning) {
+                    OutlinedButton(
+                        onClick = { runGatedIfProtected("Stop DNS Filter") { onStopVpn() } },
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Stop")
+                    }
+                } else {
+                    Button(
+                        onClick = onRequestVpnStart,
+                        colors = ctaButtonColors(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Start")
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Filters Card
+        // 2. Filters
+        SettingsSectionHeader(title = "Filters")
         SaveGazeCard {
-            Text(
-                text = "Filters",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-
             GuardToggleRow(
                 title = "Websites",
-                subtitle = "Blocks ${ContentGuardLists.DEFAULT_ADULT_DOMAINS.size}+ adult domains and your custom list",
+                subtitle = "${ContentGuardLists.DEFAULT_ADULT_DOMAINS.size}+ built-in domains and your list",
                 checked = websiteEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -465,7 +489,7 @@ fun GuardScreen(
 
             GuardToggleRow(
                 title = "Keywords",
-                subtitle = "Blocks ${ContentGuardLists.DEFAULT_KEYWORDS.size}+ keywords and custom words in URLs and pages",
+                subtitle = "${ContentGuardLists.DEFAULT_KEYWORDS.size}+ built-in keywords and your list",
                 checked = keywordEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -497,7 +521,7 @@ fun GuardScreen(
 
             GuardToggleRow(
                 title = "5-strike lockout",
-                subtitle = "Locks the screen for 5 minutes after 5 blocked attempts in 10 minutes",
+                subtitle = "Locks screen for 5 minutes after 5 blocked attempts in 10 minutes",
                 checked = lockoutEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -512,8 +536,8 @@ fun GuardScreen(
             HorizontalDivider(color = ext.cardBorder)
 
             GuardToggleRow(
-                title = "Block severe nudity titles",
-                subtitle = "Blocks movies and shows rated severe for nudity across players and browsers (${blockedSevereTitles.size} cached)",
+                title = "Severe nudity titles",
+                subtitle = "${SevereNudityRules.DEFAULT_SEVERE_NUDITY_TITLES.size}+ built-in titles plus live movie ratings check",
                 checked = severeNudityEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -529,7 +553,7 @@ fun GuardScreen(
 
             GuardToggleRow(
                 title = "Social media sites",
-                subtitle = "Adds Instagram, TikTok, Facebook, Reddit, X, and Telegram domains",
+                subtitle = "Adds Instagram, TikTok, Facebook, Reddit, X, and Telegram",
                 checked = socialBlocked,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -545,7 +569,7 @@ fun GuardScreen(
 
             GuardToggleRow(
                 title = "Uninstall lock",
-                subtitle = "Requires unlock challenge to disable protection, change selected gender, edit lists, or uninstall",
+                subtitle = "Locks disabling filters, changing gender, editing lists, and uninstalling",
                 checked = tamperEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -564,30 +588,20 @@ fun GuardScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Uninstall Lock & Unlock Method Card
+        // 3. Uninstall lock & unlock method
+        SettingsSectionHeader(title = "Uninstall lock & verification")
         SaveGazeCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.AdminPanelSettings,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Uninstall lock & unlock method",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Device admin",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (adminActive) {
-                    "Device admin is active. Uninstalling is blocked until deactivated."
+                    "Active — uninstalling is blocked until deactivated"
                 } else {
-                    "Enable device admin to prevent uninstalling SaveGaze."
+                    "Enable device admin to prevent uninstalling SaveGaze"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -597,6 +611,7 @@ fun GuardScreen(
                 if (!adminActive) {
                     Button(
                         onClick = { DeviceAdminHelper.requestEnable(context) },
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -612,7 +627,7 @@ fun GuardScreen(
                                     preferencesManager.setTamperGuardEnabled(false)
                                     DeviceAdminHelper.disable(context)
                                     adminActive = DeviceAdminHelper.isActive(context)
-                                    Toast.makeText(context, "Device admin removed. Settings unlocked for 90s.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Device admin removed. Settings unlocked for 90s", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
@@ -646,13 +661,7 @@ fun GuardScreen(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Choose how protected changes are verified.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             UnlockMethod.entries.forEach { method ->
                 val selected = unlockMethod == method
@@ -671,9 +680,9 @@ fun GuardScreen(
                                 if (selected) return@selectable
                                 if (!ready) {
                                     val msg = if (method == UnlockMethod.EMAIL_OTP) {
-                                        "Verify an email address below first."
+                                        "Verify an email address below first"
                                     } else {
-                                        "Connect Telegram below first."
+                                        "Connect Telegram below first"
                                     }
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                     return@selectable
@@ -687,7 +696,7 @@ fun GuardScreen(
                             },
                             role = Role.RadioButton
                         )
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(selected = selected, onClick = null)
@@ -717,7 +726,7 @@ fun GuardScreen(
             HorizontalDivider(color = ext.cardBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Master Password
+            // Master password
             Text(
                 text = if (masterHash.isNullOrBlank()) "Master password (optional)" else "Master password set",
                 style = MaterialTheme.typography.titleSmall,
@@ -737,6 +746,7 @@ fun GuardScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     enabled = newPassword.isNotBlank(),
+                    colors = ctaButtonColors(),
                     shape = RoundedCornerShape(8.dp),
                     onClick = {
                         val pw = newPassword.trim()
@@ -781,81 +791,44 @@ fun GuardScreen(
             HorizontalDivider(color = ext.cardBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Email Verification Configuration
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Email,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (emailOtpConfig.isValid) "Email code · Verified" else "Email code",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            // Email code
+            Text(
+                text = if (emailOtpConfig.isValid) "Email code · Verified" else "Email code",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (emailOtpConfig.isValid) {
                     "Verified: ${emailOtpConfig.maskedRecipient()}. Changing or removing requires a code sent to this address."
                 } else {
-                    "Enter an email address to receive 6-digit unlock codes."
+                    "Receive 6-digit unlock codes by email"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = recipientEmailInput,
-                onValueChange = {
-                    recipientEmailInput = it
-                    emailSetupError = null
-                    if (it.trim() != emailSetupTarget) {
-                        emailSetupSession = null
+
+            if (emailOtpConfig.isValid && !editingEmail) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            editingEmail = true
+                            recipientEmailInput = ""
+                            emailSetupSession = null
+                            emailSetupCodeInput = ""
+                            emailSetupError = null
+                        },
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Change email")
                     }
-                },
-                label = { Text("Email address") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val cleanInput = recipientEmailInput.trim()
-                val sameAsVerified = emailOtpConfig.isValid &&
-                    cleanInput.equals(emailOtpConfig.recipientEmail.trim(), ignoreCase = true)
-                Button(
-                    enabled = OtpRules.isValidEmail(cleanInput) && !sendingEmailSetup && !sameAsVerified,
-                    shape = RoundedCornerShape(8.dp),
-                    onClick = {
-                        emailSetupError = null
-                        if (OtpRules.requiresCurrentEmailVerification(emailOtpConfig, cleanInput)) {
-                            pendingEmailCheckTitle = "Change Verified Email"
-                            pendingEmailCurrentCheck = { sendNewEmailSetupCode(cleanInput) }
-                        } else {
-                            sendNewEmailSetupCode(cleanInput)
-                        }
-                    }
-                ) {
-                    Icon(Icons.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        when {
-                            sendingEmailSetup -> "Sending..."
-                            sameAsVerified -> "Verified"
-                            emailOtpConfig.isValid -> "Change email"
-                            else -> "Send code"
-                        }
-                    )
-                }
-                if (emailOtpConfig.isValid) {
                     TextButton(
                         onClick = {
                             val removeAction = {
                                 scope.launch {
                                     preferencesManager.clearEmailOtpConfig()
+                                    editingEmail = false
                                     recipientEmailInput = ""
                                     emailSetupTarget = ""
                                     emailSetupSession = null
@@ -879,7 +852,59 @@ fun GuardScreen(
                         Text("Remove")
                     }
                 }
+            } else {
+                OutlinedTextField(
+                    value = recipientEmailInput,
+                    onValueChange = {
+                        recipientEmailInput = it
+                        emailSetupError = null
+                        if (it.trim() != emailSetupTarget) {
+                            emailSetupSession = null
+                        }
+                    },
+                    label = { Text(if (emailOtpConfig.isValid) "New email address" else "Email address") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val cleanInput = recipientEmailInput.trim()
+                    val sameAsVerified = emailOtpConfig.isValid &&
+                        cleanInput.equals(emailOtpConfig.recipientEmail.trim(), ignoreCase = true)
+                    Button(
+                        enabled = OtpRules.isValidEmail(cleanInput) && !sendingEmailSetup && !sameAsVerified,
+                        colors = ctaButtonColors(),
+                        shape = RoundedCornerShape(8.dp),
+                        onClick = {
+                            emailSetupError = null
+                            if (OtpRules.requiresCurrentEmailVerification(emailOtpConfig, cleanInput)) {
+                                pendingEmailCheckTitle = "Change Verified Email"
+                                pendingEmailCurrentCheck = { sendNewEmailSetupCode(cleanInput) }
+                            } else {
+                                sendNewEmailSetupCode(cleanInput)
+                            }
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (sendingEmailSetup) "Sending..." else "Send code")
+                    }
+                    if (emailOtpConfig.isValid) {
+                        TextButton(
+                            onClick = {
+                                editingEmail = false
+                                emailSetupSession = null
+                                emailSetupCodeInput = ""
+                                emailSetupError = null
+                            }
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
             }
+
             if (emailSetupSession != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -897,6 +922,7 @@ fun GuardScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         enabled = emailSetupCodeInput.length == OtpRules.OTP_LENGTH,
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp),
                         onClick = {
                             val (res, updated) = OtpRules.verify(emailSetupCodeInput, emailSetupSession)
@@ -907,6 +933,7 @@ fun GuardScreen(
                                     val saveAction = {
                                         scope.launch {
                                             preferencesManager.setEmailOtpConfig(verifiedConfig)
+                                            editingEmail = false
                                             emailSetupSession = null
                                             emailSetupCodeInput = ""
                                             emailSetupError = null
@@ -921,17 +948,17 @@ fun GuardScreen(
                                     }
                                 }
                                 OtpVerifyResult.INVALID -> {
-                                    emailSetupError = "Incorrect code. Check your email and try again."
+                                    emailSetupError = "Incorrect code"
                                 }
                                 OtpVerifyResult.EXPIRED -> {
-                                    emailSetupError = "Code expired. Request a new code."
+                                    emailSetupError = "Code expired. Request a new code"
                                 }
                                 OtpVerifyResult.TOO_MANY_ATTEMPTS -> {
                                     emailSetupSession = null
-                                    emailSetupError = "Too many wrong attempts. Request a new code."
+                                    emailSetupError = "Too many attempts. Request a new code"
                                 }
                                 OtpVerifyResult.NOT_SENT -> {
-                                    emailSetupError = "Send a code first."
+                                    emailSetupError = "Send a code first"
                                 }
                             }
                         }
@@ -953,114 +980,102 @@ fun GuardScreen(
             HorizontalDivider(color = ext.cardBorder)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Telegram Verification Configuration
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Send,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (telegramOtpConfig.isValid) "Telegram code · Connected" else "Telegram code",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            // Telegram code (single primary action at any state — never stacked filled buttons)
+            Text(
+                text = if (telegramOtpConfig.isValid) "Telegram code · Connected" else "Telegram code",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (telegramOtpConfig.isValid) {
-                    "Connected to ${telegramOtpConfig.displayLabel()}."
+                    "Connected to ${telegramOtpConfig.displayLabel()}"
                 } else {
-                    "Connect @SaveGaze_Bot to receive 6-digit unlock codes in Telegram."
+                    "Receive 6-digit unlock codes from @SaveGaze_Bot"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !startingTelegramPair && !checkingTelegramPair,
-                    shape = RoundedCornerShape(8.dp),
-                    onClick = {
-                        startingTelegramPair = true
-                        telegramSetupError = null
-                        telegramSetupStatus = "Creating connect link..."
-                        scope.launch {
-                            val res = OtpDeliveryClient.startTelegramPairing()
-                            startingTelegramPair = false
-                            if (res.isFailure) {
-                                telegramSetupStatus = null
-                                telegramSetupError = res.exceptionOrNull()?.message ?: "Could not start Telegram pairing."
-                                return@launch
+
+            if (pendingPairCode != null && pendingTelegramDraft == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !checkingTelegramPair,
+                        colors = ctaButtonColors(),
+                        shape = RoundedCornerShape(8.dp),
+                        onClick = { checkTelegramConnected() }
+                    ) {
+                        Text(if (checkingTelegramPair) "Checking..." else "Check status")
+                    }
+                    if (!pendingInviteUrl.isNullOrBlank()) {
+                        OutlinedButton(
+                            shape = RoundedCornerShape(8.dp),
+                            onClick = {
+                                clipboard.setText(AnnotatedString(pendingInviteUrl!!))
+                                Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
                             }
-                            val pair = res.getOrThrow()
-                            pendingPairCode = pair.pairCode
-                            pendingInviteUrl = pair.inviteUrl
-                            pendingTelegramDraft = null
-                            telegramSetupSession = null
-                            telegramSetupCodeInput = ""
-                            telegramSetupStatus = "Tap Start in Telegram (@${pair.botUsername}) or send ${pair.pairCode}, then return here."
-                            val directUri = Uri.parse("tg://resolve?domain=${pair.botUsername}&start=${pair.pairCode}")
-                            val opened = runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, directUri))
-                                true
-                            }.getOrElse {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pair.inviteUrl)))
-                                    true
-                                }.getOrDefault(false)
-                            }
-                            if (!opened) {
-                                clipboard.setText(AnnotatedString(pair.inviteUrl))
-                                Toast.makeText(
-                                    context,
-                                    "Link copied. Open it in Telegram and tap Start.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
+                        ) {
+                            Text("Copy link")
                         }
                     }
-                ) {
-                    Icon(Icons.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        when {
-                            startingTelegramPair -> "Connecting..."
-                            telegramOtpConfig.isValid -> "Reconnect"
-                            else -> "Connect Telegram"
-                        }
-                    )
-                }
-                if (telegramOtpConfig.isValid) {
-                    OutlinedButton(
-                        enabled = !testingTelegramOtp,
-                        shape = RoundedCornerShape(8.dp),
-                        onClick = {
-                            testingTelegramOtp = true
-                            scope.launch {
-                                val code = OtpRules.generateOtpCode()
-                                val res = OtpDeliveryClient.sendTelegramOtp(
-                                    config = telegramOtpConfig,
-                                    code = code,
-                                    actionTitle = "Test Telegram Setup",
-                                    isSetup = true
-                                )
-                                testingTelegramOtp = false
-                                val msg = if (res.isSuccess) {
-                                    "Test code sent to ${telegramOtpConfig.displayLabel()}"
-                                } else {
-                                    res.exceptionOrNull()?.message ?: "Could not send test code."
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        }
+                    TextButton(
+                        enabled = !startingTelegramPair && !checkingTelegramPair,
+                        onClick = { startTelegramConnect() }
                     ) {
-                        Text(if (testingTelegramOtp) "Sending..." else "Send test")
+                        Text("Retry")
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (telegramOtpConfig.isValid) {
+                        OutlinedButton(
+                            enabled = !startingTelegramPair && !checkingTelegramPair,
+                            shape = RoundedCornerShape(8.dp),
+                            onClick = { startTelegramConnect() }
+                        ) {
+                            Text(if (startingTelegramPair) "Connecting..." else "Reconnect")
+                        }
+                        OutlinedButton(
+                            enabled = !testingTelegramOtp,
+                            shape = RoundedCornerShape(8.dp),
+                            onClick = {
+                                testingTelegramOtp = true
+                                scope.launch {
+                                    val code = OtpRules.generateOtpCode()
+                                    val res = OtpDeliveryClient.sendTelegramOtp(
+                                        config = telegramOtpConfig,
+                                        code = code,
+                                        actionTitle = "Test Telegram Setup",
+                                        isSetup = true
+                                    )
+                                    testingTelegramOtp = false
+                                    val msg = if (res.isSuccess) {
+                                        "Test code sent to ${telegramOtpConfig.displayLabel()}"
+                                    } else {
+                                        res.exceptionOrNull()?.message ?: "Could not send test code"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        ) {
+                            Text(if (testingTelegramOtp) "Sending..." else "Send test")
+                        }
+                    } else {
+                        Button(
+                            enabled = !startingTelegramPair && !checkingTelegramPair,
+                            colors = ctaButtonColors(),
+                            shape = RoundedCornerShape(8.dp),
+                            onClick = { startTelegramConnect() }
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (startingTelegramPair) "Connecting..." else "Connect Telegram")
+                        }
                     }
                 }
             }
+
             if (telegramOtpConfig.isValid) {
                 TextButton(
                     onClick = {
@@ -1087,30 +1102,6 @@ fun GuardScreen(
                 }
             }
 
-            if (pendingPairCode != null && pendingTelegramDraft == null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !checkingTelegramPair,
-                        shape = RoundedCornerShape(8.dp),
-                        onClick = { checkTelegramConnected() }
-                    ) {
-                        Text(if (checkingTelegramPair) "Checking..." else "Check status")
-                    }
-                    if (!pendingInviteUrl.isNullOrBlank()) {
-                        OutlinedButton(
-                            shape = RoundedCornerShape(8.dp),
-                            onClick = {
-                                clipboard.setText(AnnotatedString(pendingInviteUrl!!))
-                                Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Text("Copy link")
-                        }
-                    }
-                }
-            }
-
             if (pendingTelegramDraft != null && telegramSetupSession != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1128,6 +1119,7 @@ fun GuardScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         enabled = telegramSetupCodeInput.length == OtpRules.OTP_LENGTH,
+                        colors = ctaButtonColors(),
                         shape = RoundedCornerShape(8.dp),
                         onClick = {
                             val (res, updated) = OtpRules.verify(telegramSetupCodeInput, telegramSetupSession)
@@ -1155,17 +1147,17 @@ fun GuardScreen(
                                     }
                                 }
                                 OtpVerifyResult.INVALID -> {
-                                    telegramSetupError = "Incorrect code. Check Telegram and try again."
+                                    telegramSetupError = "Incorrect code"
                                 }
                                 OtpVerifyResult.EXPIRED -> {
-                                    telegramSetupError = "Code expired. Request a new code."
+                                    telegramSetupError = "Code expired. Request a new code"
                                 }
                                 OtpVerifyResult.TOO_MANY_ATTEMPTS -> {
                                     telegramSetupSession = null
-                                    telegramSetupError = "Too many wrong attempts. Request a new code."
+                                    telegramSetupError = "Too many attempts. Request a new code"
                                 }
                                 OtpVerifyResult.NOT_SENT -> {
-                                    telegramSetupError = "Request a code first."
+                                    telegramSetupError = "Request a code first"
                                 }
                             }
                         }
@@ -1186,7 +1178,7 @@ fun GuardScreen(
                 Text(
                     text = telegramSetupStatus!!,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (telegramSetupError != null) {
@@ -1199,105 +1191,110 @@ fun GuardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Blocked Titles
-        CustomListCard(
-            title = "Blocked titles (${blockedSevereTitles.size})",
-            placeholder = "Movie title or IMDb ID",
-            inputValue = newSevereTitle,
-            onInputChange = { newSevereTitle = it },
-            items = blockedSevereTitles.map { entry ->
-                if (!entry.imdbId.isNullOrBlank()) "${entry.title} (${entry.imdbId})" else entry.title
-            }.sorted(),
-            onAdd = {
-                val clean = newSevereTitle.trim()
-                if (clean.isNotEmpty()) {
-                    val imdb = SevereNudityRules.extractImdbId(clean)
-                    val titleOnly = if (imdb != null) clean.replace(imdb, "", ignoreCase = true).trim().ifBlank { imdb } else clean
-                    val key = SevereNudityRules.normalizeTitleKey(titleOnly).ifBlank { clean.lowercase() }
-                    scope.launch {
-                        preferencesManager.addBlockedSevereTitle(
-                            SevereTitleEntry(key = key, title = titleOnly, imdbId = imdb, severity = "severe")
-                        )
-                    }
-                    newSevereTitle = ""
-                }
-            },
-            onRemove = { label ->
-                val target = blockedSevereTitles.firstOrNull { entry ->
-                    val display = if (!entry.imdbId.isNullOrBlank()) "${entry.title} (${entry.imdbId})" else entry.title
-                    display == label
-                }
-                if (target != null) {
-                    runGatedIfProtected("Remove Blocked Title (${target.title})") {
-                        scope.launch { preferencesManager.removeBlockedSevereTitle(target.key) }
-                    }
-                }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Blocked Keywords
-        CustomListCard(
-            title = "Blocked keywords (${customKeywords.size})",
-            placeholder = "Add keyword",
-            inputValue = newKeyword,
-            onInputChange = { newKeyword = it },
-            items = customKeywords.sorted(),
-            onAdd = {
-                val clean = newKeyword.trim()
-                if (clean.isNotEmpty()) {
-                    scope.launch { preferencesManager.addCustomKeyword(clean) }
-                    newKeyword = ""
-                }
-            },
-            onRemove = { item ->
-                runGatedIfProtected("Remove Keyword ($item)") {
-                    scope.launch { preferencesManager.removeCustomKeyword(item) }
-                }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Blocked Websites
-        CustomListCard(
-            title = "Blocked websites (${customWebsites.size})",
-            placeholder = "example.com",
-            inputValue = newWebsite,
-            onInputChange = { newWebsite = it },
-            items = customWebsites.sorted(),
-            onAdd = {
-                val clean = newWebsite.trim()
-                if (clean.isNotEmpty()) {
-                    scope.launch { preferencesManager.addCustomWebsite(clean) }
-                    newWebsite = ""
-                }
-            },
-            onRemove = { item ->
-                runGatedIfProtected("Unblock Website ($item)") {
-                    scope.launch { preferencesManager.removeCustomWebsite(item) }
-                }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Blocked Apps
+        // 4. Blocked lists (titles, keywords, websites, apps)
+        SettingsSectionHeader(title = "Blocked lists")
         SaveGazeCard {
+            CustomListSection(
+                title = "Titles (${SevereNudityRules.DEFAULT_SEVERE_NUDITY_TITLES.size} built-in · ${blockedSevereTitles.size} custom)",
+                subtitle = "Built-in severe nudity list plus automatic movie database check",
+                placeholder = "Title or IMDb ID",
+                inputValue = newSevereTitle,
+                onInputChange = { newSevereTitle = it },
+                items = blockedSevereTitles.map { entry ->
+                    if (!entry.imdbId.isNullOrBlank()) "${entry.title} (${entry.imdbId})" else entry.title
+                }.sorted(),
+                onAdd = {
+                    val clean = newSevereTitle.trim()
+                    if (clean.isNotEmpty()) {
+                        val imdb = SevereNudityRules.extractImdbId(clean)
+                        val titleOnly = if (imdb != null) clean.replace(imdb, "", ignoreCase = true).trim().ifBlank { imdb } else clean
+                        val key = SevereNudityRules.normalizeTitleKey(titleOnly).ifBlank { clean.lowercase() }
+                        scope.launch {
+                            preferencesManager.addBlockedSevereTitle(
+                                SevereTitleEntry(key = key, title = titleOnly, imdbId = imdb, severity = "severe")
+                            )
+                        }
+                        newSevereTitle = ""
+                    }
+                },
+                onRemove = { label ->
+                    val target = blockedSevereTitles.firstOrNull { entry ->
+                        val display = if (!entry.imdbId.isNullOrBlank()) "${entry.title} (${entry.imdbId})" else entry.title
+                        display == label
+                    }
+                    if (target != null) {
+                        runGatedIfProtected("Remove Blocked Title (${target.title})") {
+                            scope.launch { preferencesManager.removeBlockedSevereTitle(target.key) }
+                        }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = ext.cardBorder)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            CustomListSection(
+                title = "Keywords (${customKeywords.size} custom)",
+                subtitle = null,
+                placeholder = "Keyword",
+                inputValue = newKeyword,
+                onInputChange = { newKeyword = it },
+                items = customKeywords.sorted(),
+                onAdd = {
+                    val clean = newKeyword.trim()
+                    if (clean.isNotEmpty()) {
+                        scope.launch { preferencesManager.addCustomKeyword(clean) }
+                        newKeyword = ""
+                    }
+                },
+                onRemove = { item ->
+                    runGatedIfProtected("Remove Keyword ($item)") {
+                        scope.launch { preferencesManager.removeCustomKeyword(item) }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = ext.cardBorder)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            CustomListSection(
+                title = "Websites (${customWebsites.size} custom)",
+                subtitle = null,
+                placeholder = "example.com",
+                inputValue = newWebsite,
+                onInputChange = { newWebsite = it },
+                items = customWebsites.sorted(),
+                onAdd = {
+                    val clean = newWebsite.trim()
+                    if (clean.isNotEmpty()) {
+                        scope.launch { preferencesManager.addCustomWebsite(clean) }
+                        newWebsite = ""
+                    }
+                },
+                onRemove = { item ->
+                    runGatedIfProtected("Unblock Website ($item)") {
+                        scope.launch { preferencesManager.removeCustomWebsite(item) }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = ext.cardBorder)
+            Spacer(modifier = Modifier.height(14.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Blocked apps (${blockedApps.size})",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "Apps (${blockedApps.size})",
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Button(
+                OutlinedButton(
                     onClick = { showAppPicker = true },
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -1306,10 +1303,10 @@ fun GuardScreen(
                     Text("Pick apps")
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             if (blockedApps.isEmpty()) {
                 Text(
-                    text = "No apps selected.",
+                    text = "No apps selected",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1334,7 +1331,7 @@ fun GuardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -1370,8 +1367,9 @@ private fun GuardToggleRow(
 }
 
 @Composable
-private fun CustomListCard(
+private fun CustomListSection(
     title: String,
+    subtitle: String?,
     placeholder: String,
     inputValue: String,
     onInputChange: (String) -> Unit,
@@ -1379,44 +1377,50 @@ private fun CustomListCard(
     onAdd: () -> Unit,
     onRemove: (String) -> Unit
 ) {
-    SaveGazeCard {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    if (!subtitle.isNullOrBlank()) {
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = inputValue,
-                onValueChange = onInputChange,
-                label = { Text(placeholder) },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onAdd,
-                enabled = inputValue.isNotBlank(),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text("Add")
-            }
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = inputValue,
+            onValueChange = onInputChange,
+            label = { Text(placeholder) },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        OutlinedButton(
+            onClick = onAdd,
+            enabled = inputValue.isNotBlank(),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text("Add")
         }
-        if (items.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items.forEach { item ->
-                    AssistChip(
-                        onClick = { onRemove(item) },
-                        label = { Text(item) },
-                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp)) }
-                    )
-                }
+    }
+    if (items.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items.forEach { item ->
+                AssistChip(
+                    onClick = { onRemove(item) },
+                    label = { Text(item) },
+                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp)) }
+                )
             }
         }
     }
@@ -1464,7 +1468,7 @@ private fun AppPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Search apps") },
+                    label = { Text("Search") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

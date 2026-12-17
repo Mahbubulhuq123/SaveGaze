@@ -33,10 +33,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,7 +90,9 @@ import com.savegaze.service.IntimateActionMode
 import com.savegaze.service.SaveGazeAccessibilityService
 import com.savegaze.service.SaveGazeMediaListenerService
 import com.savegaze.ui.theme.SaveGazeCard
+import com.savegaze.ui.theme.SettingsSectionHeader
 import com.savegaze.ui.theme.StatusDot
+import com.savegaze.ui.theme.ctaButtonColors
 import com.savegaze.ui.theme.saveGazeColors
 import com.savegaze.update.AppUpdateManager
 import com.savegaze.update.UpdateStatus
@@ -105,10 +104,10 @@ import kotlin.math.roundToInt
 enum class SettingsSection(val title: String) {
     GENDER("Gender filter"),
     FACE("Blur faces"),
-    INTIMATE_GUARD("Video & audio guard"),
+    INTIMATE_GUARD("Video guard"),
     FULL_BODY("Full body"),
     UNINSTALL_PROTECTION("Uninstall lock"),
-    SENSITIVITY("Detection sensitivity"),
+    SENSITIVITY("Sensitivity"),
     INTENSITY("Blur radius"),
     STYLE("Overlay style"),
     OPACITY("Overlay opacity"),
@@ -249,7 +248,7 @@ fun SettingsScreen(
                         value = customTitleInput,
                         onValueChange = { customTitleInput = it },
                         label = { Text("Movie or show title") },
-                        placeholder = { Text("e.g. Title S01E06") },
+                        placeholder = { Text("Title S01E06") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -258,7 +257,7 @@ fun SettingsScreen(
                         value = customRangesInput,
                         onValueChange = { customRangesInput = it },
                         label = { Text("Time ranges or JSON") },
-                        placeholder = { Text("e.g. 35:30-37:10, 42:10-43:00") },
+                        placeholder = { Text("35:30-37:10, 42:10-43:00") },
                         minLines = 3,
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
@@ -266,9 +265,9 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (parsedSegments.isNotEmpty()) {
-                            "${parsedSegments.size} segment(s) parsed."
+                            "${parsedSegments.size} segment(s) parsed"
                         } else {
-                            "Enter start-end ranges (mm:ss-mm:ss) or paste timestamp JSON."
+                            "Enter start-end ranges (mm:ss-mm:ss) or paste JSON"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (parsedSegments.isNotEmpty()) {
@@ -294,6 +293,7 @@ fun SettingsScreen(
                         }
                     },
                     enabled = customTitleInput.isNotBlank() && parsedSegments.isNotEmpty(),
+                    colors = ctaButtonColors(),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Save")
@@ -350,142 +350,195 @@ fun SettingsScreen(
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "Blurring, video guard, and app updates",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Gender Filter
-        SaveGazeCard(
+        // 1. Screen blur (Gender filter, Blur faces, Sensitivity, Blur radius in one flat group)
+        SettingsSectionHeader(
+            title = "Screen blur",
             modifier = Modifier.registerSettingsSection(SettingsSection.GENDER, sectionOffsets)
-        ) {
+        )
+        SaveGazeCard {
             Text(
                 text = "Gender filter",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Choose which detected people are covered when sensitive content appears.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             SettingsRadioOption(
                 label = "None",
-                description = "Screen blurring is off",
+                description = "Blurring is off",
                 selected = selectedGender == GenderFilter.NONE,
                 onClick = { selectGender(GenderFilter.NONE) }
             )
-
             SettingsRadioOption(
-                label = "Male only",
-                description = "Cover full male body on sensitive content",
+                label = "Male",
+                description = "Blur male nudity and swimwear",
                 selected = selectedGender == GenderFilter.MALE_ONLY,
                 onClick = { selectGender(GenderFilter.MALE_ONLY) }
             )
-
             SettingsRadioOption(
-                label = "Female only",
-                description = "Cover full female body on sensitive content",
+                label = "Female",
+                description = "Blur female nudity and swimwear",
                 selected = selectedGender == GenderFilter.FEMALE_ONLY,
                 onClick = { selectGender(GenderFilter.FEMALE_ONLY) }
             )
-
             SettingsRadioOption(
                 label = "Both",
-                description = "Cover full body on sensitive content for both genders",
+                description = "Blur nudity and swimwear for everyone",
                 selected = selectedGender == GenderFilter.BOTH,
                 onClick = { selectGender(GenderFilter.BOTH) }
             )
 
             if (tamperEnabled && selectedGender != GenderFilter.NONE) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Changing the selected gender requires your unlock method.",
+                    text = "Locked while Uninstall lock is on",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = ext.cardBorder)
 
-        // Blur Faces
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.FACE, sectionOffsets)
-        ) {
-            Row(
+            SettingsSwitchRow(
+                title = "Blur faces",
+                subtitle = "Also cover faces for the selected gender",
+                checked = blurFaces,
+                modifier = Modifier.registerSettingsSection(SettingsSection.FACE, sectionOffsets),
+                onCheckedChange = { checked ->
+                    if (!checked) {
+                        runGatedIfProtected("Disable Face Blurring") {
+                            coroutineScope.launch { preferencesManager.setBlurFaces(false) }
+                        }
+                    } else {
+                        coroutineScope.launch { preferencesManager.setBlurFaces(true) }
+                    }
+                }
+            )
+
+            HorizontalDivider(color = ext.cardBorder)
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .toggleable(
-                        value = blurFaces,
-                        onValueChange = { checked ->
-                            if (!checked) {
-                                runGatedIfProtected("Disable Face Blurring") {
-                                    coroutineScope.launch { preferencesManager.setBlurFaces(false) }
-                                }
-                            } else {
-                                coroutineScope.launch { preferencesManager.setBlurFaces(true) }
-                            }
-                        },
-                        role = Role.Switch
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .registerSettingsSection(SettingsSection.SENSITIVITY, sectionOffsets)
+                    .padding(vertical = 12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Blur faces",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Sensitivity",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (blurFaces) {
-                            "Covers faces of the selected gender in addition to body coverage."
-                        } else {
-                            "Leaves faces visible and covers only sensitive body areas."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
+                        text = String.format(Locale.getDefault(), "%.2f", sensitivity),
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(checked = blurFaces, onCheckedChange = null)
+                Slider(
+                    value = sensitivity,
+                    onValueChange = { sensitivity = it },
+                    onValueChangeFinished = {
+                        if (sensitivity > sensitivityPreference && tamperEnabled) {
+                            val target = sensitivity
+                            sensitivity = sensitivityPreference
+                            runGatedIfProtected("Loosen Detection Sensitivity") {
+                                sensitivity = target
+                                coroutineScope.launch { preferencesManager.setSensitivity(target) }
+                            }
+                        } else {
+                            coroutineScope.launch { preferencesManager.setSensitivity(sensitivity) }
+                        }
+                    },
+                    valueRange = 0.15f..0.45f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "0.15 Sensitive",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "0.45 Strict",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            HorizontalDivider(color = ext.cardBorder)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .registerSettingsSection(SettingsSection.INTENSITY, sectionOffsets)
+                    .padding(top = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Blur radius",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "$blurIntensity px",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Slider(
+                    value = blurIntensity.toFloat(),
+                    onValueChange = { blurIntensity = it.roundToInt() },
+                    onValueChangeFinished = {
+                        coroutineScope.launch { preferencesManager.setBlurIntensity(blurIntensity) }
+                    },
+                    valueRange = 10f..40f,
+                    steps = 29,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Light",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Heavy",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Video & Audio Guard
-        SaveGazeCard(
+        // 2. Video guard
+        SettingsSectionHeader(
+            title = "Video guard",
             modifier = Modifier.registerSettingsSection(SettingsSection.INTIMATE_GUARD, sectionOffsets)
-        ) {
-            Text(
-                text = "Video & audio guard",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Covers the screen and skips or exits when an intimate scene is detected.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
+        )
+        SaveGazeCard {
             SettingsSwitchRow(
                 title = "Skip intimate scenes",
-                subtitle = "Covers screen first, then skips forward, swipes past reels, or navigates back",
+                subtitle = "Covers screen and skips forward or exits",
                 checked = intimateGuardEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -502,7 +555,7 @@ fun SettingsScreen(
 
             SettingsSwitchRow(
                 title = "Block severe nudity titles",
-                subtitle = "Blocks movies and shows rated severe for nudity across players and browsers",
+                subtitle = "Built-in title list plus movie parents guide checks",
                 checked = severeNudityBlockerEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -519,7 +572,7 @@ fun SettingsScreen(
 
             SettingsSwitchRow(
                 title = "Auto audio capture",
-                subtitle = "Starts playback audio scanning on movie players and stops when you leave",
+                subtitle = "Starts playback audio check in movie players",
                 checked = autoMovieCastEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -536,7 +589,7 @@ fun SettingsScreen(
 
             SettingsSwitchRow(
                 title = "Audio detection",
-                subtitle = "Scans device playback audio using screen cast permission",
+                subtitle = "Checks playback audio using screen cast",
                 checked = intimateAudioEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -567,7 +620,7 @@ fun SettingsScreen(
 
             SettingsSwitchRow(
                 title = "Timestamp skip",
-                subtitle = "Skips known timestamps automatically and falls back to on-device detection",
+                subtitle = "Skips known timestamps and your custom entries",
                 checked = communitySkipEnabled,
                 onCheckedChange = { wantOn ->
                     if (!wantOn) {
@@ -581,7 +634,7 @@ fun SettingsScreen(
             )
 
             if (communitySkipEnabled) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 if (isMediaSyncEnabled) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(color = ext.positive)
@@ -589,7 +642,7 @@ fun SettingsScreen(
                         Text(
                             text = "Notification access enabled for player sync",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ext.positive
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 } else {
@@ -612,12 +665,12 @@ fun SettingsScreen(
                 if (customSkipEntries.isEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "No custom timestamps saved.",
+                        text = "No custom timestamps saved",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     customSkipEntries.forEach { entry ->
                         Row(
                             modifier = Modifier
@@ -669,12 +722,12 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = ext.cardBorder)
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "When a scene is detected",
+                text = "On detection",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -690,7 +743,7 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = ext.cardBorder)
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -718,193 +771,18 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Uninstall Lock
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.UNINSTALL_PROTECTION, sectionOffsets)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .toggleable(
-                        value = tamperEnabled,
-                        onValueChange = { wantOn ->
-                            if (wantOn) {
-                                showEnableTamperConfirm = true
-                            } else {
-                                pendingChallengeTitle = "Disable Uninstall Protection"
-                                pendingChallengeAction = {
-                                    coroutineScope.launch {
-                                        preferencesManager.grantTemporaryTamperUnlock(90_000L)
-                                        preferencesManager.setTamperGuardEnabled(false)
-                                        DeviceAdminHelper.disable(context)
-                                    }
-                                }
-                            }
-                        },
-                        role = Role.Switch
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Uninstall lock",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (tamperEnabled) {
-                            "Active. Disabling toggles, changing selected gender, editing lists, or uninstalling requires your unlock method. Updates stay allowed."
-                        } else {
-                            "Off. All settings and lists can be changed freely."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(checked = tamperEnabled, onCheckedChange = null)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Detection Sensitivity
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.SENSITIVITY, sectionOffsets)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Detection sensitivity",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = String.format(Locale.getDefault(), "%.2f", sensitivity),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Lower values catch more borderline content; higher values require stronger confidence.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Slider(
-                value = sensitivity,
-                onValueChange = { sensitivity = it },
-                onValueChangeFinished = {
-                    if (sensitivity > sensitivityPreference && tamperEnabled) {
-                        val target = sensitivity
-                        sensitivity = sensitivityPreference
-                        runGatedIfProtected("Loosen Detection Sensitivity") {
-                            sensitivity = target
-                            coroutineScope.launch { preferencesManager.setSensitivity(target) }
-                        }
-                    } else {
-                        coroutineScope.launch { preferencesManager.setSensitivity(sensitivity) }
-                    }
-                },
-                valueRange = 0.15f..0.45f,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary
-                )
-            )
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "0.15 Sensitive",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "0.45 Strict",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Blur Radius
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.INTENSITY, sectionOffsets)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Blur radius",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "$blurIntensity px",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Slider(
-                value = blurIntensity.toFloat(),
-                onValueChange = { blurIntensity = it.roundToInt() },
-                onValueChangeFinished = {
-                    coroutineScope.launch { preferencesManager.setBlurIntensity(blurIntensity) }
-                },
-                valueRange = 10f..40f,
-                steps = 29,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary
-                )
-            )
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Light",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "Heavy",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Overlay Style
-        SaveGazeCard(
+        // 3. Overlay (Style + Opacity in one group)
+        SettingsSectionHeader(
+            title = "Overlay",
             modifier = Modifier.registerSettingsSection(SettingsSection.STYLE, sectionOffsets)
-        ) {
+        )
+        SaveGazeCard {
             Text(
-                text = "Overlay style",
-                style = MaterialTheme.typography.titleMedium,
+                text = "Style",
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             BlurStyle.entries.forEach { style ->
                 SettingsRadioOption(
@@ -916,109 +794,146 @@ fun SettingsScreen(
                     }
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = ext.cardBorder)
+
+            val displayOpacity = sliderOpacity.roundToInt()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .registerSettingsSection(SettingsSection.OPACITY, sectionOffsets)
+                    .padding(top = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Opacity",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (displayOpacity == 100) "100% · Solid" else "$displayOpacity%",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Slider(
+                    value = sliderOpacity,
+                    onValueChange = { sliderOpacity = it },
+                    onValueChangeFinished = {
+                        coroutineScope.launch { preferencesManager.setBlurOpacity(sliderOpacity.roundToInt()) }
+                    },
+                    valueRange = 50f..100f,
+                    steps = 9,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(100 to "100%", 90 to "90%", 75 to "75%", 60 to "60%").forEach { (pct, label) ->
+                        OpacityPresetChip(
+                            label = label,
+                            selected = displayOpacity == pct,
+                            onClick = {
+                                sliderOpacity = pct.toFloat()
+                                coroutineScope.launch { preferencesManager.setBlurOpacity(pct) }
+                            }
+                        )
+                    }
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        // 4. Protection lock
+        SettingsSectionHeader(
+            title = "Protection lock",
+            modifier = Modifier.registerSettingsSection(SettingsSection.UNINSTALL_PROTECTION, sectionOffsets)
+        )
+        SaveGazeCard {
+            SettingsSwitchRow(
+                title = "Uninstall lock",
+                subtitle = if (tamperEnabled) {
+                    "Requires your unlock method to change protected settings or uninstall"
+                } else {
+                    "Off — all settings and lists can be changed freely"
+                },
+                checked = tamperEnabled,
+                onCheckedChange = { wantOn ->
+                    if (wantOn) {
+                        showEnableTamperConfirm = true
+                    } else {
+                        pendingChallengeTitle = "Disable Uninstall Protection"
+                        pendingChallengeAction = {
+                            coroutineScope.launch {
+                                preferencesManager.grantTemporaryTamperUnlock(90_000L)
+                                preferencesManager.setTamperGuardEnabled(false)
+                                DeviceAdminHelper.disable(context)
+                            }
+                        }
+                    }
+                }
+            )
+        }
 
-        // Overlay Opacity
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.OPACITY, sectionOffsets)
-        ) {
-            val displayOpacity = sliderOpacity.roundToInt()
-
+        // 5. Updates & about
+        SettingsSectionHeader(
+            title = "Updates & about",
+            modifier = Modifier.registerSettingsSection(SettingsSection.UPDATES, sectionOffsets)
+        )
+        SaveGazeCard {
+            val vName = updateManager.getCurrentVersionName()
+            val vCode = updateManager.getCurrentVersionCode()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Overlay opacity",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (displayOpacity == 100) "100% · Solid" else "$displayOpacity%",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Slider(
-                value = sliderOpacity,
-                onValueChange = { sliderOpacity = it },
-                onValueChangeFinished = {
-                    coroutineScope.launch { preferencesManager.setBlurOpacity(sliderOpacity.roundToInt()) }
-                },
-                valueRange = 50f..100f,
-                steps = 9,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary
-                )
-            )
-
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(100 to "100%", 90 to "90%", 75 to "75%", 60 to "60%").forEach { (pct, label) ->
-                    OpacityPresetChip(
-                        label = label,
-                        selected = displayOpacity == pct,
-                        onClick = {
-                            sliderOpacity = pct.toFloat()
-                            coroutineScope.launch { preferencesManager.setBlurOpacity(pct) }
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Updates
-        SaveGazeCard(
-            modifier = Modifier.registerSettingsSection(SettingsSection.UPDATES, sectionOffsets)
-        ) {
-            val vName = updateManager.getCurrentVersionName()
-            val vCode = updateManager.getCurrentVersionCode()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.SystemUpdate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Updates",
+                        text = "SaveGaze v$vName",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Installed v$vName (build $vCode)",
+                        text = "Build $vCode",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Button(
+                    onClick = { updateManager.checkForUpdates(manual = true) },
+                    enabled = updateStatus !is UpdateStatus.Checking && updateStatus !is UpdateStatus.Downloading,
+                    colors = ctaButtonColors(),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (updateStatus is UpdateStatus.Checking) "Checking..." else "Check")
+                }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
 
             when (val status = updateStatus) {
                 is UpdateStatus.Checking -> {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Checking for updates...",
                             style = MaterialTheme.typography.bodySmall,
@@ -1028,6 +943,7 @@ fun SettingsScreen(
                 }
 
                 is UpdateStatus.UpdateAvailable -> {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = ext.subtleSurface,
@@ -1042,13 +958,14 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = status.info.releaseNotes.take(120).ifBlank { "Bug fixes and stability improvements." },
+                                text = status.info.releaseNotes.take(120).ifBlank { "Bug fixes and stability improvements" },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Button(
                                 onClick = { updateManager.startDownload(status.info) },
+                                colors = ctaButtonColors(),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Download v${status.info.versionName}")
@@ -1058,16 +975,17 @@ fun SettingsScreen(
                 }
 
                 is UpdateStatus.UpToDate -> {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Outlined.CheckCircle,
                             contentDescription = null,
                             tint = ext.positive,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "SaveGaze is up to date",
+                            text = "Up to date",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1075,6 +993,7 @@ fun SettingsScreen(
                 }
 
                 is UpdateStatus.Error -> {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = status.message,
                         style = MaterialTheme.typography.bodySmall,
@@ -1086,14 +1005,16 @@ fun SettingsScreen(
                     val now = System.currentTimeMillis()
                     if (remindTimestamp > now) {
                         val remainingHours = ((remindTimestamp - now) / (3600 * 1000L)).coerceAtLeast(1L)
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Update reminder snoozed for about ${remainingHours}h.",
+                            text = "Reminder snoozed for about ${remainingHours}h",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else if (!dismissedVersion.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Prompt for v$dismissedVersion is muted. You can still check manually.",
+                            text = "Prompt muted for v$dismissedVersion",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1101,28 +1022,12 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Button(
-                onClick = { updateManager.checkForUpdates(manual = true) },
-                enabled = updateStatus !is UpdateStatus.Checking && updateStatus !is UpdateStatus.Downloading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(if (updateStatus is UpdateStatus.Checking) "Checking..." else "Check for updates")
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = ext.cardBorder)
-            Spacer(modifier = Modifier.height(8.dp))
 
             SettingsSwitchRow(
-                title = "Check automatically",
-                subtitle = "Check for newer releases on launch",
+                title = "Check on launch",
+                subtitle = "Automatically check for newer releases",
                 checked = autoCheckUpdates,
                 onCheckedChange = { enabled ->
                     if (!enabled) {
@@ -1146,88 +1051,38 @@ fun SettingsScreen(
                     Text("Reset muted updates")
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // About
-        SaveGazeCard {
-            Text(
-                text = "About",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "SaveGaze",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    val vName = updateManager.getCurrentVersionName()
-                    val vCode = updateManager.getCurrentVersionCode()
-                    Text(
-                        text = "Version $vName (build $vCode)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = ext.cardBorder)
-            Spacer(modifier = Modifier.height(10.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+            Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                Text(
+                    text = "Privacy",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "Privacy",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Everything runs on this device. No screen data is uploaded.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "All screen scanning runs locally on this device",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = ext.cardBorder)
 
-        // How It Works
-        SaveGazeCard(padding = 0.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = if (howItWorksExpanded) "Collapse How it works" else "Expand How it works"
                     ) { howItWorksExpanded = !howItWorksExpanded }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "How it works",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -1247,45 +1102,19 @@ fun SettingsScreen(
                 enter = expandVertically(),
                 exit = shrinkVertically()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                ) {
-                    HorizontalDivider(color = ext.cardBorder)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    HowItWorksStep(
-                        number = "1",
-                        title = "Screen scanning",
-                        description = "Uses Android accessibility to inspect frames on-device."
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    HowItWorksStep(
-                        number = "2",
-                        title = "Local detection",
-                        description = "Identifies sensitive body regions, faces, and intimate video scenes locally."
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    HowItWorksStep(
-                        number = "3",
-                        title = "Overlay and blocking",
-                        description = "Covers detected regions, skips intimate scenes, and blocks listed sites, keywords, and apps."
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    HowItWorksStep(
-                        number = "4",
-                        title = "Optional lock",
-                        description = "Uninstall lock prevents casual changes until verified with your chosen unlock method."
-                    )
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    HowItWorksStep("1", "Screen scanning", "Inspects frames on-device using Android accessibility")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HowItWorksStep("2", "Local detection", "Finds sensitive regions, faces, and intimate scenes locally")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HowItWorksStep("3", "Overlay and blocking", "Covers detected areas, skips scenes, and blocks listed sites and apps")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HowItWorksStep("4", "Optional lock", "Uninstall lock requires verification before disabling protection")
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -1294,10 +1123,11 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
             .toggleable(
@@ -1342,7 +1172,7 @@ private fun SettingsRadioOption(
                 onClick = onClick,
                 role = Role.RadioButton
             )
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(
@@ -1411,8 +1241,8 @@ private fun HowItWorksStep(
     ) {
         Text(
             text = number,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column {

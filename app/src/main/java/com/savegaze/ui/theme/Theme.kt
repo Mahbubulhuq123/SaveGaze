@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -44,24 +47,30 @@ data class SaveGazeSemanticColors(
     val cardSurface: Color,
     val cardBorder: Color,
     val subtleSurface: Color,
+    val ctaContainer: Color,
+    val ctaContent: Color,
     val positive: Color,
     val warning: Color,
     val destructive: Color
 )
 
 private val DarkSemanticColors = SaveGazeSemanticColors(
-    cardSurface = Color(0xFF171A1E),
-    cardBorder = Color(0xFF262B33),
-    subtleSurface = Color(0xFF20242B),
-    positive = Color(0xFF45B384),
+    cardSurface = Color(0xFF16191D),
+    cardBorder = Color(0xFF23272F),
+    subtleSurface = Color(0xFF1E2229),
+    ctaContainer = Color(0xFFE8EAEE),
+    ctaContent = Color(0xFF0E1012),
+    positive = Color(0xFF4CAF82),
     warning = Color(0xFFD49B4B),
     destructive = Color(0xFFE05A5A)
 )
 
 private val LightSemanticColors = SaveGazeSemanticColors(
     cardSurface = Color(0xFFFFFFFF),
-    cardBorder = Color(0xFFE2E5EA),
+    cardBorder = Color(0xFFE3E6EC),
     subtleSurface = Color(0xFFEEF0F3),
+    ctaContainer = Color(0xFF16191D),
+    ctaContent = Color(0xFFFFFFFF),
     positive = Color(0xFF1B7A52),
     warning = Color(0xFF9A6314),
     destructive = Color(0xFFC23B3B)
@@ -73,14 +82,25 @@ val MaterialTheme.saveGazeColors: SaveGazeSemanticColors
     @Composable
     get() = LocalSaveGazeColors.current
 
+@Composable
+fun ctaButtonColors(): ButtonColors {
+    val ext = MaterialTheme.saveGazeColors
+    return ButtonDefaults.buttonColors(
+        containerColor = ext.ctaContainer,
+        contentColor = ext.ctaContent,
+        disabledContainerColor = ext.subtleSurface,
+        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    )
+}
+
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF45B3A2),
-    onPrimary = Color(0xFF081C19),
-    primaryContainer = Color(0xFF15332E),
-    onPrimaryContainer = Color(0xFFB8EAE1),
-    secondary = Color(0xFF8E98A6),
-    onSecondary = Color(0xFF101214),
-    secondaryContainer = Color(0xFF22272E),
+    primary = Color(0xFF5C8EE6),
+    onPrimary = Color(0xFF091426),
+    primaryContainer = Color(0xFF1A2538),
+    onPrimaryContainer = Color(0xFFC7DAFA),
+    secondary = Color(0xFF8E96A2),
+    onSecondary = Color(0xFF0E1012),
+    secondaryContainer = Color(0xFF21252C),
     onSecondaryContainer = Color(0xFFD6DCE5),
     tertiary = Color(0xFFD49B4B),
     onTertiary = Color(0xFF1D1405),
@@ -88,26 +108,26 @@ private val DarkColorScheme = darkColorScheme(
     onTertiaryContainer = Color(0xFFF2D2A2),
     error = Color(0xFFE05A5A),
     onError = Color(0xFF240909),
-    errorContainer = Color(0xFF361719),
+    errorContainer = Color(0xFF331819),
     onErrorContainer = Color(0xFFF7C6C6),
-    background = Color(0xFF101214),
+    background = Color(0xFF0E1012),
     onBackground = Color(0xFFECEDF0),
-    surface = Color(0xFF101214),
+    surface = Color(0xFF0E1012),
     onSurface = Color(0xFFECEDF0),
-    surfaceVariant = Color(0xFF181B1F),
-    onSurfaceVariant = Color(0xFF9AA2AE),
-    outline = Color(0xFF343A43),
-    outlineVariant = Color(0xFF252A31)
+    surfaceVariant = Color(0xFF16191D),
+    onSurfaceVariant = Color(0xFF8E96A2),
+    outline = Color(0xFF333942),
+    outlineVariant = Color(0xFF22262E)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF186F63),
+    primary = Color(0xFF2558B0),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDCEEEB),
-    onPrimaryContainer = Color(0xFF0C3D36),
-    secondary = Color(0xFF4E5865),
+    primaryContainer = Color(0xFFE3ECFA),
+    onPrimaryContainer = Color(0xFF102A5C),
+    secondary = Color(0xFF525A65),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE8ECF0),
+    secondaryContainer = Color(0xFFE9ECF0),
     onSecondaryContainer = Color(0xFF1E242B),
     tertiary = Color(0xFF9A6314),
     onTertiary = Color(0xFFFFFFFF),
@@ -117,38 +137,38 @@ private val LightColorScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFCE8E8),
     onErrorContainer = Color(0xFF691818),
-    background = Color(0xFFF5F6F8),
+    background = Color(0xFFF5F6F7),
     onBackground = Color(0xFF14171A),
-    surface = Color(0xFFF5F6F8),
+    surface = Color(0xFFF5F6F7),
     onSurface = Color(0xFF14171A),
     surfaceVariant = Color(0xFFFFFFFF),
-    onSurfaceVariant = Color(0xFF5B636E),
-    outline = Color(0xFFC9CFD8),
-    outlineVariant = Color(0xFFE2E5EA)
+    onSurfaceVariant = Color(0xFF5D6570),
+    outline = Color(0xFFC8CED7),
+    outlineVariant = Color(0xFFE3E6EC)
 )
 
 private val SaveGazeTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
+        fontSize = 21.sp,
         lineHeight = 28.sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 18.sp,
         lineHeight = 24.sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 21.sp
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 13.5.sp,
         lineHeight = 19.sp
     ),
@@ -228,6 +248,19 @@ fun SaveGazeTheme(
             content = content
         )
     }
+}
+
+@Composable
+fun SettingsSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp)
+    )
 }
 
 @Composable

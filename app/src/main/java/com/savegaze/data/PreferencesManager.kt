@@ -29,9 +29,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class BlurStyle(val displayName: String, val description: String) {
-    SOLID_BLACK("Solid black", "Opaque black cover."),
-    DARK_FROSTED("Dark frosted", "Matte dark cover with a thin border."),
-    LIGHT_CENSOR("Light card", "Opaque light neutral cover.")
+    SOLID_BLACK("Solid black", "Opaque black cover"),
+    DARK_FROSTED("Dark frosted", "Matte dark cover with thin border"),
+    LIGHT_CENSOR("Light card", "Opaque light neutral cover")
 }
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "savegaze_settings")

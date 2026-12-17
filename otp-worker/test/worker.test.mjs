@@ -309,3 +309,64 @@ test('Telegram webhook replies with guidance on bare /start and accepts plain pa
     globalThis.fetch = origFetch;
   }
 });
+
+function createMemoryD1() {
+  const rows = new Map();
+  return {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async run() {
+              if (sql.startsWith('INSERT OR REPLACE')) {
+                const [code, status, created_at, expires_at] = args;
+                rows.set(code, { code, status, chat_id: null, name: null, username: null, created_at, paired_at: null, expires_at });
+              } else if (sql.startsWith('UPDATE pairings')) {
+                const [status, chat_id, name, username, paired_at, expires_at, code] = args;
+                const prev = rows.get(code);
+                if (prev) rows.set(code, { ...prev, status, chat_id, name, username, paired_at, expires_at });
+              }
+              return { success: true };
+            },
+            async first() {
+              const [code, now] = args;
+              const row = rows.get(code);
+              if (!row || row.expires_at <= now) return null;
+              return row;
+            }
+          };
+        }
+      };
+    }
+  };
+}
+
+test('Telegram pairing uses strongly consistent D1 store when DB binding is present', async () => {
+  const env = makeEnv({ DB: createMemoryD1(), PAIRINGS: null });
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, result: { message_id: 9 } }), { status: 200 });
+  try {
+    const h = await (await worker.fetch(req('/health'), env)).json();
+    assert.equal(h.strongPairingStore, true);
+
+    const { pairCode } = await (await worker.fetch(req('/v1/telegram/pair-start', { method: 'POST' }), env)).json();
+    assert.equal((await (await worker.fetch(req(`/v1/telegram/pair-status?code=${pairCode}`), env)).json()).paired, false);
+
+    await worker.fetch(
+      req('/v1/telegram/webhook', {
+        method: 'POST',
+        headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+        body: { message: { text: `/start ${pairCode}`, chat: { id: 1816429466, first_name: 'Mahim', username: 'Mahimtalukder5' } } }
+      }),
+      env
+    );
+
+    const status = await (await worker.fetch(req(`/v1/telegram/pair-status?code=${pairCode}`), env)).json();
+    assert.equal(status.paired, true);
+    assert.equal(status.chatId, '1816429466');
+    assert.equal(status.username, '@Mahimtalukder5');
+    assert.ok(status.partnerToken.includes('.'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
