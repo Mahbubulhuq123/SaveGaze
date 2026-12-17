@@ -29,7 +29,8 @@ data class IntimateSignals(
     val instant: Boolean,
     val reason: String,
     val confidence: Float,
-    val isKissOrBedCue: Boolean
+    val isKissOrBedCue: Boolean,
+    val isTwoPersonFullyNudeIntimate: Boolean = false
 )
 
 /**
@@ -127,6 +128,54 @@ object IntimateSceneRules {
             (clipKissProb >= 0.48f && clipMargin >= -0.015f)
     }
 
+    fun isTwoPersonFullyNudeIntimate(
+        faces: List<Detection>,
+        bodyDetections: List<Detection>,
+        personBoxes: List<PersonGenderBox>,
+        nsfwProb: Float,
+        kissOrBedCue: Boolean,
+        explicitThresh: Float,
+        clipKissProb: Float,
+        clipNakedCoupleMargin: Float
+    ): Boolean {
+        val explicitDets = bodyDetections.filter { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
+        val hasExplicit = explicitDets.isNotEmpty()
+        val hasHighNsfwWithNudeCue = nsfwProb >= 0.78f && (hasExplicit || bodyDetections.any { it.label == NudeLabel.MALE_BREAST_EXPOSED })
+        if (!hasExplicit && !hasHighNsfwWithNudeCue) return false
+
+        // 1. MobileCLIP explicitly prefers naked-couple sex/bed prompts alongside explicit nudity / high NSFW
+        if (clipNakedCoupleMargin >= 0.025f && clipKissProb >= 0.78f && (hasExplicit || nsfwProb >= 0.58f)) {
+            return true
+        }
+
+        // 2. Mixed-gender explicit nudity (e.g., male bare chest/genitalia + female bare breast/genitalia/buttocks)
+        val hasMaleExposed = bodyDetections.any {
+            (it.label == NudeLabel.MALE_GENITALIA_EXPOSED || it.label == NudeLabel.MALE_BREAST_EXPOSED) &&
+                it.confidence >= explicitThresh
+        }
+        val hasFemaleExplicit = explicitDets.any {
+            it.label == NudeLabel.FEMALE_BREAST_EXPOSED ||
+                it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED ||
+                it.label == NudeLabel.BUTTOCKS_EXPOSED
+        }
+        if (hasMaleExposed && hasFemaleExplicit) {
+            return true
+        }
+
+        // 3. Two or more people present with explicit nudity + intimacy/overlap/high NSFW cues
+        val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
+        if (twoOrMorePeople && hasExplicit) {
+            val overlappingPersons = personBoxes.size >= 2 && (0 until personBoxes.size).any { i ->
+                (i + 1 until personBoxes.size).any { j -> personBoxes[i].box.iou(personBoxes[j].box) >= 0.15f }
+            }
+            if (kissOrBedCue || explicitDets.size >= 2 || overlappingPersons || clipKissProb >= 0.72f || nsfwProb >= 0.65f) {
+                return true
+            }
+        }
+
+        return false
+    }
+
     fun evaluate(
         detections: List<Detection>,
         personBoxes: List<PersonGenderBox>,
@@ -141,7 +190,9 @@ object IntimateSceneRules {
         allowDarkClipFallback: Boolean = false,
         continuingIntimateScene: Boolean = false,
         hasFreshVisual: Boolean = (sceneSafety != null || clipKissProb > 0f || clipMargin != 0f),
-        isSocialReel: Boolean = false
+        isSocialReel: Boolean = false,
+        clipNakedCoupleSim: Float = 0f,
+        clipNakedCoupleMargin: Float = -1f
     ): IntimateSignals {
         val explicitThresh = sensitivity.coerceIn(0.26f, 0.45f)
         val faces = detections.filter { it.label.isFace }
@@ -154,6 +205,16 @@ object IntimateSceneRules {
 
         val nsfwProb = sceneSafety?.nsfw ?: 0f
         val kissOrBedCue = hasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH)
+        val twoPersonFullyNude = isTwoPersonFullyNudeIntimate(
+            faces = faces,
+            bodyDetections = bodyDetections,
+            personBoxes = personBoxes,
+            nsfwProb = nsfwProb,
+            kissOrBedCue = kissOrBedCue,
+            explicitThresh = explicitThresh,
+            clipKissProb = clipKissProb,
+            clipNakedCoupleMargin = clipNakedCoupleMargin
+        )
 
         // 1. Explicit visual nudity confirmed by scene classifier or high NudeNet confidence
         val explicitNsfwFloor = if (continuingIntimateScene) 0.35f else 0.42f
@@ -166,14 +227,15 @@ object IntimateSceneRules {
             val isInstantExplicit = if (isSocialReel) {
                 highExplicit && nsfwProb >= 0.65f
             } else {
-                continuingIntimateScene || (highExplicit && nsfwProb >= 0.45f)
+                continuingIntimateScene || twoPersonFullyNude || (highExplicit && nsfwProb >= 0.45f)
             }
             return IntimateSignals(
                 triggered = true,
                 instant = isInstantExplicit,
-                reason = "Explicit Scene Detected",
+                reason = if (twoPersonFullyNude) "Explicit 2-Person Nude Scene" else "Explicit Scene Detected",
                 confidence = max(nsfwProb, 0.78f),
-                isKissOrBedCue = kissOrBedCue
+                isKissOrBedCue = kissOrBedCue,
+                isTwoPersonFullyNudeIntimate = twoPersonFullyNude
             )
         }
 
@@ -187,10 +249,11 @@ object IntimateSceneRules {
         if (rule2Triggered) {
             return IntimateSignals(
                 triggered = true,
-                instant = !isSocialReel && (continuingIntimateScene || nsfwProb >= 0.93f),
-                reason = "Intimate / NSFW Scene",
+                instant = !isSocialReel && (continuingIntimateScene || twoPersonFullyNude || nsfwProb >= 0.93f),
+                reason = if (twoPersonFullyNude) "Explicit 2-Person Nude Scene" else "Intimate / NSFW Scene",
                 confidence = nsfwProb,
-                isKissOrBedCue = kissOrBedCue
+                isKissOrBedCue = kissOrBedCue,
+                isTwoPersonFullyNudeIntimate = twoPersonFullyNude
             )
         }
 
@@ -208,7 +271,8 @@ object IntimateSceneRules {
                     instant = false,
                     reason = "Intimate Scene / Kissing (CLIP)",
                     confidence = clipKissProb,
-                    isKissOrBedCue = true
+                    isKissOrBedCue = true,
+                    isTwoPersonFullyNudeIntimate = twoPersonFullyNude
                 )
             }
         } else {
@@ -219,7 +283,7 @@ object IntimateSceneRules {
                 ((kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f) ||
                     (clipKissProb >= 0.80f && clipMargin >= 0.026f))
             if (closePairClip || humanBackedClip || darkMovieBedClip || continueMovieClip) {
-                val isInstantKiss = if (continueMovieClip) {
+                val isInstantKiss = if (continueMovieClip || twoPersonFullyNude) {
                     true
                 } else if (allowDarkClipFallback) {
                     (closePairClip && clipKissProb >= 0.78f && clipMargin >= 0.028f) ||
@@ -232,9 +296,10 @@ object IntimateSceneRules {
                 return IntimateSignals(
                     triggered = true,
                     instant = isInstantKiss,
-                    reason = "Intimate Scene / Kissing (CLIP)",
+                    reason = if (twoPersonFullyNude) "Explicit 2-Person Nude Scene (CLIP)" else "Intimate Scene / Kissing (CLIP)",
                     confidence = clipKissProb,
-                    isKissOrBedCue = true
+                    isKissOrBedCue = true,
+                    isTwoPersonFullyNudeIntimate = twoPersonFullyNude
                 )
             }
         }
@@ -254,10 +319,11 @@ object IntimateSceneRules {
         if (kissOrBedCue && poseTriggered) {
             return IntimateSignals(
                 triggered = true,
-                instant = !isSocialReel && (nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f)),
+                instant = !isSocialReel && (twoPersonFullyNude || nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f)),
                 reason = "Intimate Kissing / Bed Scene",
                 confidence = max(nsfwProb, 0.58f),
-                isKissOrBedCue = true
+                isKissOrBedCue = true,
+                isTwoPersonFullyNudeIntimate = twoPersonFullyNude
             )
         }
 
@@ -274,10 +340,11 @@ object IntimateSceneRules {
         if (hasVocalLabel && visualUnclear && (audioScore >= 0.55f || (audioScore >= 0.35f && (nsfwProb >= 0.25f || hasSemiNude || kissOrBedCue || continuingIntimateScene)))) {
             return IntimateSignals(
                 triggered = true,
-                instant = continuingIntimateScene,
+                instant = continuingIntimateScene || twoPersonFullyNude,
                 reason = "Intimate Audio ($audioLabel)",
                 confidence = max(audioScore, nsfwProb),
-                isKissOrBedCue = kissOrBedCue
+                isKissOrBedCue = kissOrBedCue,
+                isTwoPersonFullyNudeIntimate = twoPersonFullyNude
             )
         }
 
@@ -286,7 +353,8 @@ object IntimateSceneRules {
             instant = false,
             reason = "",
             confidence = max(nsfwProb, audioScore),
-            isKissOrBedCue = kissOrBedCue
+            isKissOrBedCue = kissOrBedCue,
+            isTwoPersonFullyNudeIntimate = false
         )
     }
 }

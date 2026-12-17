@@ -48,6 +48,11 @@ import com.savegaze.guard.ChallengeActivity
 import com.savegaze.guard.ContentGuardLists
 import com.savegaze.guard.ContentGuardRules
 import com.savegaze.guard.DeviceAdminHelper
+import com.savegaze.guard.SevereCheckState
+import com.savegaze.guard.SevereNudityRepository
+import com.savegaze.guard.SevereNudityRules
+import com.savegaze.guard.SevereTitleEntry
+import com.savegaze.guard.UnlockMethod
 import com.savegaze.ml.AudioIntimateDetector
 import com.savegaze.ml.AudioIntimateResult
 import com.savegaze.ml.BoundingBox
@@ -521,6 +526,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var cgLockoutUntilMs = 0L
     @Volatile private var cgTamperUnlockUntilMs = 0L
     @Volatile private var cgHasMasterPassword = false
+    @Volatile private var cgUnlockMethod = UnlockMethod.PASSWORD_AND_SENTENCE
 
     // Intimate Video & Audio Guard state (default OFF for new users)
     @Volatile private var isProtectionEnabled = false
@@ -547,6 +553,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastAudioScoredMs = 0L
     private var lastFullInferenceMs = 0L
     private var changedFrameCounter = 0
+    private var settledTilePassDone = false
     private var consecutiveIntimateHits = 0
     private var consecutiveAudioHits = 0
     private var consecutiveSkipsOnSameVideo = 0
@@ -554,6 +561,16 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastIntimateActionMs = 0L
     private val communitySkipRepository = CommunitySkipRepository()
     @Volatile private var communitySkipEnabled = false
+    @Volatile private var severeNudityBlockerEnabled = true
+    @Volatile private var blockedSevereTitles: List<SevereTitleEntry> = emptyList()
+    private var lastSevereBlockMs = 0L
+    private var lastSevereBlockTitle = ""
+    private var lastSevereBlockPkg = ""
+    private val severeNudityRepository = SevereNudityRepository { discovered ->
+        serviceScope.launch {
+            preferencesManager?.addBlockedSevereTitle(discovered)
+        }
+    }
     private var lastCommunityJumpMs = 0L
     private var lastSkippedSegmentKey = ""
     private var lastPublishedSkipInfo: String? = null
@@ -698,6 +715,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         serviceScope.launch { pm.blockedAppsFlow.collect { cgBlockedApps = it } }
         serviceScope.launch { pm.tamperUnlockUntilMsFlow.collect { cgTamperUnlockUntilMs = it } }
         serviceScope.launch { pm.masterPasswordHashFlow.collect { cgHasMasterPassword = !it.isNullOrBlank() } }
+        serviceScope.launch { pm.unlockMethodFlow.collect { cgUnlockMethod = it } }
         serviceScope.launch {
             pm.customWebsitesFlow.collect { custom ->
                 cgActiveDomains = ContentGuardRules.buildActiveDomains(custom, pm.getBlockSocialDistractions())
@@ -751,6 +769,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 communitySkipRepository.updateCustomEntries(entries)
             }
         }
+        serviceScope.launch {
+            pm.severeNudityBlockerEnabledFlow.collect { enabled ->
+                severeNudityBlockerEnabled = enabled
+            }
+        }
+        serviceScope.launch {
+            pm.blockedSevereTitlesFlow.collect { entries ->
+                blockedSevereTitles = entries
+                severeNudityRepository.seedPersistedEntries(entries)
+            }
+        }
     }
 
     private fun syncLockoutOverlay() {
@@ -758,7 +787,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         if (cgLockoutUntilMs > now) {
             overlayManager?.showLockoutOverlay(
                 lockoutUntilMs = cgLockoutUntilMs,
-                hasMasterPassword = cgHasMasterPassword,
+                hasMasterPassword = cgHasMasterPassword || cgUnlockMethod != UnlockMethod.PASSWORD_AND_SENTENCE,
                 onUnlockClick = {
                     val intent = Intent(this, ChallengeActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -854,6 +883,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     trackedBoxes.clear()
                     activeBlurBoxes = emptyList()
                     lastScreenSignature = null
+                    settledTilePassDone = false
                     consecutiveIntimateHits = 0
                     consecutiveAudioHits = 0
                     consecutiveSkipsOnSameVideo = 0
@@ -885,6 +915,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 if (!isProgressWidget && !hasZeroScrollDelta) {
                     userJustScrolled = true
                     lastScrollTimestamp = now
+                    settledTilePassDone = false
                     // Invalidate previous Reel/post CLIP & SwiftFormer scores immediately on manual scroll/swipe
                     resetIntimateVideoState()
                 }
@@ -941,13 +972,14 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         try {
             val urls = mutableListOf<String>()
             val searchTexts = mutableListOf<String>()
+            val visibleLines = mutableListOf<String>()
             val treeHints = mutableSetOf<String>()
             if (lastWindowClassName.isNotBlank()) treeHints.add(lastWindowClassName)
             val hasPlayerFlag = booleanArrayOf(false)
             val texts = StringBuilder()
             val rightEdgeActions = IntArray(1)
             val tmpRect = Rect()
-            collectNodeInfo(root, urls, searchTexts, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth = 0, visited = intArrayOf(0))
+            collectNodeInfo(root, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth = 0, visited = intArrayOf(0))
             lastTreeHints = treeHints
             lastHasSeekBarOrPlayer = hasPlayerFlag[0]
             val allText = texts.toString()
@@ -962,7 +994,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     overlayManager?.showBlockBanner(
                         "SaveGaze Protection Shield",
-                        "Disable Uninstall Protection in SaveGaze (40s Challenge) before uninstalling or changing protection settings."
+                        "Disable Uninstall Protection in SaveGaze before uninstalling or changing protection settings."
                     )
                     return
                 }
@@ -981,6 +1013,93 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 pkg.contains("inputmethod", ignoreCase = true) ||
                 pkg.contains("keyboard", ignoreCase = true) ||
                 pkg.contains("gboard", ignoreCase = true)
+
+            // B2. Cross-App & Cross-Browser Severe/Extreme Nudity Movie & Series Blocker (Nuvio Parents Guide)
+            if (severeNudityBlockerEnabled && !skipTextGuard && pkg != packageName) {
+                val activePlaybackTitle = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, pkg)?.title
+                val isNuvioApp = pkg.contains("nuvio", ignoreCase = true)
+                val isMediaContext = SevereNudityRules.isStreamingOrVideoApp(pkg) ||
+                    !activePlaybackTitle.isNullOrBlank() ||
+                    urls.any { SevereNudityRules.hasMediaIntent(it) } ||
+                    searchTexts.any { SevereNudityRules.hasMediaIntent(it) } ||
+                    SevereNudityRules.hasMediaIntent(allText.take(2_000))
+
+                // 1. Instant zero-network block when Nuvio itself displays Severe/Extreme Nudity warning
+                if (isNuvioApp && SevereNudityRules.detectSevereNudityInNuvioUi(allText)) {
+                    val candidates = SevereNudityRules.extractMediaTitleCandidates(
+                        pkg = pkg,
+                        urls = urls,
+                        searchTexts = searchTexts,
+                        visibleLines = visibleLines,
+                        mediaSessionTitle = activePlaybackTitle
+                    )
+                    val title = candidates.firstOrNull() ?: activePlaybackTitle ?: "Severe Nudity Title"
+                    val key = SevereNudityRules.normalizeTitleKey(title)
+                    if (key.length >= 4 && title != "Severe Nudity Title") {
+                        val imdb = SevereNudityRules.extractImdbId(allText)
+                        val discovered = SevereTitleEntry(key = key, title = title, imdbId = imdb, severity = "severe")
+                        serviceScope.launch { preferencesManager?.addBlockedSevereTitle(discovered) }
+                    }
+                    blockSevereNudityTitle(title, pkg)
+                    return
+                }
+
+                // 2. Instant 0ms match against cached Severe/Extreme titles across URLs, search inputs, playback & screen
+                val cachedList = blockedSevereTitles
+                if (cachedList.isNotEmpty()) {
+                    if (!activePlaybackTitle.isNullOrBlank()) {
+                        SevereNudityRules.matchesBlockedSevereTitle(activePlaybackTitle, cachedList, isMediaContext = true)?.let { hit ->
+                            blockSevereNudityTitle(hit.title, pkg)
+                            return
+                        }
+                    }
+                    for (u in urls) {
+                        SevereNudityRules.matchesBlockedSevereTitle(u, cachedList, isMediaContext = true)?.let { hit ->
+                            blockSevereNudityTitle(hit.title, pkg)
+                            return
+                        }
+                    }
+                    for (q in searchTexts) {
+                        SevereNudityRules.matchesBlockedSevereTitle(q, cachedList, isMediaContext = true)?.let { hit ->
+                            blockSevereNudityTitle(hit.title, pkg)
+                            return
+                        }
+                    }
+                    if (allText.isNotEmpty()) {
+                        SevereNudityRules.matchesBlockedSevereTitle(allText, cachedList, isMediaContext = isMediaContext)?.let { hit ->
+                            blockSevereNudityTitle(hit.title, pkg)
+                            return
+                        }
+                    }
+                }
+
+                // 3. Live api.tiffara.com Parents Guide check for IMDb IDs & media title candidates
+                val liveQueries = LinkedHashSet<String>()
+                for (u in urls) SevereNudityRules.extractImdbId(u)?.let { liveQueries.add(it) }
+                SevereNudityRules.extractImdbId(allText.take(4_000))?.let { liveQueries.add(it) }
+                SevereNudityRules.extractMediaTitleCandidates(
+                    pkg = pkg,
+                    urls = urls,
+                    searchTexts = searchTexts,
+                    visibleLines = visibleLines,
+                    mediaSessionTitle = activePlaybackTitle
+                ).forEach { liveQueries.add(it) }
+
+                for (query in liveQueries.take(2)) {
+                    val state = severeNudityRepository.checkNonBlocking(query, serviceScope) { entry ->
+                        serviceScope.launch(Dispatchers.Main) {
+                            if (severeNudityBlockerEnabled && lastForegroundPackage == pkg) {
+                                blockSevereNudityTitle(entry.title, pkg)
+                            }
+                        }
+                    }
+                    if (state is SevereCheckState.Blocked) {
+                        blockSevereNudityTitle(state.entry.title, pkg)
+                        return
+                    }
+                }
+            }
+
             if ((cgWebsiteEnabled || cgKeywordEnabled) && !skipTextGuard) {
                 val activeDomains = if (cgWebsiteEnabled) cgActiveDomains else emptySet()
                 for (u in urls) {
@@ -1059,6 +1178,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         urls: MutableList<String>,
         searchTexts: MutableList<String>,
+        visibleLines: MutableList<String>,
         texts: StringBuilder,
         treeHints: MutableSet<String>,
         hasPlayerFlag: BooleanArray,
@@ -1127,6 +1247,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
             if (texts.isNotEmpty()) texts.append(' ')
             texts.append(text)
+            val trimmedLine = text.trim()
+            if (visibleLines.size < 40 && trimmedLine.length in 2..90 && !looksLikeUrlBar) {
+                visibleLines.add(trimmedLine)
+            }
         }
         if (!desc.isNullOrBlank() && desc != text) {
             if (isSearchOrInput && desc.length in 2..200) {
@@ -1139,9 +1263,55 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         val count = minOf(node.childCount, 50)
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
-            collectNodeInfo(child, urls, searchTexts, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth + 1, visited)
+            collectNodeInfo(child, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth + 1, visited)
             @Suppress("DEPRECATION")
             try { child.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    private fun blockSevereNudityTitle(title: String, pkg: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSevereBlockMs < 1_400L) return
+        val repeatedSameScreen = (pkg == lastSevereBlockPkg && title.equals(lastSevereBlockTitle, ignoreCase = true) && now - lastSevereBlockMs < 4_500L)
+        lastSevereBlockMs = now
+        lastSevereBlockTitle = title
+        lastSevereBlockPkg = pkg
+
+        try {
+            val am = cachedAudioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                am.requestAudioFocus(req)
+                am.abandonAudioFocusRequest(req)
+            }
+        } catch (_: Exception) {
+        }
+
+        if (repeatedSameScreen) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        } else {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+        overlayManager?.showBlockBanner(
+            "Severe Nudity Content Blocked",
+            "$title is rated Severe/Extreme for Nudity and cannot be opened in any app or browser."
+        )
+
+        serviceScope.launch {
+            val update = preferencesManager?.recordCrossBlockAndMaybeLockout(now)
+            if (update?.triggeredLockout == true) {
+                cgLockoutUntilMs = update.lockoutUntilMs
+                syncLockoutOverlay()
+            }
         }
     }
 
@@ -1285,13 +1455,19 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
                     val enabled = isProtectionEnabled
                     evaluateAutoMovieCast()
-                    val jumpedByTimestamp = if (enabled && !isIdleOrSystemPackage(lastForegroundPackage)) {
+                    val activePkgForLoop = lastForegroundPackage ?: ""
+                    val blockedSeverePlayback = if (severeNudityBlockerEnabled && !isIdleOrSystemPackage(activePkgForLoop)) {
+                        tryBlockSevereMediaPlayback(activePkgForLoop)
+                    } else {
+                        false
+                    }
+                    val jumpedByTimestamp = if (!blockedSeverePlayback && enabled && !isIdleOrSystemPackage(lastForegroundPackage)) {
                         tryHandleCommunityTimestampSkip()
                     } else {
                         publishSkipInfo(null, activeMatch = false)
                         false
                     }
-                    if (!jumpedByTimestamp && enabled && !isIdleOrSystemPackage(lastForegroundPackage)) {
+                    if (!blockedSeverePlayback && !jumpedByTimestamp && enabled && !isIdleOrSystemPackage(lastForegroundPackage)) {
                         performScan()
                     } else if (!enabled || isIdleOrSystemPackage(lastForegroundPackage)) {
                         if (activeBlurBoxes.isNotEmpty()) {
@@ -1302,8 +1478,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
 
                     val baseInterval = preferencesManager?.getScanInterval() ?: 250L
-                    val verifyingPostSkip = consecutiveSkipsOnSameVideo in 1..11 &&
-                        (System.currentTimeMillis() - lastIntimateActionMs <= 5_500L)
+                    val verifyingPostSkip = consecutiveSkipsOnSameVideo in 1..15 &&
+                        (System.currentTimeMillis() - lastIntimateActionMs <= 7_500L)
                     val activePkg = lastForegroundPackage ?: ""
                     val mediaOrSocialActive = cachedAudioManager?.isMusicActive == true ||
                         IntimateExitRules.isSocialFeedApp(activePkg) ||
@@ -1634,7 +1810,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             return
         }
 
-        val requiredAudioHits = if (consecutiveSkipsOnSameVideo in 1..11 && (now - lastIntimateActionMs <= 5_500L)) 2 else 3
+        val requiredAudioHits = if (consecutiveSkipsOnSameVideo in 1..15 && (now - lastIntimateActionMs <= 7_500L)) 2 else 3
         if (result.score >= 0.55f && result.topLabel.isNotBlank()) {
             consecutiveAudioHits++
             if (consecutiveAudioHits >= requiredAudioHits) {
@@ -1742,6 +1918,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             lastScreenIsStatic = screenChange.isStatic
             if (!screenChange.isStatic || screenChange.isSceneCut) {
                 staticClipEvaluated = false
+                if (screenChange.isSceneCut) settledTilePassDone = false
             }
             var scanGen = clipGeneration.get()
             if (screenChange.isSceneCut && activeContext == MediaAppContext.REELS_SHORT) {
@@ -1767,7 +1944,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
             val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
-            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || (changedFrameCounter++ % 4 == 0))
+            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || (changedFrameCounter++ % 4 == 0))
+            if (runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut) {
+                settledTilePassDone = true
+            }
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
             // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
@@ -1918,8 +2098,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 val freshClip = if (!isSocialFeedBrowse) lastClipScore?.takeIf { now - lastClipScoredMs < 2_200L } else null
                 val hasFreshVisual = (evalSafety != null) || (freshClip != null)
                 val continuingIntimateScene = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER) &&
-                    consecutiveSkipsOnSameVideo in 1..11 &&
-                    (now - lastIntimateActionMs <= 5_500L)
+                    consecutiveSkipsOnSameVideo in 1..15 &&
+                    (now - lastIntimateActionMs <= 7_500L)
                 val rawSignals = IntimateSceneRules.evaluate(
                     detections = detections,
                     personBoxes = personBoxes,
@@ -1934,7 +2114,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     allowDarkClipFallback = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER),
                     continuingIntimateScene = continuingIntimateScene,
                     hasFreshVisual = hasFreshVisual,
-                    isSocialReel = (activeContext == MediaAppContext.REELS_SHORT)
+                    isSocialReel = (activeContext == MediaAppContext.REELS_SHORT),
+                    clipNakedCoupleSim = freshClip?.nakedCoupleSim ?: 0f,
+                    clipNakedCoupleMargin = freshClip?.nakedCoupleMargin ?: -1f
                 )
                 // On social home feeds (reading text/posts), blur boxes still protect media; never auto-scroll/back unless explicit nudity
                 val signals = if (isSocialFeedBrowse && rawSignals.triggered && !rawSignals.reason.contains("Explicit")) {
@@ -1965,7 +2147,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     if (consecutiveSkipsOnSameVideo > 0 && (freshClip != null || (!isActiveVideoPlayback && sceneSafety != null))) {
                         cleanFramesSinceSkip++
                     }
-                    if ((cleanFramesSinceSkip >= 2 && (now - lastIntimateActionMs >= 1_800L)) || (now - lastIntimateActionMs >= 6_000L)) {
+                    if ((cleanFramesSinceSkip >= 2 && (now - lastIntimateActionMs >= 1_800L)) || (now - lastIntimateActionMs >= 8_000L)) {
                         consecutiveSkipsOnSameVideo = 0
                         cleanFramesSinceSkip = 0
                     }
@@ -2047,6 +2229,30 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             lastPublishedSkipInfo = info
             publishHealth { it.copy(activeSkipMatchInfo = info) }
         }
+    }
+
+    private fun tryBlockSevereMediaPlayback(pkg: String): Boolean {
+        if (!severeNudityBlockerEnabled || pkg.isBlank() || isIdleOrSystemPackage(pkg)) return false
+        val snapshot = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, pkg) ?: return false
+        val rawTitle = snapshot.title.trim()
+        if (rawTitle.length < 3) return false
+
+        SevereNudityRules.matchesBlockedSevereTitle(rawTitle, blockedSevereTitles, isMediaContext = true)?.let { hit ->
+            blockSevereNudityTitle(hit.title, pkg)
+            return true
+        }
+        val state = severeNudityRepository.checkNonBlocking(rawTitle, serviceScope) { entry ->
+            serviceScope.launch(Dispatchers.Main) {
+                if (severeNudityBlockerEnabled && lastForegroundPackage == pkg) {
+                    blockSevereNudityTitle(entry.title, pkg)
+                }
+            }
+        }
+        if (state is SevereCheckState.Blocked) {
+            blockSevereNudityTitle(state.entry.title, pkg)
+            return true
+        }
+        return false
     }
 
     private fun tryHandleCommunityTimestampSkip(): Boolean {
@@ -2185,9 +2391,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             mode = intimateActionMode,
             consecutiveSkipsOnSameVideo = consecutiveSkipsOnSameVideo
         )
+        val skipSeconds = IntimateExitRules.chooseSkipSeconds(
+            consecutiveSkipsBeforeAction = consecutiveSkipsOnSameVideo,
+            isTwoPersonFullyNudeIntimate = signals.isTwoPersonFullyNudeIntimate
+        )
         val actionDetail = when (action) {
             ExitActionType.NEXT_REEL_SWIPE -> "Blurring first & swiping to next reel..."
-            ExitActionType.SKIP_SCENE_FORWARD -> "Blurring first & skipping scene forward..."
+            ExitActionType.SKIP_SCENE_FORWARD -> when (skipSeconds) {
+                30 -> "Explicit 2-person nude scene — blurring & skipping +30s..."
+                20 -> "Scene still active — blurring & skipping +20s..."
+                else -> "Blurring first & skipping +10s..."
+            }
             ExitActionType.PAUSE_AND_BACK -> "Blurring first & exiting video..."
         }
 
@@ -2209,12 +2423,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
                     ExitActionType.SKIP_SCENE_FORWARD -> {
                         consecutiveSkipsOnSameVideo++
-                        val clickedNode = tryClickForwardNode()
-                        if (!clickedNode) {
-                            performSkipSceneForward(w, h)
-                            dispatchMediaFastForward()
-                        }
-                        delay(1_150L)
+                        performVariableForwardSkip(pkg, w, h, skipSeconds)
+                        delay(if (skipSeconds >= 20) 1_350L else 1_150L)
                     }
                     ExitActionType.PAUSE_AND_BACK -> {
                         consecutiveSkipsOnSameVideo = 0
@@ -2266,8 +2476,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         try {
             val urls = mutableListOf<String>()
             val searches = mutableListOf<String>()
+            val lines = mutableListOf<String>()
             val sb = StringBuilder()
-            collectNodeInfo(root, urls, searches, sb, hints, hasPlayer, IntArray(1), Rect(), depth = 0, visited = intArrayOf(0))
+            collectNodeInfo(root, urls, searches, lines, sb, hints, hasPlayer, IntArray(1), Rect(), depth = 0, visited = intArrayOf(0))
         } finally {
             @Suppress("DEPRECATION")
             try { root.recycle() } catch (_: Exception) {}
@@ -2288,21 +2499,58 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         dispatchGesture(gesture, null, null)
     }
 
-    private fun tryClickForwardNode(): Boolean {
-        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return false
+    private suspend fun performVariableForwardSkip(pkg: String, w: Int, h: Int, skipSeconds: Int) {
+        val deltaMs = skipSeconds * 1_000L
+
+        // Tier 1: Exact MediaSession seekTo (+10s / +20s / +30s) when playback position is available
+        val before = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, pkg)
+        if (before != null && before.positionMs >= 0L) {
+            val targetPos = before.positionMs + deltaMs
+            val sought = SaveGazeMediaListenerService.seekActivePlaybackTo(this, pkg, targetPos)
+            if (sought) {
+                delay(350L)
+                val after = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, pkg)
+                if (after != null && after.positionMs >= before.positionMs + deltaMs / 2L) {
+                    Log.i(TAG, "Exact MediaSession skip +${skipSeconds}s succeeded in $pkg")
+                    return
+                }
+            }
+        }
+
+        // Tier 2: Accessible forward button click(s) matching requested skipSeconds
+        val firstStepSec = tryClickForwardNodeStepSeconds()
+        if (firstStepSec > 0) {
+            val remainingClicks = ((skipSeconds - firstStepSec + firstStepSec - 1) / firstStepSec).coerceIn(0, 2)
+            repeat(remainingClicks) {
+                delay(160L)
+                tryClickForwardNodeStepSeconds()
+            }
+            return
+        }
+
+        // Tier 3: Multi-tap right-side seek gesture (2 taps = +10s, 3 taps = +20s, 4 taps = +30s)
+        performSkipSceneForward(w, h, skipSeconds)
+        if (skipSeconds == 10 && before == null) {
+            dispatchMediaFastForward()
+        }
+    }
+
+    private fun tryClickForwardNodeStepSeconds(): Int {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return 0
         return try {
-            findAndClickForward(root, depth = 0)
+            findAndClickForwardStep(root, depth = 0)
         } finally {
             @Suppress("DEPRECATION")
             try { root.recycle() } catch (_: Exception) {}
         }
     }
 
-    private fun findAndClickForward(node: AccessibilityNodeInfo?, depth: Int): Boolean {
-        if (node == null || depth > 14) return false
+    private fun findAndClickForwardStep(node: AccessibilityNodeInfo?, depth: Int): Int {
+        if (node == null || depth > 14) return 0
         val desc = node.contentDescription?.toString()?.lowercase() ?: ""
         val text = node.text?.toString()?.lowercase() ?: ""
         val viewId = node.viewIdResourceName?.lowercase() ?: ""
+        val combined = "$desc $text $viewId"
         val matchesForward = (desc.contains("forward") || desc.contains("skip forward") ||
             desc.contains("seek forward") || desc.contains("+10") || desc.contains("10s") ||
             desc.contains("10 seconds") || desc.contains("15 seconds") || desc.contains("30 seconds") ||
@@ -2310,16 +2558,22 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             viewId.contains("fast_forward") || viewId.contains("ffwd") || viewId.contains("forward_10")) &&
             node.isClickable
         if (matchesForward) {
-            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return when {
+                    combined.contains("30") -> 30
+                    combined.contains("15") -> 15
+                    else -> 10
+                }
+            }
         }
         for (i in 0 until minOf(node.childCount, 30)) {
             val child = node.getChild(i) ?: continue
-            val hit = findAndClickForward(child, depth + 1)
+            val hit = findAndClickForwardStep(child, depth + 1)
             @Suppress("DEPRECATION")
             try { child.recycle() } catch (_: Exception) {}
-            if (hit) return true
+            if (hit > 0) return hit
         }
-        return false
+        return 0
     }
 
     private fun dispatchMediaFastForward() {
@@ -2331,14 +2585,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun performSkipSceneForward(w: Int, h: Int) {
+    private fun performSkipSceneForward(w: Int, h: Int, skipSeconds: Int = 10) {
         val tapX = w * 0.82f
         val tapY = h * 0.48f
+        val totalTaps = (1 + (skipSeconds / 10)).coerceIn(2, 4)
         val builder = GestureDescription.Builder()
-        // Crisp right-side double-tap triggers +10s/+15s forward seek in YouTube, ExoPlayer, Nuvio, Stremio, VLC & web players
-        for (i in 0..1) {
+        // Crisp right-side multi-tap triggers +10s (2 taps), +20s (3 taps), +30s (4 taps) in YouTube, ExoPlayer, Nuvio, Stremio, VLC & web players
+        for (i in 0 until totalTaps) {
             val p = Path().apply { moveTo(tapX, tapY) }
-            builder.addStroke(GestureDescription.StrokeDescription(p, i * 85L, 25L))
+            builder.addStroke(GestureDescription.StrokeDescription(p, i * 95L, 25L))
         }
         dispatchGesture(builder.build(), null, null)
     }

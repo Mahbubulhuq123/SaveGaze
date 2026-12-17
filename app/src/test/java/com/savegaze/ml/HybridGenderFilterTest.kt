@@ -1,5 +1,6 @@
 package com.savegaze.ml
 
+import com.savegaze.util.SyntheticImageRules
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -203,5 +204,85 @@ class HybridGenderFilterTest {
         assertTrue(femaleFiltered.hasNsfwContent)
         assertTrue("Female torso blur must reach near jawline/neck", femaleFiltered.mergedBlurBoxes.any { it.centerX < 520f && it.y1 <= womanFace.box.y2 + 30f })
         assertFalse("Confident male torso covered must NOT be blurred", femaleFiltered.mergedBlurBoxes.any { it.centerX > 560f })
+    }
+
+    @Test
+    fun shortHairedWomanInBikiniWithCroppedMaleTileAndPhantomMaleFaceIsStillBlurred() {
+        // Exact img1 scenario: short-haired woman in bikini where portrait top tile cropped her chest and
+        // scored MALE 0.562 while NudeNet saw FACE_FEMALE 0.607, phantom FACE_MALE 0.182, two FEMALE_BREAST_COVERED,
+        // BELLY_EXPOSED, and FEMALE_GENITALIA_COVERED.
+        val croppedMaleTile = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.562f,
+            box = BoundingBox(131f, 742f, 591f, 1123f),
+            oppositeConfidence = 0.006f,
+            fromCroppedTile = true
+        )
+        val globalPerson = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.420f,
+            box = BoundingBox(80f, 742f, 553f, 1580f),
+            oppositeConfidence = 0.226f,
+            fromCroppedTile = false
+        )
+        val faceFemale = Detection(NudeLabel.FACE_FEMALE, 0.607f, BoundingBox(290f, 760f, 430f, 920f))
+        val phantomMaleFace = Detection(NudeLabel.FACE_MALE, 0.182f, BoundingBox(292f, 762f, 428f, 918f))
+        val breastL = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.816f, BoundingBox(135f, 1029f, 317f, 1195f))
+        val breastR = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.813f, BoundingBox(305f, 1057f, 483f, 1227f))
+        val belly = Detection(NudeLabel.BELLY_EXPOSED, 0.807f, BoundingBox(199f, 1222f, 403f, 1395f))
+        val genCov = Detection(NudeLabel.FEMALE_GENITALIA_COVERED, 0.789f, BoundingBox(180f, 1360f, 410f, 1540f))
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceFemale, phantomMaleFace, breastL, breastR, belly, genCov),
+            personDetections = listOf(croppedMaleTile, globalPerson),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+
+        assertTrue("Bikini woman MUST be blurred in FEMALE_ONLY", filtered.hasNsfwContent)
+        assertTrue("Blur box must cover torso and lower body", filtered.mergedBlurBoxes.any { it.y1 <= 960f && it.y2 >= 1540f })
+        assertTrue("Phantom male face must be suppressed", filtered.faces.none { it.label == NudeLabel.FACE_MALE })
+    }
+
+    @Test
+    fun seatedWomanBlurExtendsDownOverBareLegsAndAttachesDistantBareFeet() {
+        // Exact img2 geometry: face y=532..679 (faceH=147), upper body detected, bare legs & foot extending down to y=1600
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.71f, BoundingBox(375f, 542f, 528f, 679f))
+        val breast = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.68f, BoundingBox(280f, 740f, 560f, 920f))
+        val belly = Detection(NudeLabel.BELLY_EXPOSED, 0.55f, BoundingBox(300f, 920f, 540f, 1080f))
+        val foot = Detection(NudeLabel.FEET_EXPOSED, 0.19f, BoundingBox(791f, 1179f, 918f, 1329f))
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, breast, belly, foot),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.88f, BoundingBox(313f, 401f, 615f, 681f), 0.007f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+
+        assertTrue(filtered.hasNsfwContent)
+        val maxY2 = filtered.mergedBlurBoxes.maxOf { it.y2 }
+        assertTrue("Blur must extend past hips to cover bare legs (expected >= 1500f, got $maxY2)", maxY2 >= 1500f)
+    }
+
+    @Test
+    fun rejectsAnimationSyntheticMetricsWeakHeadlessFemaleAndIsolatedArmpit() {
+        // 3D workout animation (img3 measured metrics: outerZeroDiff=0.895, outerDominantBg=0.880)
+        assertTrue(SyntheticImageRules.isLikelySynthetic(0.40f, 80, outerZeroDiffRatio = 0.895f, outerDominantBgRatio = 0.880f))
+        // 2D flat cartoon / vector graphic
+        assertTrue(SyntheticImageRules.isLikelySynthetic(0.82f, 24, outerZeroDiffRatio = 0.30f, outerDominantBgRatio = 0.20f))
+        // Real camera photograph (img1/img2 measured metrics: zeroDiff=0.335..0.344, dominantBg=0.00..0.01)
+        assertFalse(SyntheticImageRules.isLikelySynthetic(0.45f, 120, outerZeroDiffRatio = 0.344f, outerDominantBgRatio = 0.010f))
+
+        // Weak headless Porda FEMALE + isolated ARMPITS_EXPOSED (3D male workout mannequin) must NOT blur in FEMALE_ONLY
+        val weakFemaleMannequin = PersonGenderBox(PersonGender.FEMALE, 0.30f, BoundingBox(300f, 450f, 600f, 1150f), 0.22f)
+        val workoutArmpit = Detection(NudeLabel.ARMPITS_EXPOSED, 0.45f, BoundingBox(360f, 560f, 440f, 640f))
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(workoutArmpit),
+            personDetections = listOf(weakFemaleMannequin),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("3D workout mannequin with weak headless gender/armpit must NOT blur", filtered.hasNsfwContent)
+        assertTrue(filtered.mergedBlurBoxes.isEmpty())
     }
 }

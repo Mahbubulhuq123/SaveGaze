@@ -82,7 +82,10 @@ import com.savegaze.data.BlurStyle
 import com.savegaze.data.PreferencesManager
 import com.savegaze.guard.BlockPChallengeDialog
 import com.savegaze.guard.ContentGuardRules
+import com.savegaze.guard.EmailOtpConfig
 import com.savegaze.guard.SaveGazeVpnService
+import com.savegaze.guard.TelegramOtpConfig
+import com.savegaze.guard.UnlockMethod
 import com.savegaze.ml.GenderFilter
 import com.savegaze.service.DetectorStatus
 import com.savegaze.service.SaveGazeAccessibilityService
@@ -161,6 +164,9 @@ fun HomeScreen(
     val health by SaveGazeAccessibilityService.healthFlow.collectAsState()
     val vpnRunning by SaveGazeVpnService.isRunningFlow.collectAsState()
     val masterHash by preferencesManager.masterPasswordHashFlow.collectAsState(initial = null)
+    val unlockMethod by preferencesManager.unlockMethodFlow.collectAsState(initial = UnlockMethod.PASSWORD_AND_SENTENCE)
+    val emailOtpConfig by preferencesManager.emailOtpConfigFlow.collectAsState(initial = EmailOtpConfig())
+    val telegramOtpConfig by preferencesManager.telegramOtpConfigFlow.collectAsState(initial = TelegramOtpConfig())
     val tamperEnabled by preferencesManager.tamperGuardEnabledFlow.collectAsState(initial = false)
     val recentBlocks by preferencesManager.recentBlockCountFlow.collectAsState(initial = 0)
     val totalBlocks by preferencesManager.totalBlockedCountFlow.collectAsState(initial = 0)
@@ -181,6 +187,9 @@ fun HomeScreen(
         BlockPChallengeDialog(
             actionTitle = title,
             storedPasswordHash = masterHash,
+            unlockMethod = unlockMethod,
+            emailOtpConfig = emailOtpConfig,
+            telegramOtpConfig = telegramOtpConfig,
             onSuccess = {
                 pendingChallengeTitle = null
                 val act = pendingChallengeAction

@@ -199,6 +199,20 @@ object IntimateExitRules {
     }
 
     /**
+     * Progressive forward-skip step selector:
+     * - 2-person fully nude intimate scene -> 30s immediately
+     * - Intimate scene still active after two 10s skips -> 20s per skip
+     * - First two skips of an intimate scene -> 10s per skip
+     */
+    fun chooseSkipSeconds(
+        consecutiveSkipsBeforeAction: Int,
+        isTwoPersonFullyNudeIntimate: Boolean
+    ): Int {
+        if (isTwoPersonFullyNudeIntimate) return 30
+        return if (consecutiveSkipsBeforeAction >= 2) 20 else 10
+    }
+
+    /**
      * Returns true when Screen Cast Audio AI should automatically engage for long-form content:
      * - Stremio, Nuvio, VLC, MX Player, Kodi, Plex, MPV -> true immediately
      * - YouTube -> true ONLY on non-Shorts long video watch player (never Home/Search/Shorts)

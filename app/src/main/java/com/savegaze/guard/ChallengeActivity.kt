@@ -37,10 +37,16 @@ class ChallengeActivity : ComponentActivity() {
             SaveGazeTheme {
                 val scope = rememberCoroutineScope()
                 var storedHash by remember { mutableStateOf<String?>(null) }
+                var unlockMethod by remember { mutableStateOf(UnlockMethod.PASSWORD_AND_SENTENCE) }
+                var emailOtpConfig by remember { mutableStateOf(EmailOtpConfig()) }
+                var telegramOtpConfig by remember { mutableStateOf(TelegramOtpConfig()) }
                 var loaded by remember { mutableStateOf(false) }
 
                 LaunchedEffect(Unit) {
                     storedHash = prefs.getMasterPasswordHash()
+                    unlockMethod = prefs.getUnlockMethod()
+                    emailOtpConfig = prefs.getEmailOtpConfig()
+                    telegramOtpConfig = prefs.getTelegramOtpConfig()
                     loaded = true
                 }
 
@@ -49,6 +55,9 @@ class ChallengeActivity : ComponentActivity() {
                         actionTitle = title,
                         storedPasswordHash = storedHash,
                         requireSentenceChallenge = mode != MODE_UNLOCK_LOCKOUT,
+                        unlockMethod = unlockMethod,
+                        emailOtpConfig = emailOtpConfig,
+                        telegramOtpConfig = telegramOtpConfig,
                         onSuccess = {
                             scope.launch {
                                 if (mode == MODE_UNLOCK_LOCKOUT) {

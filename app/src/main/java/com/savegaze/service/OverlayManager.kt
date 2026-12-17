@@ -321,7 +321,7 @@ class OverlayManager(private val context: Context) {
                 setPadding(0, 12, 0, 40)
             }
             val unlockBtn = Button(context).apply {
-                text = "Unlock Early with Master Password"
+                text = "Unlock Early"
                 visibility = if (hasMasterPassword) View.VISIBLE else View.GONE
                 setBackgroundColor(Color.rgb(225, 29, 72))
                 setTextColor(Color.WHITE)

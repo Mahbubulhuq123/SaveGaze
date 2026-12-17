@@ -981,4 +981,90 @@ class IntimateGuardRulesTest {
         )
         assertTrue(clearedOnScroll.isEmpty())
     }
+
+    @Test
+    fun progressiveSkipDurationEscalatesAfterTwo10sSkipsAndJumps30sForTwoPersonFullyNude() {
+        // Normal intimate scene: 1st skip = 10s, 2nd skip = 10s, 3rd+ skip = 20s
+        assertEquals(10, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 0, isTwoPersonFullyNudeIntimate = false))
+        assertEquals(10, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 1, isTwoPersonFullyNudeIntimate = false))
+        assertEquals(20, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 2, isTwoPersonFullyNudeIntimate = false))
+        assertEquals(20, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 4, isTwoPersonFullyNudeIntimate = false))
+
+        // Fully nude 2-person intimate scene -> 30s immediately regardless of prior skips
+        assertEquals(30, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 0, isTwoPersonFullyNudeIntimate = true))
+        assertEquals(30, IntimateExitRules.chooseSkipSeconds(consecutiveSkipsBeforeAction = 2, isTwoPersonFullyNudeIntimate = true))
+
+        // Clothed kissing -> NOT 2-person fully nude
+        val leftFace = Detection(NudeLabel.FACE_MALE, 0.85f, BoundingBox(420f, 180f, 660f, 440f))
+        val rightFace = Detection(NudeLabel.FACE_FEMALE, 0.88f, BoundingBox(650f, 190f, 890f, 450f))
+        val clothedKiss = IntimateSceneRules.evaluate(
+            detections = listOf(leftFace, rightFace),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.06f, sfw = 0.94f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 2400f,
+            screenH = 1080f,
+            clipKissProb = 0.85f,
+            clipMargin = 0.036f,
+            allowDarkClipFallback = true
+        )
+        assertTrue(clothedKiss.triggered)
+        assertFalse("Clothed kiss must stay at 10s/20s escalation", clothedKiss.isTwoPersonFullyNudeIntimate)
+
+        // Solo nudity -> NOT 2-person fully nude
+        val soloNude = IntimateSceneRules.evaluate(
+            detections = listOf(
+                rightFace,
+                Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.80f, BoundingBox(650f, 480f, 890f, 680f))
+            ),
+            personBoxes = listOf(PersonGenderBox(PersonGender.FEMALE, 0.86f, BoundingBox(580f, 160f, 960f, 980f))),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.72f, sfw = 0.28f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 2400f,
+            screenH = 1080f
+        )
+        assertTrue(soloNude.triggered)
+        assertFalse("Solo nudity must NOT trigger 30s couple skip", soloNude.isTwoPersonFullyNudeIntimate)
+
+        // Two people fully nude & intimate -> triggers 30s skip
+        val twoPersonNude = IntimateSceneRules.evaluate(
+            detections = listOf(
+                leftFace,
+                rightFace,
+                Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.78f, BoundingBox(620f, 460f, 820f, 640f)),
+                Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.72f, BoundingBox(420f, 460f, 610f, 640f))
+            ),
+            personBoxes = listOf(
+                PersonGenderBox(PersonGender.MALE, 0.82f, BoundingBox(360f, 160f, 700f, 980f)),
+                PersonGenderBox(PersonGender.FEMALE, 0.84f, BoundingBox(580f, 160f, 960f, 980f))
+            ),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.85f, sfw = 0.15f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 2400f,
+            screenH = 1080f
+        )
+        assertTrue(twoPersonNude.triggered)
+        assertTrue("2-person fully nude intimate scene must flag 30s skip", twoPersonNude.isTwoPersonFullyNudeIntimate)
+
+        // Tangled/dark naked couple detected via MobileCLIP naked-couple prompt + explicit nudity -> 30s skip
+        val clipNakedCouple = IntimateSceneRules.evaluate(
+            detections = listOf(Detection(NudeLabel.BUTTOCKS_EXPOSED, 0.72f, BoundingBox(500f, 380f, 820f, 680f))),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.76f, sfw = 0.24f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 2400f,
+            screenH = 1080f,
+            clipKissProb = 0.89f,
+            clipMargin = 0.042f,
+            allowDarkClipFallback = true,
+            clipNakedCoupleSim = 0.34f,
+            clipNakedCoupleMargin = 0.038f
+        )
+        assertTrue(clipNakedCouple.triggered)
+        assertTrue("MobileCLIP naked-couple + explicit nudity must flag 30s skip", clipNakedCouple.isTwoPersonFullyNudeIntimate)
+    }
 }

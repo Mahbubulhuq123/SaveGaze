@@ -18,13 +18,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,21 +60,36 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * BlockP-grade protection challenge modal:
- * 1. Verifies Master Password (when configured).
- * 2. Requires typing a random 40-second Canvas-rendered commitment sentence character-for-character
- *    with copy/paste blocked.
+ * FocusGuard / BlockP-grade protection challenge modal supporting 3 unlock methods:
+ * 1. Master Password + 40-second Canvas-rendered commitment sentence (default).
+ * 2. Zero-setup Email OTP via SaveGaze Cloudflare Relay (fail-closed if offline or delivery fails).
+ * 3. Zero-setup Telegram OTP via SaveGaze Cloudflare Relay (fail-closed if offline or delivery fails).
  */
 @Composable
 fun BlockPChallengeDialog(
     actionTitle: String,
     storedPasswordHash: String?,
     requireSentenceChallenge: Boolean = true,
+    unlockMethod: UnlockMethod = UnlockMethod.PASSWORD_AND_SENTENCE,
+    emailOtpConfig: EmailOtpConfig = EmailOtpConfig(),
+    telegramOtpConfig: TelegramOtpConfig = TelegramOtpConfig(),
     onSuccess: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (unlockMethod == UnlockMethod.EMAIL_OTP || unlockMethod == UnlockMethod.TELEGRAM_OTP) {
+        OtpChallengeDialog(
+            actionTitle = actionTitle,
+            unlockMethod = unlockMethod,
+            emailOtpConfig = emailOtpConfig,
+            telegramOtpConfig = telegramOtpConfig,
+            onSuccess = onSuccess,
+            onDismiss = onDismiss
+        )
+        return
+    }
     val hasPassword = !storedPasswordHash.isNullOrBlank()
     var step by remember { mutableIntStateOf(if (hasPassword) 0 else 1) }
     var passwordInput by remember { mutableStateOf("") }
@@ -315,10 +335,277 @@ private fun CanvasSentenceBox(sentence: String) {
 }
 
 @Composable
+private fun OtpChallengeDialog(
+    actionTitle: String,
+    unlockMethod: UnlockMethod,
+    emailOtpConfig: EmailOtpConfig,
+    telegramOtpConfig: TelegramOtpConfig,
+    onSuccess: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val isEmail = unlockMethod == UnlockMethod.EMAIL_OTP
+    val isConfigured = if (isEmail) emailOtpConfig.isValid else telegramOtpConfig.isValid
+    val destinationLabel = if (isEmail) emailOtpConfig.maskedRecipient() else telegramOtpConfig.displayLabel()
+
+    var session by remember { mutableStateOf<OtpSession?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var otpInput by remember { mutableStateOf("") }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    fun sendCode() {
+        if (sending) return
+        if (!isConfigured) {
+            errorMessage = if (isEmail) {
+                "Email OTP is not verified yet. Cannot bypass protection."
+            } else {
+                "Telegram OTP is not connected yet. Cannot bypass protection."
+            }
+            return
+        }
+        val currentNow = System.currentTimeMillis()
+        if (!OtpRules.canResend(session, currentNow)) {
+            val waitSec = OtpRules.resendCooldownRemainingSec(session, currentNow)
+            errorMessage = "Please wait ${waitSec}s before requesting another code."
+            return
+        }
+        sending = true
+        errorMessage = null
+        statusMessage = if (isEmail) "Sending OTP to $destinationLabel..." else "Sending OTP to Telegram ($destinationLabel)..."
+        val code = OtpRules.generateOtpCode()
+        scope.launch {
+            val result = if (isEmail) {
+                OtpDeliveryClient.sendEmailOtp(
+                    recipientEmail = emailOtpConfig.recipientEmail,
+                    code = code,
+                    actionTitle = actionTitle,
+                    isSetup = false
+                )
+            } else {
+                OtpDeliveryClient.sendTelegramOtp(
+                    config = telegramOtpConfig,
+                    code = code,
+                    actionTitle = actionTitle,
+                    isSetup = false
+                )
+            }
+            sending = false
+            val sentTime = System.currentTimeMillis()
+            nowMs = sentTime
+            if (result.isSuccess) {
+                session = OtpRules.createSession(code, sentTime)
+                otpInput = ""
+                errorMessage = null
+                statusMessage = if (isEmail) {
+                    "6-digit OTP sent to $destinationLabel. Check inbox/spam."
+                } else {
+                    "6-digit OTP sent to Telegram ($destinationLabel)."
+                }
+            } else {
+                statusMessage = null
+                errorMessage = result.exceptionOrNull()?.message
+                    ?: "Delivery failed. Internet connection is required to unlock."
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (isConfigured) {
+            sendCode()
+        } else {
+            errorMessage = if (isEmail) {
+                "Email OTP is selected but not configured."
+            } else {
+                "Telegram OTP is selected but not configured."
+            }
+        }
+    }
+
+    LaunchedEffect(session) {
+        while (session != null) {
+            delay(1_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    val activeSession = session
+    val expirySec = if (activeSession != null) {
+        ((activeSession.expiresAtMs - nowMs) / 1000L).coerceAtLeast(0L).toInt()
+    } else 0
+    val resendCooldownSec = OtpRules.resendCooldownRemainingSec(activeSession, nowMs)
+    val attemptsLeft = if (activeSession != null) {
+        (OtpRules.MAX_ATTEMPTS - activeSession.attempts).coerceAtLeast(0)
+    } else OtpRules.MAX_ATTEMPTS
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF0F172A),
+            tonalElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                Text(
+                    text = if (isEmail) "Email OTP Required" else "Telegram OTP Required",
+                    color = Color(0xFFF43F5E),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Enter the 6-digit verification code sent to $destinationLabel to authorize: $actionTitle",
+                    color = Color(0xFFCBD5E1),
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (sending) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFFFACC15)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = statusMessage ?: "Sending OTP...",
+                            color = Color(0xFFFACC15),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else if (statusMessage != null) {
+                    Text(
+                        text = statusMessage!!,
+                        color = Color(0xFF4ADE80),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                if (activeSession != null) {
+                    val mins = expirySec / 60
+                    val secs = expirySec % 60
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (expirySec > 0) "Expires in %02d:%02d".format(mins, secs) else "Code expired",
+                            color = if (expirySec <= 30) Color(0xFFEF4444) else Color(0xFFFACC15),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Attempts left: $attemptsLeft",
+                            color = if (attemptsLeft <= 2) Color(0xFFF43F5E) else Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                OutlinedTextField(
+                    value = otpInput,
+                    onValueChange = { incoming ->
+                        otpInput = incoming.filter { it.isDigit() }.take(OtpRules.OTP_LENGTH)
+                        errorMessage = null
+                    },
+                    label = { Text("6-Digit OTP Code") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage!!,
+                        color = Color(0xFFF43F5E),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = { sendCode() },
+                    enabled = !sending && isConfigured && resendCooldownSec == 0,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = when {
+                            sending -> "Sending..."
+                            resendCooldownSec > 0 -> "Resend OTP (${resendCooldownSec}s)"
+                            activeSession == null -> "Send OTP"
+                            else -> "Resend New OTP"
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = Color(0xFF94A3B8))
+                    }
+                    Button(
+                        enabled = !sending && activeSession != null && otpInput.length == OtpRules.OTP_LENGTH,
+                        onClick = {
+                            val (res, updated) = OtpRules.verify(otpInput, session, System.currentTimeMillis())
+                            session = updated
+                            when (res) {
+                                OtpVerifyResult.VALID -> onSuccess()
+                                OtpVerifyResult.INVALID -> {
+                                    val left = updated?.let { (OtpRules.MAX_ATTEMPTS - it.attempts).coerceAtLeast(0) } ?: 0
+                                    errorMessage = "Incorrect OTP code ($left attempt(s) remaining)."
+                                }
+                                OtpVerifyResult.EXPIRED -> {
+                                    errorMessage = "OTP expired. Tap 'Send OTP' to get a new code."
+                                }
+                                OtpVerifyResult.TOO_MANY_ATTEMPTS -> {
+                                    session = null
+                                    errorMessage = "Too many wrong attempts. Request a new OTP code."
+                                }
+                                OtpVerifyResult.NOT_SENT -> {
+                                    errorMessage = "Send an OTP code first."
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
+                    ) {
+                        Text("Verify & Proceed")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun EnableUninstallProtectionDialog(
+    unlockMethod: UnlockMethod = UnlockMethod.PASSWORD_AND_SENTENCE,
+    emailOtpConfig: EmailOtpConfig = EmailOtpConfig(),
+    telegramOtpConfig: TelegramOtpConfig = TelegramOtpConfig(),
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val methodSummary = when (unlockMethod) {
+        UnlockMethod.PASSWORD_AND_SENTENCE -> "your Master Password (if set) + the 40-second Commitment Challenge"
+        UnlockMethod.EMAIL_OTP -> "a 6-digit Email OTP sent to ${emailOtpConfig.maskedRecipient()}"
+        UnlockMethod.TELEGRAM_OTP -> "a 6-digit Telegram OTP sent to ${telegramOtpConfig.displayLabel()}"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Are you sure?") },
@@ -326,7 +613,7 @@ fun EnableUninstallProtectionDialog(
             Text(
                 "Turning ON Uninstall Protection activates Device Admin lock and Settings Tamper Shield.\n\n" +
                     "• SaveGaze cannot be uninstalled until you disable this protection.\n" +
-                    "• Turning OFF any protection toggle or removing custom timestamps, blocked keywords, websites, or apps will require your Master Password (if set) + the 40-second Commitment Challenge.\n" +
+                    "• Turning OFF any protection toggle, switching unlock method, or removing custom timestamps, severe-nudity blocks, keywords, websites, or apps will require $methodSummary.\n" +
                     "• In-app and ADB updates will still work normally.\n\n" +
                     "Are you sure you want to enable Uninstall Protection?"
             )

@@ -34,7 +34,8 @@ data class PersonGenderBox(
     val gender: PersonGender,
     val confidence: Float,
     val box: BoundingBox,
-    val oppositeConfidence: Float = 0f
+    val oppositeConfidence: Float = 0f,
+    val fromCroppedTile: Boolean = false
 )
 
 data class Detection(

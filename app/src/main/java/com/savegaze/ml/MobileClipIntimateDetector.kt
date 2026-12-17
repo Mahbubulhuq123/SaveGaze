@@ -24,7 +24,9 @@ data class ClipIntimateScore(
     val intimateProb: Float,
     val margin: Float,
     val maxPosSim: Float,
-    val maxNegSim: Float
+    val maxNegSim: Float,
+    val nakedCoupleSim: Float = 0f,
+    val nakedCoupleMargin: Float = -1f
 )
 
 /**
@@ -89,12 +91,17 @@ object MobileClipIntimateRules {
         }
         val total = sumPosExp + sumNegExp
         val prob = if (total > 0.0) (sumPosExp / total).toFloat() else 0f
+        // Prompt indices 3 and 5 correspond to explicit naked couple intimacy in clip_intimate_prompts.json
+        val nakedCoupleSim = if (positiveCount >= 6) max(sims[3], sims[5]) else 0f
+        val nakedCoupleMargin = if (positiveCount >= 6) (nakedCoupleSim - maxNeg) else -1f
 
         return ClipIntimateScore(
             intimateProb = prob,
             margin = maxPos - maxNeg,
             maxPosSim = maxPos,
-            maxNegSim = maxNeg
+            maxNegSim = maxNeg,
+            nakedCoupleSim = nakedCoupleSim,
+            nakedCoupleMargin = nakedCoupleMargin
         )
     }
 }

@@ -59,3 +59,8 @@ Thumbs.db
 # Local agent caches
 .agents/
 
+# Cloudflare Worker local state
+.wrangler/
+otp-worker/node_modules/
+
+

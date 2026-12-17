@@ -131,7 +131,8 @@ class GenderPersonDetector(
         /** Applies greedy NMS and suppresses conflicting lower-scoring opposite-gender boxes on the same person. */
         fun applyNms(detections: List<PersonGenderBox>, iouThreshold: Float = 0.45f): List<PersonGenderBox> {
             if (detections.isEmpty()) return emptyList()
-            val sorted = detections.sortedByDescending { it.confidence }
+            // Prefer full-frame boxes over edge-truncated portrait half-tiles so a chest-cropped tile never discards full-body context.
+            val sorted = detections.sortedByDescending { if (it.fromCroppedTile) it.confidence * 0.75f else it.confidence }
             val kept = mutableListOf<PersonGenderBox>()
             for (cand in sorted) {
                 val suppressed = kept.any { existing ->
@@ -192,7 +193,13 @@ class GenderPersonDetector(
                     if (safeH <= 32) continue
                     try {
                         val tile = Bitmap.createBitmap(bitmap, 0, yOff, bitmap.width, safeH)
-                        all.addAll(runInference(tile, yOff.toFloat(), fullW, fullH))
+                        val tileBottom = (yOff + safeH).toFloat()
+                        val tileHits = runInference(tile, yOff.toFloat(), fullW, fullH).map { pb ->
+                            val touchesCutSeam = (yOff == 0 && pb.box.y2 >= tileBottom - 16f) ||
+                                (yOff > 0 && pb.box.y1 <= yOff + 16f)
+                            if (touchesCutSeam) pb.copy(fromCroppedTile = true) else pb
+                        }
+                        all.addAll(tileHits)
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Portrait tile skipped at y=$yOff", e)

@@ -12,6 +12,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.savegaze.guard.ContentGuardRules
+import com.savegaze.guard.CredentialCrypto
+import com.savegaze.guard.EmailOtpConfig
+import com.savegaze.guard.SevereNudityRules
+import com.savegaze.guard.SevereTitleEntry
+import com.savegaze.guard.TelegramOtpConfig
+import com.savegaze.guard.UnlockMethod
 import com.savegaze.ml.GenderFilter
 import com.savegaze.service.CommunitySkipRules
 import com.savegaze.service.CustomSkipEntry
@@ -54,6 +60,13 @@ class PreferencesManager(private val context: Context) {
         val CROSS_BLOCK_LOCKOUT_ENABLED = booleanPreferencesKey("cg_cross_block_lockout_enabled")
         val BLOCK_SOCIAL_DISTRACTIONS = booleanPreferencesKey("cg_block_social_distractions")
         val MASTER_PASSWORD_HASH = stringPreferencesKey("cg_master_password_hash")
+        val UNLOCK_METHOD = stringPreferencesKey("cg_unlock_method")
+        val EMAIL_OTP_RECIPIENT = stringPreferencesKey("cg_email_otp_recipient")
+        val EMAIL_OTP_VERIFIED = booleanPreferencesKey("cg_email_otp_verified")
+        val TELEGRAM_OTP_CHAT_ID = stringPreferencesKey("cg_telegram_otp_chat_id")
+        val TELEGRAM_OTP_PARTNER_TOKEN_ENC = stringPreferencesKey("cg_telegram_otp_partner_token_enc")
+        val TELEGRAM_OTP_DISPLAY_NAME = stringPreferencesKey("cg_telegram_otp_display_name")
+        val TELEGRAM_OTP_USERNAME = stringPreferencesKey("cg_telegram_otp_username")
         val CUSTOM_KEYWORDS = stringSetPreferencesKey("cg_custom_keywords")
         val CUSTOM_WEBSITES = stringSetPreferencesKey("cg_custom_websites")
         val BLOCKED_APPS = stringSetPreferencesKey("cg_blocked_apps")
@@ -70,6 +83,8 @@ class PreferencesManager(private val context: Context) {
         val DRM_APP_POLICY = stringPreferencesKey("drm_app_policy")
         val COMMUNITY_SKIP_ENABLED = booleanPreferencesKey("community_skip_enabled")
         val CUSTOM_SKIP_TIMESTAMPS_JSON = stringPreferencesKey("custom_skip_timestamps_json")
+        val SEVERE_NUDITY_BLOCKER_ENABLED = booleanPreferencesKey("severe_nudity_blocker_enabled")
+        val BLOCKED_SEVERE_TITLES_JSON = stringPreferencesKey("blocked_severe_titles_json")
     }
 
     // ── Flow-based reactive getters ─────────────────────────────────────
@@ -161,6 +176,31 @@ class PreferencesManager(private val context: Context) {
         prefs[Keys.MASTER_PASSWORD_HASH]
     }
 
+    val unlockMethodFlow: Flow<UnlockMethod> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.UNLOCK_METHOD] ?: UnlockMethod.PASSWORD_AND_SENTENCE.name
+        try {
+            UnlockMethod.valueOf(raw)
+        } catch (_: IllegalArgumentException) {
+            UnlockMethod.PASSWORD_AND_SENTENCE
+        }
+    }
+
+    val emailOtpConfigFlow: Flow<EmailOtpConfig> = context.dataStore.data.map { prefs ->
+        EmailOtpConfig(
+            recipientEmail = prefs[Keys.EMAIL_OTP_RECIPIENT] ?: "",
+            verified = prefs[Keys.EMAIL_OTP_VERIFIED] ?: false
+        )
+    }
+
+    val telegramOtpConfigFlow: Flow<TelegramOtpConfig> = context.dataStore.data.map { prefs ->
+        TelegramOtpConfig(
+            chatId = prefs[Keys.TELEGRAM_OTP_CHAT_ID] ?: "",
+            partnerToken = CredentialCrypto.decrypt(prefs[Keys.TELEGRAM_OTP_PARTNER_TOKEN_ENC]),
+            displayName = prefs[Keys.TELEGRAM_OTP_DISPLAY_NAME] ?: "",
+            username = prefs[Keys.TELEGRAM_OTP_USERNAME] ?: ""
+        )
+    }
+
     val customKeywordsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[Keys.CUSTOM_KEYWORDS] ?: emptySet()
     }
@@ -223,6 +263,14 @@ class PreferencesManager(private val context: Context) {
         CommunitySkipRules.deserializeCustomStore(prefs[Keys.CUSTOM_SKIP_TIMESTAMPS_JSON])
     }
 
+    val severeNudityBlockerEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.SEVERE_NUDITY_BLOCKER_ENABLED] ?: true
+    }
+
+    val blockedSevereTitlesFlow: Flow<List<SevereTitleEntry>> = context.dataStore.data.map { prefs ->
+        SevereNudityRules.deserializeSevereTitles(prefs[Keys.BLOCKED_SEVERE_TITLES_JSON])
+    }
+
     val recentBlockCountFlow: Flow<Int> = context.dataStore.data.map { prefs ->
         val now = System.currentTimeMillis()
         parseTimestamps(prefs[Keys.BLOCK_TIMESTAMPS_CSV]).count {
@@ -253,6 +301,9 @@ class PreferencesManager(private val context: Context) {
     suspend fun getCrossBlockLockoutEnabled(): Boolean = crossBlockLockoutEnabledFlow.first()
     suspend fun getBlockSocialDistractions(): Boolean = blockSocialDistractionsFlow.first()
     suspend fun getMasterPasswordHash(): String? = masterPasswordHashFlow.first()
+    suspend fun getUnlockMethod(): UnlockMethod = unlockMethodFlow.first()
+    suspend fun getEmailOtpConfig(): EmailOtpConfig = emailOtpConfigFlow.first()
+    suspend fun getTelegramOtpConfig(): TelegramOtpConfig = telegramOtpConfigFlow.first()
     suspend fun getCustomKeywords(): Set<String> = customKeywordsFlow.first()
     suspend fun getCustomWebsites(): Set<String> = customWebsitesFlow.first()
     suspend fun getBlockedApps(): Set<String> = blockedAppsFlow.first()
@@ -266,6 +317,8 @@ class PreferencesManager(private val context: Context) {
     suspend fun getDrmAppPolicy(): DrmAppPolicy = drmAppPolicyFlow.first()
     suspend fun getCommunitySkipEnabled(): Boolean = communitySkipEnabledFlow.first()
     suspend fun getCustomSkipEntries(): List<CustomSkipEntry> = customSkipEntriesFlow.first()
+    suspend fun getSevereNudityBlockerEnabled(): Boolean = severeNudityBlockerEnabledFlow.first()
+    suspend fun getBlockedSevereTitles(): List<SevereTitleEntry> = blockedSevereTitlesFlow.first()
 
     // ── Suspend setters ─────────────────────────────────────────────────
 
@@ -402,11 +455,79 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun setSevereNudityBlockerEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SEVERE_NUDITY_BLOCKER_ENABLED] = enabled }
+    }
+
+    suspend fun addBlockedSevereTitle(entry: SevereTitleEntry) {
+        val cleanKey = entry.key.ifBlank { SevereNudityRules.normalizeTitleKey(entry.title) }
+        if (cleanKey.length < 3) return
+        val normalized = entry.copy(key = cleanKey, title = entry.title.trim().ifBlank { cleanKey })
+        context.dataStore.edit { prefs ->
+            val current = SevereNudityRules.deserializeSevereTitles(prefs[Keys.BLOCKED_SEVERE_TITLES_JSON])
+            val filtered = current.filterNot {
+                it.key == cleanKey || (!normalized.imdbId.isNullOrBlank() && it.imdbId.equals(normalized.imdbId, ignoreCase = true))
+            }
+            val updated = (filtered + normalized).takeLast(250)
+            prefs[Keys.BLOCKED_SEVERE_TITLES_JSON] = SevereNudityRules.serializeSevereTitles(updated)
+        }
+    }
+
+    suspend fun removeBlockedSevereTitle(key: String) {
+        context.dataStore.edit { prefs ->
+            val current = SevereNudityRules.deserializeSevereTitles(prefs[Keys.BLOCKED_SEVERE_TITLES_JSON])
+            val updated = current.filterNot { it.key == key }
+            prefs[Keys.BLOCKED_SEVERE_TITLES_JSON] = SevereNudityRules.serializeSevereTitles(updated)
+        }
+    }
+
     suspend fun setMasterPassword(plainPassword: String) {
         val hash = if (plainPassword.isEmpty()) "" else ContentGuardRules.hashPassword(plainPassword)
         context.dataStore.edit { prefs ->
             if (hash.isEmpty()) prefs.remove(Keys.MASTER_PASSWORD_HASH)
             else prefs[Keys.MASTER_PASSWORD_HASH] = hash
+        }
+    }
+
+    suspend fun setUnlockMethod(method: UnlockMethod) {
+        context.dataStore.edit { it[Keys.UNLOCK_METHOD] = method.name }
+    }
+
+    suspend fun setEmailOtpConfig(config: EmailOtpConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EMAIL_OTP_RECIPIENT] = config.recipientEmail.trim()
+            prefs[Keys.EMAIL_OTP_VERIFIED] = config.verified
+        }
+    }
+
+    suspend fun clearEmailOtpConfig() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.EMAIL_OTP_RECIPIENT)
+            prefs.remove(Keys.EMAIL_OTP_VERIFIED)
+            if (prefs[Keys.UNLOCK_METHOD] == UnlockMethod.EMAIL_OTP.name) {
+                prefs[Keys.UNLOCK_METHOD] = UnlockMethod.PASSWORD_AND_SENTENCE.name
+            }
+        }
+    }
+
+    suspend fun setTelegramOtpConfig(config: TelegramOtpConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TELEGRAM_OTP_CHAT_ID] = config.chatId.trim()
+            prefs[Keys.TELEGRAM_OTP_PARTNER_TOKEN_ENC] = CredentialCrypto.encrypt(config.partnerToken.trim())
+            prefs[Keys.TELEGRAM_OTP_DISPLAY_NAME] = config.displayName.trim()
+            prefs[Keys.TELEGRAM_OTP_USERNAME] = config.username.trim()
+        }
+    }
+
+    suspend fun clearTelegramOtpConfig() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.TELEGRAM_OTP_CHAT_ID)
+            prefs.remove(Keys.TELEGRAM_OTP_PARTNER_TOKEN_ENC)
+            prefs.remove(Keys.TELEGRAM_OTP_DISPLAY_NAME)
+            prefs.remove(Keys.TELEGRAM_OTP_USERNAME)
+            if (prefs[Keys.UNLOCK_METHOD] == UnlockMethod.TELEGRAM_OTP.name) {
+                prefs[Keys.UNLOCK_METHOD] = UnlockMethod.PASSWORD_AND_SENTENCE.name
+            }
         }
     }
 

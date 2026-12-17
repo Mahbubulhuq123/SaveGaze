@@ -89,7 +89,10 @@ import com.savegaze.data.BlurStyle
 import com.savegaze.data.PreferencesManager
 import com.savegaze.guard.BlockPChallengeDialog
 import com.savegaze.guard.DeviceAdminHelper
+import com.savegaze.guard.EmailOtpConfig
 import com.savegaze.guard.EnableUninstallProtectionDialog
+import com.savegaze.guard.TelegramOtpConfig
+import com.savegaze.guard.UnlockMethod
 import com.savegaze.ml.GenderFilter
 import com.savegaze.service.CommunitySkipRules
 import com.savegaze.service.DrmAppPolicy
@@ -166,6 +169,7 @@ fun SettingsScreen(
     val intimateActionMode by preferencesManager.intimateActionModeFlow.collectAsState(initial = IntimateActionMode.SMART_CONTEXT)
     val drmAppPolicy by preferencesManager.drmAppPolicyFlow.collectAsState(initial = DrmAppPolicy.WARN_ONLY)
     val communitySkipEnabled by preferencesManager.communitySkipEnabledFlow.collectAsState(initial = false)
+    val severeNudityBlockerEnabled by preferencesManager.severeNudityBlockerEnabledFlow.collectAsState(initial = true)
     val customSkipEntries by preferencesManager.customSkipEntriesFlow.collectAsState(initial = emptyList())
     val lifecycleOwner = LocalLifecycleOwner.current
     var isMediaSyncEnabled by remember {
@@ -185,6 +189,9 @@ fun SettingsScreen(
     }
     val tamperEnabled by preferencesManager.tamperGuardEnabledFlow.collectAsState(initial = false)
     val masterHash by preferencesManager.masterPasswordHashFlow.collectAsState(initial = null)
+    val unlockMethod by preferencesManager.unlockMethodFlow.collectAsState(initial = UnlockMethod.PASSWORD_AND_SENTENCE)
+    val emailOtpConfig by preferencesManager.emailOtpConfigFlow.collectAsState(initial = EmailOtpConfig())
+    val telegramOtpConfig by preferencesManager.telegramOtpConfigFlow.collectAsState(initial = TelegramOtpConfig())
     var pendingChallengeTitle by remember { mutableStateOf<String?>(null) }
     var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showEnableTamperConfirm by remember { mutableStateOf(false) }
@@ -192,6 +199,9 @@ fun SettingsScreen(
 
     if (showEnableTamperConfirm) {
         EnableUninstallProtectionDialog(
+            unlockMethod = unlockMethod,
+            emailOtpConfig = emailOtpConfig,
+            telegramOtpConfig = telegramOtpConfig,
             onConfirm = {
                 showEnableTamperConfirm = false
                 coroutineScope.launch {
@@ -286,6 +296,9 @@ fun SettingsScreen(
         BlockPChallengeDialog(
             actionTitle = title,
             storedPasswordHash = masterHash,
+            unlockMethod = unlockMethod,
+            emailOtpConfig = emailOtpConfig,
+            telegramOtpConfig = telegramOtpConfig,
             onSuccess = {
                 pendingChallengeTitle = null
                 val act = pendingChallengeAction
@@ -503,6 +516,43 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(checked = intimateGuardEnabled, onCheckedChange = null)
+                }
+
+                Divider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = severeNudityBlockerEnabled,
+                            onValueChange = { wantOn ->
+                                if (!wantOn) {
+                                    runGatedIfProtected("Disable Severe Nudity Movie/Series Blocker") {
+                                        coroutineScope.launch { preferencesManager.setSevereNudityBlockerEnabled(false) }
+                                    }
+                                } else {
+                                    coroutineScope.launch { preferencesManager.setSevereNudityBlockerEnabled(true) }
+                                }
+                            },
+                            role = Role.Switch
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Block Severe/Extreme Nudity Movies & Series",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Blocks Severe/Extreme nudity titles (matching Nuvio Parents Guide) across Nuvio, all apps, and all browsers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(checked = severeNudityBlockerEnabled, onCheckedChange = null)
                 }
 
                 Divider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)

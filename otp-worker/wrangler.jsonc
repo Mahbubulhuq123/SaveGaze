@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "savegaze-otp-relay",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PAIRINGS",
+      "id": "e251c833f6bb4088ae176b4df2e28d4d"
+    }
+  ],
+  "vars": {
+    "EMAIL_PROVIDER": "brevo",
+    "EMAIL_FROM": "",
+    "EMAIL_FROM_NAME": "SaveGaze"
+  }
+}

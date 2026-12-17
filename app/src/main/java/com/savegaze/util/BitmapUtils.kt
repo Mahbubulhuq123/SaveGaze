@@ -286,7 +286,7 @@ private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val minC = minOf(r, g, b)
     val chroma = maxC - minC
     // Reject neutral grays, white walls, silver furniture, and dark shadows
-    if (chroma < 12) return false
+    if (chroma < 8) return false
 
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
@@ -298,7 +298,14 @@ private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
         (cb in 74..132) &&
         (cr in 131..178)
 
-    // 2. Cool / neon / ambient lit human skin (strict chroma + non-green/non-gray guard)
+    // 2. Deep melanin / low-light skin cluster (indoor mirror / dim ambient lighting)
+    val isDeepSkin = (r in 24..75 && g in 14..55 && b in 10..45) &&
+        chroma >= 8 &&
+        (r > g && r > b && (r - g) >= 4 && (r - b) >= 8) &&
+        (cb in 78..134) &&
+        (cr in 131..176)
+
+    // 3. Cool / neon / ambient lit human skin (strict chroma + non-green/non-gray guard)
     val isCoolSkin = (r > 32 && g > 20 && b > 20) &&
         chroma >= 14 &&
         (cb in 82..156) &&
@@ -306,7 +313,7 @@ private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
         (r >= g * 0.88f) &&
         !(g > r + 8 && g > b + 8)
 
-    return isWarmSkin || isCoolSkin
+    return isWarmSkin || isDeepSkin || isCoolSkin
 }
 
 /**
@@ -415,10 +422,14 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
     val checkYStart = (minBottomY + 12f).toInt().coerceIn(0, bHeight - 1)
     if (checkYStart >= bHeight - 8) return bHeight.toFloat()
 
-    val sampleLeft = (anchorBox.centerX - maxOf(anchorBox.width * 0.8f, 40f)).toInt().coerceIn(0, bWidth - 1)
-    val sampleRight = (anchorBox.centerX + maxOf(anchorBox.width * 0.8f, 40f)).toInt().coerceIn(0, bWidth - 1)
+    val halfSpan = maxOf(anchorBox.width * 0.8f, bWidth * 0.30f, 40f)
+    val sampleLeft = (anchorBox.centerX - halfSpan).toInt().coerceIn(0, bWidth - 1)
+    val sampleRight = (anchorBox.centerX + halfSpan).toInt().coerceIn(0, bWidth - 1)
     if (sampleRight <= sampleLeft) return bHeight.toFloat()
-    val step = maxOf(1, (sampleRight - sampleLeft) / 8)
+    val step = maxOf(1, (sampleRight - sampleLeft) / 10)
+
+    var consecutiveUiRows = 0
+    var firstBandY = -1
 
     for (y in checkYStart until bHeight - 4 step 3) {
         var uiBgCount = 0
@@ -437,6 +448,8 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
             if (g < minG) minG = g; if (g > maxG) maxG = g
             if (b < minB) minB = b; if (b > maxB) maxB = b
 
+            // Pure black letterbox bars (Instagram / gallery / fullscreen video viewer)
+            val isPureBlackBar = (r <= 12 && g <= 12 && b <= 12)
             // Web dark mode page background / card footer (#181818 to #343434)
             val isDarkUi = (r in 20..52 && g in 20..52 && b in 20..56 && kotlin.math.abs(r - g) <= 5 && kotlin.math.abs(g - b) <= 5)
             // Web light mode page background (#f5f5f5 to #ffffff)
@@ -444,7 +457,7 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
             // Blue action buttons ("Visit")
             val isActionBtn = (b > 190 && b > r + 38 && b > g + 20)
 
-            if (isDarkUi || isLightUi) {
+            if (isPureBlackBar || isDarkUi || isLightUi) {
                 uiBgCount++
             }
             if (isActionBtn) {
@@ -455,10 +468,247 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
         }
 
         val isUniformRow = (maxR - minR <= 8) && (maxG - minG <= 8) && (maxB - minB <= 8)
-        if (total > 0 && ((isUniformRow && uiBgCount.toFloat() / total >= 0.80f) || actionBtnCount.toFloat() / total >= 0.80f)) {
-            return y.toFloat()
+        val matchesBoundary = total > 0 && ((isUniformRow && uiBgCount.toFloat() / total >= 0.80f) || actionBtnCount.toFloat() / total >= 0.80f)
+        if (matchesBoundary) {
+            if (consecutiveUiRows == 0) firstBandY = y
+            consecutiveUiRows++
+            if (consecutiveUiRows >= 3) {
+                return firstBandY.toFloat()
+            }
+        } else {
+            consecutiveUiRows = 0
+            firstBandY = -1
         }
     }
     return bHeight.toFloat()
+}
+
+data class LegExtent(
+    val left: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+/**
+ * Scans downward below [torsoBox] in horizontal bands for contiguous exposed leg/thigh/knee/foot skin.
+ * Widens horizontally to catch seated or diagonally extended legs while stopping after 2 non-skin bands.
+ */
+fun Bitmap.findExposedLegExtent(torsoBox: BoundingBox, maxBottomY: Float): LegExtent? {
+    val bWidth = this.width
+    val bHeight = this.height
+    val startY = torsoBox.y2.toInt().coerceIn(0, bHeight - 1)
+    val endY = maxBottomY.toInt().coerceIn(startY, bHeight)
+    if (endY - startY < 16) return null
+
+    val scanLeft = (torsoBox.x1 - torsoBox.width * 0.30f).toInt().coerceIn(0, bWidth - 1)
+    val scanRight = (torsoBox.x2 + torsoBox.width * 0.35f).toInt().coerceIn(scanLeft + 1, bWidth)
+    val scanW = scanRight - scanLeft
+    if (scanW < 8) return null
+
+    val bandH = 24
+    val stepX = maxOf(1, scanW / 24)
+    val stepY = 4
+
+    var minSkinX = Int.MAX_VALUE
+    var maxSkinX = Int.MIN_VALUE
+    var maxSkinY = -1
+    var foundAny = false
+    var consecutiveMisses = 0
+
+    var y = startY
+    while (y < endY) {
+        val bandEnd = min(y + bandH, endY)
+        var skinCount = 0
+        var total = 0
+        var bandMinX = Int.MAX_VALUE
+        var bandMaxX = Int.MIN_VALUE
+
+        var py = y
+        while (py < bandEnd) {
+            var px = scanLeft
+            while (px < scanRight) {
+                val pixel = this.getPixel(px, py)
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                if (isHumanSkinPixel(r, g, b)) {
+                    skinCount++
+                    if (px < bandMinX) bandMinX = px
+                    if (px > bandMaxX) bandMaxX = px
+                }
+                total++
+                px += stepX
+            }
+            py += stepY
+        }
+
+        val frac = if (total > 0) skinCount.toFloat() / total.toFloat() else 0f
+        if (skinCount >= 3 && frac >= 0.05f) {
+            foundAny = true
+            consecutiveMisses = 0
+            if (bandMinX < minSkinX) minSkinX = bandMinX
+            if (bandMaxX > maxSkinX) maxSkinX = bandMaxX
+            maxSkinY = bandEnd
+        } else {
+            consecutiveMisses++
+            if (consecutiveMisses >= 2) break
+        }
+        y += bandH
+    }
+
+    if (!foundAny || maxSkinY <= startY) return null
+    return LegExtent(
+        left = minSkinX.toFloat().coerceAtLeast(0f),
+        right = maxSkinX.toFloat().coerceAtMost(bWidth.toFloat()),
+        bottom = maxSkinY.toFloat().coerceAtMost(bHeight.toFloat())
+    )
+}
+
+/**
+ * Pure JVM-testable synthetic / animation / CGI classifier metrics.
+ */
+object SyntheticImageRules {
+    fun isLikelySynthetic(
+        insideFlatRatio: Float,
+        insideUniqueColors: Int,
+        outerZeroDiffRatio: Float,
+        outerDominantBgRatio: Float
+    ): Boolean {
+        // 1. Flat 2D cartoons, vector graphics, icons, anime cel-shading
+        if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true
+        // 2. 3D CGI / workout mannequins / rendered studio graphics on noiseless synthetic backdrop
+        if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true
+        return false
+    }
+}
+
+/**
+ * Fast (<2ms) pixel-level discriminator distinguishing 2D cartoons/vector art and noiseless 3D CGI
+ * workout/app animations from real camera photographs of humans.
+ */
+fun Bitmap.isLikelySyntheticOrAnimation(box: BoundingBox): Boolean {
+    val bWidth = this.width
+    val bHeight = this.height
+    if (bWidth < 32 || bHeight < 32) return false
+
+    val ix1 = box.x1.toInt().coerceIn(0, bWidth - 2)
+    val iy1 = box.y1.toInt().coerceIn(0, bHeight - 2)
+    val ix2 = box.x2.toInt().coerceIn(ix1 + 2, bWidth)
+    val iy2 = box.y2.toInt().coerceIn(iy1 + 2, bHeight)
+    val iw = ix2 - ix1
+    val ih = iy2 - iy1
+    if (iw < 12 || ih < 12) return false
+
+    val stepX = maxOf(1, iw / 16)
+    val stepY = maxOf(1, ih / 16)
+    var flatPairs = 0
+    var totalPairs = 0
+    val quantizedColors = HashSet<Int>(64)
+
+    var y = iy1
+    while (y < iy2 - 1) {
+        var x = ix1
+        while (x < ix2 - 1) {
+            val p = this.getPixel(x, y)
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            if (maxOf(r, g, b) > 5) {
+                quantizedColors.add(((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4))
+                val pr = this.getPixel(x + 1, y)
+                val rr = (pr shr 16) and 0xFF
+                val gr = (pr shr 8) and 0xFF
+                val br = pr and 0xFF
+                if (maxOf(rr, gr, br) > 5) {
+                    val diffH = kotlin.math.abs(r - rr) + kotlin.math.abs(g - gr) + kotlin.math.abs(b - br)
+                    if (diffH <= 2) flatPairs++
+                    totalPairs++
+                }
+                val pb = this.getPixel(x, y + 1)
+                val rb = (pb shr 16) and 0xFF
+                val gb = (pb shr 8) and 0xFF
+                val bb = pb and 0xFF
+                if (maxOf(rb, gb, bb) > 5) {
+                    val diffV = kotlin.math.abs(r - rb) + kotlin.math.abs(g - gb) + kotlin.math.abs(b - bb)
+                    if (diffV <= 2) flatPairs++
+                    totalPairs++
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+
+    val insideFlatRatio = if (totalPairs > 0) flatPairs.toFloat() / totalPairs.toFloat() else 0f
+    val uniqueColors = quantizedColors.size
+
+    // Sample 1.35x expanded outer region around the candidate box for rendered studio backdrop
+    val padX = (iw * 0.35f).toInt().coerceAtLeast(16)
+    val padY = (ih * 0.25f).toInt().coerceAtLeast(16)
+    val ox1 = (ix1 - padX).coerceIn(0, bWidth - 2)
+    val oy1 = (iy1 - padY).coerceIn(0, bHeight - 2)
+    val ox2 = (ix2 + padX).coerceIn(ox1 + 2, bWidth)
+    val oy2 = (iy2 + padY).coerceIn(oy1 + 2, bHeight)
+
+    // Estimate dominant border background color from 4 corners of outer box
+    val cornerPixels = intArrayOf(
+        this.getPixel(ox1, oy1),
+        this.getPixel(ox2 - 1, oy1),
+        this.getPixel(ox1, oy2 - 1),
+        this.getPixel(ox2 - 1, oy2 - 1)
+    )
+    val validCorners = cornerPixels.filter { p ->
+        maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF) > 5
+    }
+    val refPixel = validCorners.firstOrNull() ?: cornerPixels[0]
+    val refR = (refPixel shr 16) and 0xFF
+    val refG = (refPixel shr 8) and 0xFF
+    val refB = refPixel and 0xFF
+
+    val oStepX = maxOf(1, (ox2 - ox1) / 22)
+    val oStepY = maxOf(1, (oy2 - oy1) / 22)
+    var zeroDiffCount = 0
+    var zeroDiffTotal = 0
+    var domBgCount = 0
+    var domBgTotal = 0
+
+    var oy = oy1
+    while (oy < oy2) {
+        var ox = ox1
+        while (ox < ox2 - 1) {
+            val p = this.getPixel(ox, oy)
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            if (maxOf(r, g, b) > 5) {
+                domBgTotal++
+                if (kotlin.math.abs(r - refR) <= 10 && kotlin.math.abs(g - refG) <= 10 && kotlin.math.abs(b - refB) <= 10) {
+                    domBgCount++
+                }
+                val p2 = this.getPixel(ox + 1, oy)
+                val r2 = (p2 shr 16) and 0xFF
+                val g2 = (p2 shr 8) and 0xFF
+                val b2 = p2 and 0xFF
+                if (maxOf(r2, g2, b2) > 5) {
+                    zeroDiffTotal++
+                    if (r == r2 && g == g2 && b == b2) {
+                        zeroDiffCount++
+                    }
+                }
+            }
+            ox += oStepX
+        }
+        oy += oStepY
+    }
+
+    val outerZeroDiffRatio = if (zeroDiffTotal > 0) zeroDiffCount.toFloat() / zeroDiffTotal.toFloat() else 0f
+    val outerDominantBgRatio = if (domBgTotal > 0) domBgCount.toFloat() / domBgTotal.toFloat() else 0f
+
+    return SyntheticImageRules.isLikelySynthetic(
+        insideFlatRatio = insideFlatRatio,
+        insideUniqueColors = uniqueColors,
+        outerZeroDiffRatio = outerZeroDiffRatio,
+        outerDominantBgRatio = outerDominantBgRatio
+    )
 }
 
