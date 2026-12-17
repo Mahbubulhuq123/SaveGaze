@@ -55,13 +55,14 @@ jobs:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            KS_PATH="$RUNNER_TEMP/savegaze-debug.keystore"
             mkdir -p "$HOME/.android"
-            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/debug.keystore"
-            if [ -n "${ANDROID_USER_HOME:-}" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ]; then
-              mkdir -p "$ANDROID_USER_HOME"
-              cp "$HOME/.android/debug.keystore" "$ANDROID_USER_HOME/debug.keystore"
-            fi
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep "SHA256:"
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+            cp "$KS_PATH" "$HOME/.android/debug.keystore"
+            EXPECTED_SHA=$(keytool -list -v -keystore "$KS_PATH" -storepass android -alias androiddebugkey | grep "SHA256:" | head -n 1 | awk '{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            echo "Keystore SHA-256: $EXPECTED_SHA"
+            echo "SAVEGAZE_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "EXPECTED_CERT_SHA256=$EXPECTED_SHA" >> "$GITHUB_ENV"
             echo "HAS_SIGNING_KEYSTORE=true" >> "$GITHUB_ENV"
           fi
 
@@ -70,6 +71,22 @@ jobs:
 
       - name: Build release APKs (all ABIs + universal)
         run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify APK signing certificate matches keystore
+        if: env.HAS_SIGNING_KEYSTORE == 'true'
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "apksigner not found in ANDROID_HOME"
+            exit 1
+          fi
+          ACTUAL_SHA=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/SaveGaze-arm64-v8a.apk | grep -i "SHA-256 digest:" | head -n 1 | awk '{print $NF}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "Expected SHA-256: $EXPECTED_CERT_SHA256"
+          echo "Actual   SHA-256: $ACTUAL_SHA"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "ERROR: APK signing certificate mismatch!"
+            exit 1
+          fi
 
       - name: Upload workflow APK artifacts
         uses: actions/upload-artifact@v4

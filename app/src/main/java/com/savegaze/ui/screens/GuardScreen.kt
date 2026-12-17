@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -325,12 +326,29 @@ fun GuardScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, pendingPairCode, pendingTelegramDraft, checkingTelegramPair) {
+    val latestPendingPairCode by rememberUpdatedState(pendingPairCode)
+    val latestPendingTelegramDraft by rememberUpdatedState(pendingTelegramDraft)
+    val latestCheckingTelegramPair by rememberUpdatedState(checkingTelegramPair)
+    val latestCheckTelegramConnected by rememberUpdatedState(::checkTelegramConnected)
+    var awaitingReturnFromTelegram by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (pendingPairCode != null && pendingTelegramDraft == null && !checkingTelegramPair) {
-                    checkTelegramConnected()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (latestPendingPairCode != null && latestPendingTelegramDraft == null) {
+                        awaitingReturnFromTelegram = true
+                    }
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (awaitingReturnFromTelegram) {
+                        awaitingReturnFromTelegram = false
+                        if (latestPendingPairCode != null && latestPendingTelegramDraft == null && !latestCheckingTelegramPair) {
+                            latestCheckTelegramConnected()
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -983,11 +1001,18 @@ fun GuardScreen(
                             pendingTelegramDraft = null
                             telegramSetupSession = null
                             telegramSetupCodeInput = ""
-                            telegramSetupStatus = "Tap Start in Telegram (@${pair.botUsername}), then return here."
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pair.inviteUrl))
-                                context.startActivity(intent)
-                            } catch (_: Exception) {
+                            telegramSetupStatus = "Tap Start in Telegram (@${pair.botUsername}) or send ${pair.pairCode}, then return here."
+                            val directUri = Uri.parse("tg://resolve?domain=${pair.botUsername}&start=${pair.pairCode}")
+                            val opened = runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, directUri))
+                                true
+                            }.getOrElse {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pair.inviteUrl)))
+                                    true
+                                }.getOrDefault(false)
+                            }
+                            if (!opened) {
                                 clipboard.setText(AnnotatedString(pair.inviteUrl))
                                 Toast.makeText(
                                     context,

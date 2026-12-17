@@ -125,7 +125,7 @@ test('Telegram full pairing lifecycle and OTP send with signed partnerToken', as
     );
     assert.equal(rHook.status, 200);
     assert.equal(sentMessages.length, 1);
-    assert.match(sentMessages[0].text, /Connected to SaveGaze!/);
+    assert.match(sentMessages[0].text, /Connected to SaveGaze/);
 
     // 4. pair-status now returns paired: true + signed partnerToken
     const rPaired = await worker.fetch(req(`/v1/telegram/pair-status?code=${startData.pairCode}`), env);
@@ -256,6 +256,55 @@ test('POST /v1/otp/send Email validates inputs, sends via Brevo & Resend, and en
     const lastCall = emailCalls[emailCalls.length - 1];
     assert.equal(lastCall.url, 'https://api.resend.com/emails');
     assert.equal(lastCall.body.from, 'SaveGaze <onboarding@resend.dev>');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Telegram webhook replies with guidance on bare /start and accepts plain pair code', async () => {
+  const env = makeEnv();
+  const sentMessages = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/sendMessage')) {
+      sentMessages.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 2 } }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  try {
+    const rStart = await worker.fetch(req('/v1/telegram/pair-start', { method: 'POST' }), env);
+    const { pairCode } = await rStart.json();
+
+    // Bare /start sends guidance message
+    const rBare = await worker.fetch(
+      req('/v1/telegram/webhook', {
+        method: 'POST',
+        headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+        body: { message: { text: '/start', chat: { id: 555666777, first_name: 'Sam' } } }
+      }),
+      env
+    );
+    assert.equal(rBare.status, 200);
+    assert.equal(sentMessages.length, 1);
+    assert.match(sentMessages[0].text, /pairing code/i);
+
+    // Replying with plain code pairs cleanly
+    const rPlain = await worker.fetch(
+      req('/v1/telegram/webhook', {
+        method: 'POST',
+        headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+        body: { message: { text: pairCode.toLowerCase(), chat: { id: 555666777, first_name: 'Sam' } } }
+      }),
+      env
+    );
+    assert.equal(rPlain.status, 200);
+    assert.equal(sentMessages.length, 2);
+    assert.match(sentMessages[1].text, /Connected to SaveGaze/);
+
+    const rPaired = await worker.fetch(req(`/v1/telegram/pair-status?code=${pairCode}`), env);
+    assert.equal((await rPaired.json()).paired, true);
   } finally {
     globalThis.fetch = origFetch;
   }

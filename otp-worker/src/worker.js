@@ -284,9 +284,11 @@ export default {
         const msg = update && (update.message || update.edited_message);
         const text = String(msg && msg.text ? msg.text : '').trim();
         const chat = msg && msg.chat;
-        const match = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{8,20})$/);
-        if (match && chat && chat.id && env.PAIRINGS) {
-          const code = match[1].toUpperCase();
+        const startMatch = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9]{8,20})$/);
+        const bareCodeMatch = !startMatch && text.match(/^([A-Za-z0-9]{8,20})$/);
+        const matchedCode = startMatch ? startMatch[1] : (bareCodeMatch ? bareCodeMatch[1] : null);
+        if (matchedCode && chat && chat.id && env.PAIRINGS) {
+          const code = matchedCode.toUpperCase();
           const existing = await env.PAIRINGS.get(`pair:${code}`);
           if (existing) {
             const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim() || chat.username || 'Telegram User';
@@ -302,9 +304,15 @@ export default {
             await sendTelegram(
               env,
               chat.id,
-              'Connected to SaveGaze!\nGo back to SaveGaze and tap "Check Connected" to receive your 6-digit verification code.'
+              'Connected to SaveGaze. Return to SaveGaze to enter your 6-digit code.'
             ).catch(() => {});
           }
+        } else if (/^\/start(?:@\w+)?$/.test(text) && chat && chat.id) {
+          await sendTelegram(
+            env,
+            chat.id,
+            'Open SaveGaze -> Guard -> Connect Telegram and tap Start from that link, or reply here with the pairing code shown in SaveGaze.'
+          ).catch(() => {});
         }
         return jsonResp(200, { ok: true });
       }
