@@ -1,8 +1,8 @@
 {
-  "versionCode": 50100,
-  "versionName": "5.1",
-  "publishedAt": "2026-12-17T17:43:34Z",
-  "releaseNotes": "• Security: Changing or removing a verified email now requires entering a 6-digit code sent to the current verified email first.\n• Defaults & Lock: Added a None option to Gender filter, defaulted all protection toggles and Uninstall lock to off for new installs, and required the active unlock method to change a selected gender while Uninstall lock is on.\n• UI & Copy: Redesigned the app with a matte graphite/paper palette, consistent hairline cards, and plain labels across Home, Guard, Settings, unlock dialogs, update dialogs, and overlays.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.1/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110421854
+  "versionCode": 50200,
+  "versionName": "5.2",
+  "publishedAt": "2026-12-17T18:17:59Z",
+  "releaseNotes": "• Fix: Matched release APK signing certificate so in-app updates install cleanly over v5.0 without 'App not installed'.\n• Fix: Stopped Guard screen vertical jitter after returning from Telegram (removed infinite ON_RESUME re-trigger loop) and added direct tg:// link + direct pairing-code support in @SaveGaze_Bot.\n• Security & UI: Includes all v5.1 updates — current-email OTP gate on email changes, Gender filter None + all settings off by default, Uninstall lock on gender changes, and matte UI cleanup.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.2/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110422602
 }
