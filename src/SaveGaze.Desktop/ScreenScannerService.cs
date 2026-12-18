@@ -73,6 +73,10 @@ public sealed class ScreenScannerService : IDisposable
     private long _lastAudioScoredMs;
     private AudioIntimateResult _lastAudioResult = new(0f, "", 0f, false);
     private string _lastForegroundProc = "";
+    private string _lastForegroundTitle = "";
+    private int _scanGeneration;
+    private bool _settledTilePassDone;
+    private volatile bool _staticCleanConfirmed;
 
     private SceneSafetyScores? _lastSceneSafety;
     private ClipIntimateScore? _lastClipScore;
@@ -100,13 +104,7 @@ public sealed class ScreenScannerService : IDisposable
     private volatile bool _hasTimestampMatchActive;
     private volatile bool _lastBrowserHasActiveMedia;
 
-    private sealed class TrackedBox
-    {
-        public BoundingBox Box { get; set; }
-        public long LastSeenMs { get; set; }
-        public BoundingBox? AssociatedFace { get; set; }
-    }
-    private readonly List<TrackedBox> _trackedBoxes = [];
+    private readonly List<TrackedBoxState> _trackedBoxes = [];
 
     public ProtectionHealthSnapshot Health { get; private set; } = new();
     public event Action<ProtectionHealthSnapshot>? HealthUpdated;
@@ -159,6 +157,9 @@ public sealed class ScreenScannerService : IDisposable
 
         if (!cfg.ProtectionEnabled)
         {
+            Interlocked.Increment(ref _scanGeneration);
+            _settledTilePassDone = false;
+            _staticCleanConfirmed = false;
             _trackedBoxes.Clear();
             _activeBlurBoxes = [];
             _lastSignature = null;
@@ -238,6 +239,9 @@ public sealed class ScreenScannerService : IDisposable
 
     private void ResetPostActionWindows()
     {
+        Interlocked.Increment(ref _scanGeneration);
+        _settledTilePassDone = false;
+        _staticCleanConfirmed = false;
         _audioMonitor.ResetWindow();
         lock (_evalLock)
         {
@@ -297,7 +301,14 @@ public sealed class ScreenScannerService : IDisposable
                 }
 
                 var (hwnd, fgProc, fgTitle, isFullscreen) = ContextExitController.CaptureForegroundWindowInfo();
-                if (!string.IsNullOrEmpty(fgProc) && fgProc != _lastForegroundProc)
+                bool procChanged = !string.IsNullOrEmpty(fgProc) && !string.Equals(fgProc, _lastForegroundProc, StringComparison.OrdinalIgnoreCase);
+                bool titleChanged = !procChanged &&
+                    !string.IsNullOrEmpty(_lastForegroundTitle) &&
+                    !string.IsNullOrEmpty(fgTitle) &&
+                    !string.Equals(fgTitle, _lastForegroundTitle, StringComparison.Ordinal) &&
+                    IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen) != MediaAppContext.MovieSeriesPlayer;
+
+                if (procChanged)
                 {
                     if (!string.IsNullOrEmpty(_lastForegroundProc))
                     {
@@ -306,12 +317,32 @@ public sealed class ScreenScannerService : IDisposable
                         _overlay.ClearBlurRegions();
                     }
                     _lastForegroundProc = fgProc;
+                    _lastForegroundTitle = fgTitle;
+                }
+                else if (titleChanged)
+                {
+                    // Intra-app tab/page/dialog switch: increment scanGeneration & clear stale blurs immediately
+                    Interlocked.Increment(ref _scanGeneration);
+                    _settledTilePassDone = false;
+                    _staticCleanConfirmed = false;
+                    _trackedBoxes.Clear();
+                    _activeBlurBoxes = [];
+                    _lastSignature = null;
+                    _overlay.ClearBlurRegions();
+                    _lastForegroundTitle = fgTitle;
+                }
+                else if (!string.IsNullOrEmpty(fgTitle))
+                {
+                    _lastForegroundTitle = fgTitle;
                 }
 
                 if (IsSelfOrIgnoredProcess(fgProc) || _exitController.IsActionInProgress)
                 {
                     if (_activeBlurBoxes.Count > 0 && !_exitController.IsActionInProgress)
                     {
+                        Interlocked.Increment(ref _scanGeneration);
+                        _settledTilePassDone = false;
+                        _staticCleanConfirmed = false;
                         _trackedBoxes.Clear();
                         _activeBlurBoxes = [];
                         _overlay.ClearBlurRegions();
@@ -444,6 +475,7 @@ public sealed class ScreenScannerService : IDisposable
 
     private async Task PerformScanPassAsync(AppConfig cfg, IntPtr hwnd, string fgProc, string fgTitle, bool isFullscreen, bool hasActiveBrowserMedia = false)
     {
+        int myScanGen = Volatile.Read(ref _scanGeneration);
         var vs = SystemInformation.VirtualScreen;
         if (vs.Width <= 0 || vs.Height <= 0) return;
 
@@ -463,16 +495,20 @@ public sealed class ScreenScannerService : IDisposable
             .ToList();
 
         int[] sig = ComputeScreenSignature(sampler, localExcluded);
-        var (isStatic, isSceneCut) = AnalyzeScreenChange(_lastSignature, sig);
+        var screenChange = BlurTrackerRules.AnalyzeScreenChange(_lastSignature, sig);
+        bool isStatic = screenChange.IsStatic;
+        bool isSceneCut = screenChange.IsSceneCut;
         var activeContext = IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen, hasActiveBrowserMedia);
         bool isActiveVideoPlayback = activeContext == MediaAppContext.MovieSeriesPlayer;
         _lastScreenIsStatic = isStatic;
         if (!isStatic || isSceneCut)
         {
             _staticClipEvaluated = false;
+            _settledTilePassDone = false;
+            _staticCleanConfirmed = false;
         }
 
-        if (isStatic && !isActiveVideoPlayback && (now - _lastFullInferenceMs < 2500))
+        if (isStatic && _staticCleanConfirmed && !isActiveVideoPlayback && (now - _lastFullInferenceMs < 2500))
         {
             PublishHealth(_activeBlurBoxes.Count);
             return;
@@ -505,14 +541,18 @@ public sealed class ScreenScannerService : IDisposable
         bool verifyingPostSkip = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
             now - _exitController.LastActionMs <= 7500;
         int tileCadence = Environment.ProcessorCount <= 4 ? 5 : 3;
-        bool runTiles = !verifyingPostSkip && (isSceneCut || (_changedFrameCounter++ % tileCadence == 0));
+        bool needSettledTilePass = isStatic && !_settledTilePassDone;
+        bool runTiles = !verifyingPostSkip && (isSceneCut || needSettledTilePass || (_changedFrameCounter++ % tileCadence == 0));
         bool recentAudioActive = (now - _lastAudioScoredMs < 2000) && _lastAudioResult.Score >= 0.25f;
-        bool runSceneClassifier = cfg.IntimateGuardEnabled &&
-            (!isStatic || isActiveVideoPlayback || _activeBlurBoxes.Count > 0 || recentAudioActive);
+        bool canEvaluateIntimate = IntimateExitRules.ShouldEvaluateDesktopIntimateExit(
+            fgProc, activeContext, isFullscreen, hasActiveBrowserMedia);
+        bool runSceneClassifier = cfg.IntimateGuardEnabled && canEvaluateIntimate &&
+            (!isStatic || isActiveVideoPlayback || recentAudioActive);
 
         bool isSocialFeedBrowse = IntimateExitRules.IsSocialFeedBrowse(fgProc, fgTitle, null, isFullscreen);
         var cropArea = fgLocalBounds ?? new Rectangle(0, 0, bmp.Width, bmp.Height);
         if (cfg.IntimateGuardEnabled &&
+            canEvaluateIntimate &&
             _clipDetector != null &&
             !IsSelfOrIgnoredProcess(fgProc) &&
             !_exitController.IsActionInProgress &&
@@ -585,6 +625,26 @@ public sealed class ScreenScannerService : IDisposable
         var detections = nudeTask.Result;
         var personBoxes = genderTask.Result;
         var sceneSafety = sceneTask.Result;
+
+        // Collage zoom-crop re-scan for small multi-portrait cards (SaveGaze v5.7 / v5.11)
+        if (runTiles && cfg.GenderFilter != GenderFilter.None && personBoxes.Count > 0 &&
+            Volatile.Read(ref _scanGeneration) == myScanGen)
+        {
+            var zoomRegions = BlurTrackerRules.SelectCollageZoomRegions(
+                personBoxes, detections, cfg.GenderFilter, bmp.Width, bmp.Height);
+            if (zoomRegions.Count > 0)
+            {
+                detections = _nudeDetector.DetectInRegions(
+                    bmp, sampler, zoomRegions, detections, minCoveredConfidence: 0.39f);
+            }
+        }
+
+        // Abort stale in-flight scan results if window/tab/generation changed mid-inference
+        if (Volatile.Read(ref _scanGeneration) != myScanGen)
+        {
+            return;
+        }
+
         if (sceneSafety != null && sceneSafety.Nsfw >= 0.25f)
         {
             DiagLog.Write($"SwiftFormer nsfw={sceneSafety.Nsfw:F3} nsfl={sceneSafety.Nsfl:F3} proc={fgProc}");
@@ -601,9 +661,35 @@ public sealed class ScreenScannerService : IDisposable
         var filtered = NudeNetFilterEngine.FilterDetectionsPure(
             detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler);
 
+        // Pre-filter 2D/3D CGI synthetic bodies before intimate-scene evaluation (SaveGaze v5.4 / v5.6)
+        bool hasConfidentRealFace = detections.Any(d => d.Label.IsFace() && d.Confidence >= 0.45f);
+        var realDetections = new List<Detection>(detections.Count);
+        int nonFaceTotal = 0;
+        int syntheticBodyCount = 0;
+        foreach (var d in detections)
+        {
+            if (d.Label.IsFace())
+            {
+                realDetections.Add(d);
+            }
+            else
+            {
+                nonFaceTotal++;
+                if (sampler.IsLikelySyntheticOrAnimation(d.Box, hasConfidentRealFace))
+                {
+                    syntheticBodyCount++;
+                }
+                else
+                {
+                    realDetections.Add(d);
+                }
+            }
+        }
+        bool onlySyntheticBodies = !hasConfidentRealFace && nonFaceTotal > 0 && syntheticBodyCount == nonFaceTotal;
+
         lock (_evalLock)
         {
-            _lastDetections = detections;
+            _lastDetections = realDetections;
             _lastPersonBoxes = personBoxes;
             _lastFocusBoxes = filtered.Faces.Count > 0
                 ? filtered.Faces.Select(f => f.Box).ToList()
@@ -611,6 +697,11 @@ public sealed class ScreenScannerService : IDisposable
             _lastFrameW = bmp.Width;
             _lastFrameH = bmp.Height;
             if (sceneSafety != null) _lastSceneSafety = sceneSafety;
+        }
+
+        if (Volatile.Read(ref _scanGeneration) != myScanGen)
+        {
+            return;
         }
 
         // Offset local bitmap boxes back into virtual-screen coordinates
@@ -633,6 +724,10 @@ public sealed class ScreenScannerService : IDisposable
             GenderFilter.MaleOnly => filtered.Faces.Where(f => f.Label.IsFemale() == false).ToList(),
             _ => filtered.Faces.ToList()
         };
+        var screenMatchingPersons = personBoxes
+            .Where(pb => BlurTrackerRules.MatchesTrackingFilter(pb, cfg.GenderFilter))
+            .Select(pb => pb with { Box = new BoundingBox(pb.Box.X1 + vs.Left, pb.Box.Y1 + vs.Top, pb.Box.X2 + vs.Left, pb.Box.Y2 + vs.Top) })
+            .ToList();
 
         var screenOppositeFaces = oppositeFaces
             .Select(f => f with { Box = new BoundingBox(f.Box.X1 + vs.Left, f.Box.Y1 + vs.Top, f.Box.X2 + vs.Left, f.Box.Y2 + vs.Top) })
@@ -641,9 +736,29 @@ public sealed class ScreenScannerService : IDisposable
             .Select(f => f with { Box = new BoundingBox(f.Box.X1 + vs.Left, f.Box.Y1 + vs.Top, f.Box.X2 + vs.Left, f.Box.Y2 + vs.Top) })
             .ToList();
 
-        var boxesToApply = UpdateTrackedBoxes(
-            screenCandidateBoxes, screenMatchingFaces, screenOppositeFaces,
-            vs, now, isStatic, isSceneCut, cfg.BlurFaces);
+        var boxesToApply = BlurTrackerRules.UpdateTrackedBoxes(
+            _trackedBoxes,
+            screenCandidateBoxes,
+            screenMatchingFaces,
+            screenOppositeFaces,
+            screenMatchingPersons,
+            vs.Left, vs.Top, vs.Right, vs.Bottom,
+            now,
+            isStatic,
+            isSceneCut,
+            didScroll: false,
+            isCleanCapture: _overlay.IsCleanCapture);
+
+        if (Volatile.Read(ref _scanGeneration) != myScanGen)
+        {
+            return;
+        }
+
+        if (isStatic && runTiles)
+        {
+            _settledTilePassDone = true;
+            _staticCleanConfirmed = boxesToApply.Count == 0;
+        }
 
         if (boxesToApply.Count > 0)
         {
@@ -658,7 +773,12 @@ public sealed class ScreenScannerService : IDisposable
             _overlay.ClearBlurRegions();
         }
 
-        if (cfg.IntimateGuardEnabled && !IsSelfOrIgnoredProcess(fgProc) && !_exitController.IsActionInProgress)
+        if (onlySyntheticBodies)
+        {
+            lock (_evalLock) _consecutiveIntimateHits = 0;
+        }
+        else if (cfg.IntimateGuardEnabled && canEvaluateIntimate &&
+                 !IsSelfOrIgnoredProcess(fgProc) && !_exitController.IsActionInProgress)
         {
             EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, activeContext == MediaAppContext.ReelsShort, bmp.Width, bmp.Height, sceneSafety);
         }
@@ -759,164 +879,6 @@ public sealed class ScreenScannerService : IDisposable
         }
     }
 
-    private List<BoundingBox> UpdateTrackedBoxes(
-        List<BoundingBox> candidates,
-        List<Detection> matchingFaces,
-        List<Detection> oppositeFaces,
-        Rectangle vs,
-        long now,
-        bool isStaticScreen,
-        bool isSceneCut,
-        bool blurFaces)
-    {
-        var confidentOpposite = oppositeFaces.Where(f => f.Confidence >= 0.55f).ToList();
-        if (confidentOpposite.Count > 0)
-        {
-            _trackedBoxes.RemoveAll(tracked => confidentOpposite.Any(opp =>
-            {
-                bool touchesFace = tracked.Box.Iou(opp.Box) > 0.08f;
-                float bodyTop = opp.Box.Y1;
-                float bodyBottom = opp.Box.Y2 + opp.Box.Height * 5.0f;
-                float colLeft = opp.Box.CenterX - opp.Box.Width;
-                float colRight = opp.Box.CenterX + opp.Box.Width;
-                bool underOpp = tracked.Box.CenterY >= bodyTop && tracked.Box.CenterY <= bodyBottom &&
-                    tracked.Box.CenterX >= colLeft && tracked.Box.CenterX <= colRight;
-                bool closerSame = matchingFaces.Any(mf =>
-                    MathF.Sqrt(MathF.Pow(mf.Box.CenterX - tracked.Box.CenterX, 2f) + MathF.Pow(Math.Max(0f, mf.Box.Y2 - tracked.Box.Y1), 2f)) <
-                    MathF.Sqrt(MathF.Pow(opp.Box.CenterX - tracked.Box.CenterX, 2f) + MathF.Pow(Math.Max(0f, opp.Box.Y2 - tracked.Box.Y1), 2f)));
-                return touchesFace || (!closerSame && underOpp);
-            }));
-        }
-
-        if (candidates.Count == 0 && matchingFaces.Count == 0)
-        {
-            if (isSceneCut)
-            {
-                _trackedBoxes.Clear();
-                return [];
-            }
-            if (isStaticScreen && confidentOpposite.Count == 0 && _trackedBoxes.Count > 0)
-            {
-                foreach (var t in _trackedBoxes) t.LastSeenMs = now;
-                return _trackedBoxes.Select(t => t.Box).ToList();
-            }
-            long hold = isStaticScreen ? 2400L : 1100L;
-            _trackedBoxes.RemoveAll(t => now - t.LastSeenMs > hold);
-            return _trackedBoxes.Select(t => t.Box).ToList();
-        }
-
-        if (isSceneCut && candidates.Count == 0)
-        {
-            _trackedBoxes.Clear();
-            return [];
-        }
-
-        var matched = new HashSet<int>();
-        foreach (var cand in candidates)
-        {
-            int bestIdx = -1;
-            float bestIou = 0f;
-            for (int i = 0; i < _trackedBoxes.Count; i++)
-            {
-                if (matched.Contains(i)) continue;
-                var t = _trackedBoxes[i];
-                float iou = cand.Iou(t.Box);
-                if (iou > 0.10f && iou > bestIou)
-                {
-                    bestIou = iou;
-                    bestIdx = i;
-                }
-                else if (bestIou == 0f)
-                {
-                    float dx = MathF.Abs(cand.CenterX - t.Box.CenterX);
-                    float dy = MathF.Abs(cand.CenterY - t.Box.CenterY);
-                    if (dx < Math.Max(cand.Width, t.Box.Width) * 0.55f && dy < Math.Max(cand.Height, t.Box.Height) * 0.55f)
-                    {
-                        bestIdx = i;
-                    }
-                }
-            }
-
-            var clamped = new BoundingBox(
-                Math.Clamp(cand.X1, vs.Left, vs.Right),
-                Math.Clamp(cand.Y1, vs.Top, vs.Bottom),
-                Math.Clamp(cand.X2, vs.Left, vs.Right),
-                Math.Clamp(cand.Y2, vs.Top, vs.Bottom));
-
-            BoundingBox? nearFace = matchingFaces
-                .FirstOrDefault(f => MathF.Abs(f.Box.CenterX - clamped.CenterX) < Math.Max(clamped.Width, f.Box.Width * 1.8f) &&
-                                     f.Box.Y2 <= clamped.Y2 + 40f)?.Box;
-
-            if (bestIdx >= 0)
-            {
-                matched.Add(bestIdx);
-                var t = _trackedBoxes[bestIdx];
-                t.LastSeenMs = now;
-                if (nearFace != null) t.AssociatedFace = nearFace;
-                float deadband = isStaticScreen ? 12f : 6f;
-                bool withinDeadband =
-                    MathF.Abs(clamped.X1 - t.Box.X1) <= deadband &&
-                    MathF.Abs(clamped.Y1 - t.Box.Y1) <= deadband &&
-                    MathF.Abs(clamped.X2 - t.Box.X2) <= deadband &&
-                    MathF.Abs(clamped.Y2 - t.Box.Y2) <= deadband;
-                bool overlapsTracked = bestIou > 0.05f || clamped.Iou(t.Box) > 0.05f;
-                bool isOccludedShrink = !isSceneCut && overlapsTracked &&
-                    (clamped.Width < t.Box.Width * 0.85f || clamped.Height < t.Box.Height * 0.85f);
-                if (!withinDeadband && !isOccludedShrink)
-                {
-                    float alpha = isStaticScreen ? 0.45f : (isSceneCut || bestIou < 0.35f) ? 1.0f : 0.85f;
-                    float cx = t.Box.CenterX * (1f - alpha) + clamped.CenterX * alpha;
-                    float cy = t.Box.CenterY * (1f - alpha) + clamped.CenterY * alpha;
-                    float w = t.Box.Width * (1f - alpha) + clamped.Width * alpha;
-                    float h = t.Box.Height * (1f - alpha) + clamped.Height * alpha;
-                    t.Box = new BoundingBox(
-                        Math.Clamp(cx - w * 0.5f, vs.Left, vs.Right),
-                        Math.Clamp(cy - h * 0.5f, vs.Top, vs.Bottom),
-                        Math.Clamp(cx + w * 0.5f, vs.Left, vs.Right),
-                        Math.Clamp(cy + h * 0.5f, vs.Top, vs.Bottom));
-                }
-            }
-            else
-            {
-                _trackedBoxes.Add(new TrackedBox { Box = clamped, LastSeenMs = now, AssociatedFace = nearFace });
-                matched.Add(_trackedBoxes.Count - 1);
-            }
-        }
-
-        for (int i = 0; i < _trackedBoxes.Count; i++)
-        {
-            if (matched.Contains(i) || isSceneCut) continue;
-            var t = _trackedBoxes[i];
-            if (isStaticScreen && confidentOpposite.Count == 0)
-            {
-                t.LastSeenMs = now;
-            }
-            else if (t.AssociatedFace is { } af)
-            {
-                var bestFace = matchingFaces
-                    .Where(f => MathF.Abs(f.Box.CenterX - af.CenterX) <= Math.Max(af.Width, f.Box.Width) * 1.25f &&
-                                MathF.Abs(f.Box.CenterY - af.CenterY) <= Math.Max(af.Height, f.Box.Height) * 1.25f)
-                    .OrderBy(f => MathF.Pow(f.Box.CenterX - af.CenterX, 2f) + MathF.Pow(f.Box.CenterY - af.CenterY, 2f))
-                    .FirstOrDefault();
-                if (bestFace != null)
-                {
-                    float dx = bestFace.Box.CenterX - af.CenterX;
-                    float dy = bestFace.Box.CenterY - af.CenterY;
-                    float w = t.Box.Width, h = t.Box.Height;
-                    float nx = Math.Clamp(t.Box.X1 + dx, vs.Left, Math.Max((float)vs.Left, vs.Right - w));
-                    float ny = Math.Clamp(t.Box.Y1 + dy, vs.Top, Math.Max((float)vs.Top, vs.Bottom - h));
-                    t.Box = new BoundingBox(nx, ny, Math.Min(vs.Right, nx + w), Math.Min(vs.Bottom, ny + h));
-                    t.AssociatedFace = bestFace.Box;
-                    t.LastSeenMs = now;
-                }
-            }
-        }
-
-        long holdTime = isStaticScreen ? 2400L : 1100L;
-        _trackedBoxes.RemoveAll(t => now - t.LastSeenMs > holdTime);
-        return _trackedBoxes.Select(t => t.Box).ToList();
-    }
-
     private static int[] ComputeScreenSignature(ISkinImageSampler frame, List<BoundingBox> excludeBoxes)
     {
         var sig = new int[196];
@@ -941,27 +903,6 @@ public sealed class ScreenScannerService : IDisposable
             }
         }
         return sig;
-    }
-
-    private static (bool IsStatic, bool IsSceneCut) AnalyzeScreenChange(int[]? sig1, int[]? sig2)
-    {
-        if (sig1 == null || sig2 == null || sig1.Length != sig2.Length) return (false, false);
-        int valid = 0;
-        int matches = 0;
-        for (int i = 0; i < sig1.Length; i++)
-        {
-            int c1 = sig1[i];
-            int c2 = sig2[i];
-            if (c1 == -1 || c2 == -1) continue;
-            valid++;
-            int diff = Math.Abs(((c1 >> 16) & 0xFF) - ((c2 >> 16) & 0xFF)) +
-                       Math.Abs(((c1 >> 8) & 0xFF) - ((c2 >> 8) & 0xFF)) +
-                       Math.Abs((c1 & 0xFF) - (c2 & 0xFF));
-            if (diff < 18) matches++;
-        }
-        if (valid < 8) return (true, false);
-        float rate = (float)matches / valid;
-        return (rate >= 0.96f, rate < 0.30f);
     }
 
     private static bool IsSelfOrIgnoredProcess(string proc)

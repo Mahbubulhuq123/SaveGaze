@@ -133,10 +133,10 @@ function renderCanvasSentence(canvas, text) {
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
   const h = canvas.height;
-  ctx.fillStyle = "#0f172a";
+  ctx.fillStyle = "#141415";
   ctx.fillRect(0, 0, w, h);
 
-  ctx.strokeStyle = "#1e293b";
+  ctx.strokeStyle = "#232325";
   ctx.lineWidth = 1;
   for (let x = 0; x < w; x += 16) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
@@ -145,7 +145,7 @@ function renderCanvasSentence(canvas, text) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
   }
 
-  ctx.fillStyle = "#f8fafc";
+  ctx.fillStyle = "#ededed";
   ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -202,7 +202,7 @@ function triggerChallenge(actionName) {
 
     const blockPaste = (e) => {
       e.preventDefault();
-      errorEl.textContent = "Copy-pasting is strictly blocked!";
+      errorEl.textContent = "Paste is disabled.";
       return false;
     };
     txtInput.onpaste = blockPaste;
@@ -221,8 +221,8 @@ function triggerChallenge(actionName) {
     };
 
     if (activeTimer) clearInterval(activeTimer);
-    timerEl.textContent = "Time Remaining: 0:40";
-    timerEl.style.color = "#facc15";
+    timerEl.textContent = "Time remaining: 0:40";
+    timerEl.style.color = "#d4a053";
     progressEl.style.width = "100%";
 
     activeTimer = setInterval(() => {
@@ -232,9 +232,9 @@ function triggerChallenge(actionName) {
         resolve(false);
         return;
       }
-      timerEl.textContent = `Time Remaining: 0:${remainingSec < 10 ? "0" : ""}${remainingSec}`;
+      timerEl.textContent = `Time remaining: 0:${remainingSec < 10 ? "0" : ""}${remainingSec}`;
       progressEl.style.width = `${(remainingSec / 40) * 100}%`;
-      if (remainingSec <= 10) timerEl.style.color = "#ef4444";
+      if (remainingSec <= 10) timerEl.style.color = "#d94854";
     }, 1000);
 
     txtInput.oninput = () => {
@@ -247,16 +247,16 @@ function triggerChallenge(actionName) {
       }
       modalStatusEl.textContent = `${matched} / ${targetSentence.length} characters matched`;
       const exact = matched === targetSentence.length && cur.length === targetSentence.length;
-      modalStatusEl.style.color = exact ? "#4ade80" : (matched === cur.length ? "#94a3b8" : "#f43f5e");
+      modalStatusEl.style.color = exact ? "#3fb984" : (matched === cur.length ? "#85858b" : "#d94854");
       btnSubmit.disabled = !exact;
     };
 
     btnCancel.onclick = () => { cleanup(); resolve(false); };
     btnSubmit.onclick = async () => {
       if (needPw) {
-        if (!pwInput.value) { errorEl.textContent = "Master Password is required."; pwInput.focus(); return; }
+        if (!pwInput.value) { errorEl.textContent = "Master password is required."; pwInput.focus(); return; }
         const res = await sendMessage({ type: "VERIFY_PASSWORD", password: pwInput.value });
-        if (!res.valid) { errorEl.textContent = "Incorrect Master Password!"; pwInput.focus(); return; }
+        if (!res.valid) { errorEl.textContent = "Incorrect master password."; pwInput.focus(); return; }
       }
       if (txtInput.value.trim() !== targetSentence.trim()) {
         errorEl.textContent = "Sentence does not match exactly.";

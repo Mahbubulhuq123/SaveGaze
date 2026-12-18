@@ -339,7 +339,10 @@ public static class SkinAnalyzer
             Bottom: Math.Min(bHeight, maxSkinY));
     }
 
-    public static bool IsLikelySyntheticOrAnimation(this ISkinImageSampler frame, BoundingBox box)
+    public static bool IsLikelySyntheticOrAnimation(
+        this ISkinImageSampler frame,
+        BoundingBox box,
+        bool hasConfidentRealFace = false)
     {
         int bWidth = frame.Width;
         int bHeight = frame.Height;
@@ -447,11 +450,85 @@ public static class SkinAnalyzer
         float outerZeroDiffRatio = zeroDiffTotal > 0 ? (float)zeroDiffCount / zeroDiffTotal : 0f;
         float outerDominantBgRatio = domBgTotal > 0 ? (float)domBgCount / domBgTotal : 0f;
 
+        // Sample left and right outer side strips strictly at subject height [iy1..iy2)
+        int sideStepY = Math.Max(1, ih / 22);
+
+        (float ZeroRatio, float Top2Ratio, int UniqueColors)? EvaluateSideStrips(
+            int leftStart, int leftEnd, int rightStart, int rightEnd, bool requireBothSides = false)
+        {
+            var bins = new Dictionary<int, int>(32);
+            int leftSamples = 0;
+            int rightSamples = 0;
+            int zCount = 0;
+            int zTotal = 0;
+
+            static bool IsDarkUiChrome(byte r, byte g, byte b)
+            {
+                int maxC = Math.Max(r, Math.Max(g, b));
+                int minC = Math.Min(r, Math.Min(g, b));
+                return maxC <= 54 && (maxC - minC) <= 8;
+            }
+
+            void SampleStrip(int stripStart, int stripEnd, bool isLeft)
+            {
+                int stripW = stripEnd - stripStart;
+                if (stripW < 8) return;
+                int stripStepX = Math.Max(1, stripW / 14);
+                for (int sy = iy1; sy < iy2; sy += sideStepY)
+                {
+                    for (int sx = stripStart; sx < stripEnd - 1; sx += stripStepX)
+                    {
+                        var (r, g, b) = frame.GetRgb(sx, sy);
+                        if (!IsDarkUiChrome(r, g, b))
+                        {
+                            if (isLeft) leftSamples++; else rightSamples++;
+                            int q = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+                            bins[q] = bins.TryGetValue(q, out int prev) ? prev + 1 : 1;
+                            var (r2, g2, b2) = frame.GetRgb(sx + 1, sy);
+                            if (!IsDarkUiChrome(r2, g2, b2))
+                            {
+                                zTotal++;
+                                if (r == r2 && g == g2 && b == b2) zCount++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            SampleStrip(leftStart, leftEnd, isLeft: true);
+            SampleStrip(rightStart, rightEnd, isLeft: false);
+            int samples = leftSamples + rightSamples;
+            if (samples < 24 || zTotal < 16) return null;
+            if (requireBothSides && (leftSamples < 12 || rightSamples < 12)) return null;
+            float zRatio = (float)zCount / zTotal;
+            int top2Sum = bins.Values.OrderByDescending(v => v).Take(2).Sum();
+            float top2Ratio = (float)top2Sum / samples;
+            return (zRatio, top2Ratio, bins.Count);
+        }
+
+        (float ZeroRatio, float Top2Ratio, int UniqueColors)? farSideMetrics = null;
+        if (iw < (int)(bWidth * 0.45f))
+        {
+            int armSkip = Math.Max((int)(iw * 0.50f), 60);
+            int farReach = Math.Max((int)(iw * 1.80f), 220);
+            farSideMetrics = EvaluateSideStrips(
+                leftStart: Math.Max(0, ix1 - farReach),
+                leftEnd: Math.Max(0, ix1 - armSkip),
+                rightStart: Math.Min(bWidth, ix2 + armSkip),
+                rightEnd: Math.Min(bWidth, ix2 + farReach),
+                requireBothSides: true);
+        }
+        var sideMetrics = farSideMetrics ?? EvaluateSideStrips(ox1, ix1, ix2, ox2);
+
         return SyntheticImageRules.IsLikelySynthetic(
             insideFlatRatio,
             uniqueColors,
             outerZeroDiffRatio,
-            outerDominantBgRatio);
+            outerDominantBgRatio,
+            sideMetrics?.ZeroRatio ?? 0f,
+            sideMetrics?.Top2Ratio ?? 0f,
+            sideMetrics?.UniqueColors ?? int.MaxValue,
+            hasConfidentRealFace);
     }
 }
 
@@ -461,10 +538,18 @@ public static class SyntheticImageRules
         float insideFlatRatio,
         int insideUniqueColors,
         float outerZeroDiffRatio,
-        float outerDominantBgRatio)
+        float outerDominantBgRatio,
+        float sideZeroDiffRatio = 0f,
+        float sideTop2BinRatio = 0f,
+        int sideUniqueColors = int.MaxValue,
+        bool hasConfidentRealFace = false)
     {
         if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true;
-        if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true;
+        if (!hasConfidentRealFace)
+        {
+            if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true;
+            if (sideZeroDiffRatio >= 0.80f && sideTop2BinRatio >= 0.76f && sideUniqueColors <= 18) return true;
+        }
         return false;
     }
 }

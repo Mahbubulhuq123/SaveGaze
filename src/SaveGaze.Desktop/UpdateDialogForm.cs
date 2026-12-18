@@ -29,27 +29,27 @@ public sealed class UpdateDialogForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        BackColor = Color.FromArgb(15, 23, 42);
-        ForeColor = Color.White;
+        BackColor = Color.FromArgb(20, 20, 21);
+        ForeColor = Color.FromArgb(237, 237, 237);
         Font = new Font("Segoe UI", 9.5f);
 
         Controls.Add(new Label
         {
-            Text = $"New Version Available: v{info.VersionName}",
-            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(196, 181, 253),
-            Location = new Point(22, 18),
-            Size = new Size(460, 32)
+            Text = $"Update available: v{info.VersionName}",
+            Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(237, 237, 237),
+            Location = new Point(24, 16),
+            Size = new Size(456, 32)
         });
 
         string sizeText = info.SizeBytes > 0 ? $" ({info.SizeBytes / (1024.0 * 1024.0):F1} MB)" : "";
         Controls.Add(new Label
         {
-            Text = $"Installed: v{BrandConfig.AppVersion}  ->  Latest: v{info.VersionName}{sizeText}",
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(74, 222, 128),
-            Location = new Point(24, 54),
-            Size = new Size(460, 22)
+            Text = $"Installed: v{BrandConfig.AppVersion}  ·  Latest: v{info.VersionName}{sizeText}",
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(161, 161, 166),
+            Location = new Point(24, 52),
+            Size = new Size(456, 22)
         });
 
         var txtNotes = new TextBox
@@ -57,13 +57,13 @@ public sealed class UpdateDialogForm : Form
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            Location = new Point(24, 86),
-            Size = new Size(456, 150),
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.FromArgb(226, 232, 240),
+            Location = new Point(24, 84),
+            Size = new Size(456, 152),
+            BackColor = Color.FromArgb(25, 25, 27),
+            ForeColor = Color.FromArgb(161, 161, 166),
             BorderStyle = BorderStyle.FixedSingle,
             Text = string.IsNullOrWhiteSpace(info.ReleaseNotes)
-                ? "Performance improvements, updated AI guard rules, and bug fixes."
+                ? "Detection improvements and bug fixes."
                 : info.ReleaseNotes
         };
         Controls.Add(txtNotes);
@@ -71,7 +71,7 @@ public sealed class UpdateDialogForm : Form
         _progressBar = new ProgressBar
         {
             Location = new Point(24, 248),
-            Size = new Size(456, 18),
+            Size = new Size(456, 16),
             Minimum = 0,
             Maximum = 100,
             Visible = false
@@ -80,9 +80,9 @@ public sealed class UpdateDialogForm : Form
 
         _lblStatus = new Label
         {
-            Text = $"Asset: {info.AssetName}",
+            Text = $"Package: {info.AssetName}",
             Font = new Font("Segoe UI", 8.5f),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            ForeColor = Color.FromArgb(133, 133, 139),
             Location = new Point(24, 272),
             Size = new Size(456, 22)
         };
@@ -90,13 +90,14 @@ public sealed class UpdateDialogForm : Form
 
         _btnUpdate = new Button
         {
-            Text = "Download & Install Update",
+            Text = "Download and install",
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            BackColor = Color.FromArgb(124, 58, 237),
-            ForeColor = Color.White,
+            BackColor = Color.FromArgb(237, 237, 237),
+            ForeColor = Color.FromArgb(20, 20, 21),
             FlatStyle = FlatStyle.Flat,
-            Location = new Point(275, 308),
-            Size = new Size(205, 38)
+            Location = new Point(276, 308),
+            Size = new Size(204, 36),
+            Cursor = Cursors.Hand
         };
         _btnUpdate.FlatAppearance.BorderSize = 0;
         _btnUpdate.Click += async (_, _) => await DownloadAndRunAsync();
@@ -105,13 +106,15 @@ public sealed class UpdateDialogForm : Form
         _btnLater = new Button
         {
             Text = "Remind in 24h",
-            BackColor = Color.FromArgb(51, 65, 85),
-            ForeColor = Color.White,
+            BackColor = Color.FromArgb(35, 35, 37),
+            ForeColor = Color.FromArgb(237, 237, 237),
             FlatStyle = FlatStyle.Flat,
-            Location = new Point(150, 308),
-            Size = new Size(115, 38)
+            Location = new Point(152, 308),
+            Size = new Size(116, 36),
+            Cursor = Cursors.Hand
         };
-        _btnLater.FlatAppearance.BorderSize = 0;
+        _btnLater.FlatAppearance.BorderSize = 1;
+        _btnLater.FlatAppearance.BorderColor = Color.FromArgb(45, 45, 49);
         _btnLater.Click += (_, _) =>
         {
             _config.RemindMeLaterUntilMs = DateTimeOffset.UtcNow.AddHours(24).ToUnixTimeMilliseconds();
@@ -122,14 +125,16 @@ public sealed class UpdateDialogForm : Form
 
         _btnSkip = new Button
         {
-            Text = "Skip Version",
-            BackColor = Color.FromArgb(30, 41, 59),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            Text = "Skip version",
+            BackColor = Color.FromArgb(25, 25, 27),
+            ForeColor = Color.FromArgb(161, 161, 166),
             FlatStyle = FlatStyle.Flat,
             Location = new Point(24, 308),
-            Size = new Size(115, 38)
+            Size = new Size(116, 36),
+            Cursor = Cursors.Hand
         };
-        _btnSkip.FlatAppearance.BorderSize = 0;
+        _btnSkip.FlatAppearance.BorderSize = 1;
+        _btnSkip.FlatAppearance.BorderColor = Color.FromArgb(45, 45, 49);
         _btnSkip.Click += (_, _) =>
         {
             _config.DismissedUpdateVersion = _info.VersionName;
@@ -219,7 +224,7 @@ public sealed class UpdateDialogForm : Form
         }
         catch (Exception ex)
         {
-            _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblStatus.ForeColor = Color.FromArgb(217, 72, 84);
             _lblStatus.Text = "Download failed: " + ex.Message;
             _btnUpdate.Enabled = true;
             _btnLater.Enabled = true;

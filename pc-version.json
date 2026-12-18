@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181856768,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.3.0/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.3.0/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.3.0 (Android v5.0-v5.3 parity): deep-skin + leg-tracing + synthetic 2D/3D CGI rejection, PordaV4x3 tile-seam NMS \u0026 NudeNet v5 rules (including GenderFilter.None), progressive intimate scene skipping (10s -\u003e 20s -\u003e 30s on 2-person nude scenes), Severe/Extreme Nudity Blocker (52 built-in IMDb titles + live api.tiffara.com Parents Guide), and shared zero-setup Email/Telegram (@SaveGaze_Bot) OTP unlock with Windows DPAPI token encryption.",
-    "tagName":  "pc-v1.3.0",
-    "publishedAt":  "2026-12-18T06:10:33Z",
-    "versionName":  "1.3.0",
-    "versionCode":  10300,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.3.0/SaveGaze-Extension.zip"
+    "installerSize":  181872128,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.4.0 (Android v5.4-v5.11 parity + Graphite UI polish): group-photo male-bleed \u0026 strict-X clustering fixes, tight-shirt muscular male \u0026 head+torso merge fixes, 7-portrait collage zoom-crop scanning (Porda \u003e= 0.25 / covered \u003e= 0.39), outstretched-arm 3D CGI animation rejection with real-face protection, male-pec intimate false-positive \u0026 media-context gating, letterbox-aware scene-cut detection \u0026 scan-generation abort, plus a refined dark Graphite UI across desktop and browser extension.",
+    "tagName":  "pc-v1.4.0",
+    "publishedAt":  "2026-12-18T17:14:57Z",
+    "versionName":  "1.4.0",
+    "versionCode":  10400,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-Extension.zip"
 }

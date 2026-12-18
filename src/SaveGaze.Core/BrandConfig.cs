@@ -8,11 +8,11 @@ public static class BrandConfig
 {
     public const string AppName = "SaveGaze";
     public const string DesktopDisplayName = "SaveGaze PC";
-    public const string Subtitle = "On-Device AI Screen Shield & Content Guard";
+    public const string Subtitle = "On-device screen shield and content guard";
     public const string ArabicTag = "حفظ البصر";
 
-    public const string AppVersion = "1.3.0";
-    public const int AppVersionCode = 10300;
+    public const string AppVersion = "1.4.0";
+    public const int AppVersionCode = 10400;
 
     // GitHub repository & PC release feed (isolated from Android v* releases via pc-v* tag prefix)
     public const string GitHubOwner = "Mahbubulhuq123";
@@ -46,11 +46,22 @@ public static class BrandConfig
     public const string PasswordSaltPrefix = "contentguard_salt_2024:";
     public const string ExtensionPasswordSaltSuffix = "contentguard_salt_2024";
 
-    // Theme colors (R, G, B)
-    public static readonly (byte R, byte G, byte B) BgDark = (15, 23, 42);
-    public static readonly (byte R, byte G, byte B) CardDark = (30, 41, 59);
-    public static readonly (byte R, byte G, byte B) AccentPurple = (124, 58, 237);
-    public static readonly (byte R, byte G, byte B) AccentRose = (244, 63, 94);
-    public static readonly (byte R, byte G, byte B) AccentCyan = (56, 189, 248);
-    public static readonly (byte R, byte G, byte B) AccentGreen = (74, 222, 128);
+    // Theme colors (R, G, B) — Graphite optical-shutter ramp
+    public static readonly (byte R, byte G, byte B) BgDark = (20, 20, 21);          // #141415
+    public static readonly (byte R, byte G, byte B) HeaderDark = (15, 15, 16);      // #0f0f10
+    public static readonly (byte R, byte G, byte B) CardDark = (25, 25, 27);        // #19191b
+    public static readonly (byte R, byte G, byte B) RaisedDark = (35, 35, 37);      // #232325
+    public static readonly (byte R, byte G, byte B) BorderDark = (45, 45, 49);      // #2d2d31
+    public static readonly (byte R, byte G, byte B) TextPrimary = (237, 237, 237);  // #ededed
+    public static readonly (byte R, byte G, byte B) TextSecondary = (161, 161, 166);// #a1a1a6
+    public static readonly (byte R, byte G, byte B) TextMuted = (133, 133, 139);    // #85858b
+    public static readonly (byte R, byte G, byte B) AccentEmerald = (63, 185, 132); // #3fb984
+    public static readonly (byte R, byte G, byte B) AccentCrimson = (217, 72, 84);  // #d94854
+    public static readonly (byte R, byte G, byte B) AccentAmber = (212, 160, 83);   // #d4a053
+
+    // Compatibility aliases kept for callers expecting the original tuple names
+    public static readonly (byte R, byte G, byte B) AccentPurple = AccentEmerald;
+    public static readonly (byte R, byte G, byte B) AccentRose = AccentCrimson;
+    public static readonly (byte R, byte G, byte B) AccentCyan = TextSecondary;
+    public static readonly (byte R, byte G, byte B) AccentGreen = AccentEmerald;
 }

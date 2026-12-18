@@ -180,6 +180,65 @@ public static partial class IntimateSceneRules
                (clipKissProb >= 0.48f && clipMargin >= -0.015f);
     }
 
+    private static bool IsMalePecHallucination(
+        Detection det,
+        IReadOnlyList<Detection> faces,
+        IReadOnlyList<Detection> bodyDetections,
+        IReadOnlyList<PersonGenderBox> personBoxes)
+    {
+        if (det.Label != NudeLabel.FemaleBreastExposed) return false;
+        bool hasNearFemaleFace = faces.Any(f =>
+            f.Label == NudeLabel.FaceFemale &&
+            det.Box.Y1 >= f.Box.Y1 - 20f &&
+            MathF.Abs(f.Box.CenterX - det.Box.CenterX) <= Math.Max(f.Box.Width * 2.2f, det.Box.Width * 1.8f));
+        if (hasNearFemaleFace) return false;
+
+        bool insideConfidentFemalePerson = personBoxes.Any(pb =>
+            pb.Gender == PersonGender.Female &&
+            pb.Confidence >= 0.45f &&
+            pb.Confidence > pb.OppositeConfidence + 0.10f &&
+            (det.Box.Iou(pb.Box) > 0.05f ||
+             (det.Box.CenterX >= pb.Box.X1 - pb.Box.Width * 0.15f && det.Box.CenterX <= pb.Box.X2 + pb.Box.Width * 0.15f &&
+              det.Box.CenterY >= pb.Box.Y1 - 16f && det.Box.CenterY <= pb.Box.Y2 + 24f)) &&
+            faces.All(f => !(f.Label == NudeLabel.FaceMale &&
+                (f.Box.Iou(pb.Box) > 0.05f ||
+                 (f.Box.CenterX >= pb.Box.X1 && f.Box.CenterX <= pb.Box.X2 &&
+                  f.Box.CenterY >= pb.Box.Y1 - pb.Box.Height * 0.15f && f.Box.CenterY <= pb.Box.Y2)))) &&
+            bodyDetections.All(m => !(m.Label == NudeLabel.MaleBreastExposed && m.Confidence >= 0.22f &&
+                (m.Box.Iou(pb.Box) > 0.05f ||
+                 (m.Box.CenterX >= pb.Box.X1 && m.Box.CenterX <= pb.Box.X2 &&
+                  m.Box.CenterY >= pb.Box.Y1 && m.Box.CenterY <= pb.Box.Y2)))));
+        if (insideConfidentFemalePerson) return false;
+
+        bool matchesMaleChest = bodyDetections.Any(mb =>
+            mb.Label == NudeLabel.MaleBreastExposed &&
+            mb.Confidence >= 0.22f &&
+            (det.Box.Iou(mb.Box) > 0.05f ||
+             (MathF.Abs(mb.Box.CenterY - det.Box.CenterY) <= Math.Max(mb.Box.Height, det.Box.Height) * 0.85f &&
+              MathF.Abs(mb.Box.CenterX - det.Box.CenterX) <= Math.Max(mb.Box.Width, det.Box.Width) * 1.8f)));
+        if (matchesMaleChest) return true;
+
+        bool underMaleFace = faces.Any(fm =>
+            fm.Label == NudeLabel.FaceMale &&
+            fm.Confidence >= 0.15f &&
+            det.Box.Y1 >= fm.Box.Y1 - 20f &&
+            det.Box.Y1 <= fm.Box.Y2 + fm.Box.Height * 3.5f &&
+            MathF.Abs(det.Box.CenterX - fm.Box.CenterX) <= Math.Max(fm.Box.Width * 2.0f, det.Box.Width * 1.5f));
+        if (underMaleFace) return true;
+
+        return personBoxes.Any(pb =>
+            pb.Gender == PersonGender.Male &&
+            pb.Confidence >= 0.35f &&
+            !pb.FromCroppedTile &&
+            (det.Box.Iou(pb.Box) > 0.05f ||
+             (det.Box.CenterX >= pb.Box.X1 - pb.Box.Width * 0.15f && det.Box.CenterX <= pb.Box.X2 + pb.Box.Width * 0.15f &&
+              det.Box.CenterY >= pb.Box.Y1 - 16f && det.Box.CenterY <= pb.Box.Y2 + Math.Min(pb.Box.Height * 0.15f, 40f)) ||
+             (pb.Box.Height <= pb.Box.Width * 1.45f &&
+              det.Box.Y1 >= pb.Box.Y1 - 20f &&
+              det.Box.Y1 <= pb.Box.Y2 + pb.Box.Height * 3.8f &&
+              MathF.Abs(det.Box.CenterX - pb.Box.CenterX) <= Math.Max(pb.Box.Width * 1.5f, det.Box.Width * 1.2f))));
+    }
+
     public static bool IsTwoPersonFullyNudeIntimate(
         IReadOnlyList<Detection> faces,
         IReadOnlyList<Detection> bodyDetections,
@@ -204,19 +263,24 @@ public static partial class IntimateSceneRules
             return true;
         }
 
-        // 2. Mixed-gender explicit nudity
-        bool hasMaleExposed = bodyDetections.Any(d =>
+        // 2. Mixed-gender explicit nudity requiring separate boxes and genuine 2-person or genitalia evidence
+        bool twoOrMorePeople = faces.Count >= 2 || personBoxes.Count >= 2;
+        var maleDets = bodyDetections.Where(d =>
             d.Label is NudeLabel.MaleGenitaliaExposed or NudeLabel.MaleBreastExposed &&
-            d.Confidence >= explicitThresh);
-        bool hasFemaleExplicit = explicitDets.Any(d =>
-            d.Label is NudeLabel.FemaleBreastExposed or NudeLabel.FemaleGenitaliaExposed or NudeLabel.ButtocksExposed);
-        if (hasMaleExposed && hasFemaleExplicit)
+            d.Confidence >= explicitThresh).ToList();
+        var femaleExplicitDets = explicitDets.Where(d =>
+            d.Label is NudeLabel.FemaleBreastExposed or NudeLabel.FemaleGenitaliaExposed or NudeLabel.ButtocksExposed).ToList();
+        bool hasSeparateMixedPair = maleDets.Any(m => femaleExplicitDets.Any(f => m.Box.Iou(f.Box) < 0.35f));
+        bool hasMaleGenitalia = maleDets.Any(d => d.Label == NudeLabel.MaleGenitaliaExposed);
+        bool hasFemaleGenitalia = femaleExplicitDets.Any(d => d.Label == NudeLabel.FemaleGenitaliaExposed);
+        bool hasFemaleIdentityCue = faces.Any(f => f.Label == NudeLabel.FaceFemale) ||
+            personBoxes.Any(p => p.Gender == PersonGender.Female && p.Confidence >= 0.35f);
+        if (hasSeparateMixedPair && (hasMaleGenitalia || hasFemaleGenitalia || (twoOrMorePeople && hasFemaleIdentityCue)))
         {
             return true;
         }
 
         // 3. Two or more people present with explicit nudity + intimacy/overlap/high NSFW cues
-        bool twoOrMorePeople = faces.Count >= 2 || personBoxes.Count >= 2;
         if (twoOrMorePeople && hasExplicit)
         {
             bool overlappingPersons = false;
@@ -263,14 +327,17 @@ public static partial class IntimateSceneRules
         var faces = detections.Where(d => d.Label.IsFace()).ToList();
         var bodyDetections = detections.Where(det =>
             !det.Label.IsFace() && faces.All(f => det.Box.Iou(f.Box) <= 0.35f)).ToList();
-        bool hasExplicit = bodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= explicitThresh);
-        bool highExplicit = bodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= 0.62f);
-        bool hasSemiNude = bodyDetections.Any(d => SemiNudeLabels.Contains(d.Label) && d.Confidence >= sensitivity);
+        var effectiveBodyDetections = bodyDetections
+            .Where(d => !IsMalePecHallucination(d, faces, bodyDetections, personBoxes))
+            .ToList();
+        bool hasExplicit = effectiveBodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= explicitThresh);
+        bool highExplicit = effectiveBodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= 0.62f);
+        bool hasSemiNude = effectiveBodyDetections.Any(d => SemiNudeLabels.Contains(d.Label) && d.Confidence >= sensitivity);
 
         float nsfwProb = sceneSafety?.Nsfw ?? 0f;
         bool kissOrBedCue = HasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH);
         bool twoPersonFullyNude = IsTwoPersonFullyNudeIntimate(
-            faces, bodyDetections, personBoxes, nsfwProb, kissOrBedCue, explicitThresh, clipKissProb, clipNakedCoupleMargin);
+            faces, effectiveBodyDetections, personBoxes, nsfwProb, kissOrBedCue, explicitThresh, clipKissProb, clipNakedCoupleMargin);
 
         // 1. Explicit visual nudity confirmed by scene classifier or high NudeNet confidence
         float explicitNsfwFloor = continuingIntimateScene ? 0.35f : 0.42f;
@@ -291,11 +358,18 @@ public static partial class IntimateSceneRules
                 IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
         }
 
-        // 2. Strong overall NSFW/suggestive frame
+        // 2. Strong overall NSFW/suggestive frame (never skip solo shirtless male fitness/action frames on bare SwiftFormer alone)
+        bool isMaleOnlyShirtlessFrame = !hasExplicit && !kissOrBedCue &&
+            faces.All(f => f.Label != NudeLabel.FaceFemale) &&
+            personBoxes.All(p => !(p.Gender == PersonGender.Female && p.Confidence >= 0.40f)) &&
+            (faces.Any(f => f.Label == NudeLabel.FaceMale) ||
+             personBoxes.Any(p => p.Gender == PersonGender.Male && p.Confidence >= 0.30f) ||
+             bodyDetections.Any(d => d.Label == NudeLabel.MaleBreastExposed)) &&
+            (clipKissProb < 0.74f || clipMargin < 0.023f);
         float nsfwSceneFloor = continuingIntimateScene ? 0.65f : 0.82f;
-        bool rule2Triggered = isSocialReel
+        bool rule2Triggered = !isMaleOnlyShirtlessFrame && (isSocialReel
             ? nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.035f))
-            : nsfwProb >= nsfwSceneFloor;
+            : nsfwProb >= nsfwSceneFloor);
         if (rule2Triggered)
         {
             return new IntimateSignals(
@@ -589,6 +663,33 @@ public static class IntimateExitRules
             MediaAppContext.MovieSeriesPlayer => ExitActionType.SkipSceneForward,
             _ => ExitActionType.PauseAndBack
         };
+    }
+
+    private static readonly string[] IntimateExitProcessTokens =
+    [
+        "browser", "chrome", "firefox", "opera", "brave", "edge", "vivaldi", "waterfox",
+        "librewolf", "tor", "telegram", "whatsapp", "discord", "viber", "signal",
+        "twitch", "photo", "photos", "gallery", "video", "player", "cinema", "movie",
+        "stream", "media", "vlc", "mpv", "kodi", "plex", "stremio", "nuvio", "jellyfin"
+    ];
+
+    public static bool ShouldEvaluateDesktopIntimateExit(
+        string processName,
+        MediaAppContext context,
+        bool isFullscreenWindow,
+        bool hasActiveMedia)
+    {
+        string proc = (processName ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(proc) || ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(proc)) return false;
+        if (context is MediaAppContext.MovieSeriesPlayer or MediaAppContext.ReelsShort) return true;
+        if (isFullscreenWindow || hasActiveMedia) return true;
+        if (ContentGuardLists.DesktopBrowserProcesses.Contains(proc) ||
+            DedicatedVideoPlayers.Contains(proc) ||
+            ContentGuardLists.DesktopDrmProcessHints.Any(h => proc.Contains(h, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+        return IntimateExitProcessTokens.Any(tok => proc.Contains(tok, StringComparison.Ordinal));
     }
 
     public static int ChooseSkipSeconds(

@@ -11,8 +11,8 @@ namespace SaveGaze.Desktop;
 public sealed class ToggleSwitch : Control
 {
     private bool _checked;
-    public Color OnColor { get; set; } = Color.FromArgb(124, 58, 237);
-    public Color OffColor { get; set; } = Color.FromArgb(71, 85, 105);
+    public Color OnColor { get; set; } = Color.FromArgb(63, 185, 132);
+    public Color OffColor { get; set; } = Color.FromArgb(56, 56, 61);
 
     public bool Checked
     {
@@ -122,6 +122,7 @@ public sealed class MainForm : Form
 
     // Header & Home controls
     private Label _lblHeaderStatus = null!;
+    private Panel _statusDot = null!;
     private ToggleSwitch _tglHeaderMaster = null!;
     private Label _lblHeaderMaster = null!;
     private Label _lblHomeHero = null!;
@@ -218,11 +219,17 @@ public sealed class MainForm : Form
     private Button _btnCheckUpdates = null!;
     private Button _btnUninstall = null!;
 
-    private static readonly Color BgSlate = Color.FromArgb(15, 23, 42);
-    private static readonly Color CardSlate = Color.FromArgb(30, 41, 59);
-    private static readonly Color SubCardSlate = Color.FromArgb(24, 34, 53);
-    private static readonly Color AccentPurple = Color.FromArgb(124, 58, 237);
-    private static readonly Color AccentGreen = Color.FromArgb(34, 197, 94);
+    private static readonly Color BgHeader = Color.FromArgb(15, 15, 16);        // #0f0f10
+    private static readonly Color BgCanvas = Color.FromArgb(20, 20, 21);        // #141415
+    private static readonly Color BgCard = Color.FromArgb(25, 25, 27);          // #19191b
+    private static readonly Color BgRaised = Color.FromArgb(35, 35, 37);        // #232325
+    private static readonly Color BorderHairline = Color.FromArgb(45, 45, 49);  // #2d2d31
+    private static readonly Color TextPrimary = Color.FromArgb(237, 237, 237);  // #ededed
+    private static readonly Color TextSecondary = Color.FromArgb(161, 161, 166);// #a1a1a6
+    private static readonly Color TextMuted = Color.FromArgb(133, 133, 139);    // #85858b
+    private static readonly Color AccentEmerald = Color.FromArgb(63, 185, 132); // #3fb984
+    private static readonly Color AccentCrimson = Color.FromArgb(217, 72, 84);  // #d94854
+    private static readonly Color AccentAmber = Color.FromArgb(212, 160, 83);   // #d4a053
 
     public MainForm(bool startMinimized, bool tamperRestarted = false)
     {
@@ -355,11 +362,11 @@ public sealed class MainForm : Form
     private void InitializeUi()
     {
         Text = $"{BrandConfig.DesktopDisplayName} ({BrandConfig.ArabicTag}) — v{BrandConfig.AppVersion}";
-        Size = new Size(980, 700);
-        MinimumSize = new Size(880, 620);
+        Size = new Size(980, 704);
+        MinimumSize = new Size(880, 624);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = BgSlate;
-        ForeColor = Color.White;
+        BackColor = BgCanvas;
+        ForeColor = TextPrimary;
         Font = new Font("Segoe UI", 9.5f);
 
         string icoPath = Path.Combine(AppContext.BaseDirectory, "assets", "SaveGaze.ico");
@@ -368,8 +375,13 @@ public sealed class MainForm : Form
             try { Icon = new Icon(icoPath); } catch { }
         }
 
-        // Top Header
-        var header = new Panel { Dock = DockStyle.Top, Height = 74, BackColor = Color.FromArgb(22, 33, 62) };
+        // Top Header (deepest graphite #0f0f10 with 1px bottom hairline)
+        var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = BgHeader };
+        header.Paint += (_, pe) =>
+        {
+            using var pen = new Pen(BorderHairline, 1f);
+            pe.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
+        };
         string pngPath = Path.Combine(AppContext.BaseDirectory, "assets", "SaveGaze-128.png");
         if (File.Exists(pngPath))
         {
@@ -389,38 +401,54 @@ public sealed class MainForm : Form
         header.Controls.Add(new Label
         {
             Text = $"{BrandConfig.DesktopDisplayName}  ({BrandConfig.ArabicTag})",
-            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(248, 250, 252),
-            Location = new Point(70, 12),
+            Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
+            ForeColor = TextPrimary,
+            Location = new Point(72, 12),
             AutoSize = true
         });
         _lblHeaderStatus = new Label
         {
             Text = BrandConfig.Subtitle,
             Font = new Font("Segoe UI", 8.5f),
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Location = new Point(72, 40),
+            ForeColor = TextMuted,
+            Location = new Point(72, 38),
             AutoSize = true
         };
         header.Controls.Add(_lblHeaderStatus);
 
+        // Signature detail: 8px live status dot (emerald when active, muted graphite when paused)
+        _statusDot = new Panel
+        {
+            Size = new Size(12, 12),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(header.Width - 296, 30),
+            BackColor = BgHeader
+        };
+        _statusDot.Paint += (_, pe) =>
+        {
+            pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(_config.ProtectionEnabled ? AccentEmerald : TextMuted);
+            pe.Graphics.FillEllipse(brush, 2, 2, 8, 8);
+        };
+        header.Controls.Add(_statusDot);
+
         _lblHeaderMaster = new Label
         {
-            Text = "Shield ON",
+            Text = "Shield on",
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(74, 222, 128),
+            ForeColor = TextPrimary,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(header.Width - 290, 26),
-            Size = new Size(85, 22),
-            TextAlign = ContentAlignment.MiddleRight
+            Location = new Point(header.Width - 282, 25),
+            Size = new Size(76, 22),
+            TextAlign = ContentAlignment.MiddleLeft
         };
         header.Controls.Add(_lblHeaderMaster);
 
         _tglHeaderMaster = new ToggleSwitch
         {
-            OnColor = AccentGreen,
+            OnColor = AccentEmerald,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(header.Width - 198, 24)
+            Location = new Point(header.Width - 200, 23)
         };
         _tglHeaderMaster.CheckedChanged += (_, _) =>
         {
@@ -429,21 +457,53 @@ public sealed class MainForm : Form
         };
         header.Controls.Add(_tglHeaderMaster);
 
-        var btnLock = MakeButton("5-Min Lockout", Color.FromArgb(225, 29, 72), new Size(122, 34));
+        var btnLock = MakeButton("5-min lockout", AccentCrimson, new Size(124, 32));
         btnLock.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        btnLock.Location = new Point(header.Width - 138, 20);
+        btnLock.Location = new Point(header.Width - 140, 20);
         btnLock.Click += (_, _) => TriggerManualLockout();
         header.Controls.Add(btnLock);
 
         Controls.Add(header);
 
-        // Tabs
-        var tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f) };
-        var tabHome = new TabPage("Home & Health") { BackColor = BgSlate, AutoScroll = true };
-        var tabAi = new TabPage("AI Screen Shield") { BackColor = BgSlate, AutoScroll = true };
-        var tabIntimate = new TabPage("Intimate & Audio Guard") { BackColor = BgSlate, AutoScroll = true };
-        var tabGuard = new TabPage("Guard & Blocklists") { BackColor = BgSlate, AutoScroll = true };
-        var tabSecurity = new TabPage("Security & Updates") { BackColor = BgSlate, AutoScroll = true };
+        // Owner-drawn dark Graphite tabs (no default white WinForms tab chrome)
+        var tabs = new TabControl
+        {
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9.5f),
+            DrawMode = TabDrawMode.OwnerDrawFixed,
+            SizeMode = TabSizeMode.Fixed,
+            ItemSize = new Size(168, 34),
+            Padding = new Point(12, 6)
+        };
+        tabs.DrawItem += (_, e) =>
+        {
+            bool selected = e.Index == tabs.SelectedIndex;
+            var tabBg = selected ? BgCanvas : BgHeader;
+            using var bgBrush = new SolidBrush(tabBg);
+            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+
+            var textColor = selected ? TextPrimary : TextMuted;
+            using var font = new Font("Segoe UI", 9.2f, selected ? FontStyle.Bold : FontStyle.Regular);
+            TextRenderer.DrawText(
+                e.Graphics,
+                tabs.TabPages[e.Index].Text,
+                font,
+                e.Bounds,
+                textColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+
+            if (selected)
+            {
+                using var indicator = new SolidBrush(AccentEmerald);
+                e.Graphics.FillRectangle(indicator, e.Bounds.Left + 16, e.Bounds.Bottom - 2, e.Bounds.Width - 32, 2);
+            }
+        };
+
+        var tabHome = new TabPage("Home & Health") { BackColor = BgCanvas, AutoScroll = true };
+        var tabAi = new TabPage("Screen Shield") { BackColor = BgCanvas, AutoScroll = true };
+        var tabIntimate = new TabPage("Intimate & Audio") { BackColor = BgCanvas, AutoScroll = true };
+        var tabGuard = new TabPage("Guard & Lists") { BackColor = BgCanvas, AutoScroll = true };
+        var tabSecurity = new TabPage("Security & Updates") { BackColor = BgCanvas, AutoScroll = true };
 
         BuildHomeTab(tabHome);
         BuildAiTab(tabAi);
@@ -459,36 +519,36 @@ public sealed class MainForm : Form
 
     private void BuildHomeTab(TabPage page)
     {
-        var tlp = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), RowCount = 3, ColumnCount = 1 };
+        var tlp = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 3, ColumnCount = 1 };
         tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 128));
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
         tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        // 1. Hero status + Mobile-style Master Switch & Gender Quick Chips
-        var hero = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 8) };
+        // 1. Hero status + Master Switch & Gender Quick Chips
+        var hero = MakeDockedCard(new Padding(12), new Padding(0, 0, 0, 12));
         _lblHomeHero = new Label
         {
-            Text = "Initializing On-Device ONNX Protection...",
+            Text = "Initializing on-device ONNX engines...",
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(74, 222, 128),
-            Location = new Point(14, 10),
+            ForeColor = TextPrimary,
+            Location = new Point(16, 12),
             AutoSize = true
         };
         hero.Controls.Add(_lblHomeHero);
         hero.Controls.Add(new Label
         {
-            Text = "100% on-device AI screen shield & content guard across Chrome, Brave, Edge, Firefox, VLC, Stremio, Nuvio & Telegram.",
+            Text = "Local screen shield and content guard for Chrome, Brave, Edge, Firefox, VLC, Stremio, Nuvio, and Telegram.",
             Font = new Font("Segoe UI", 8.8f),
-            ForeColor = Color.FromArgb(203, 213, 225),
-            Location = new Point(16, 36),
+            ForeColor = TextSecondary,
+            Location = new Point(16, 38),
             Size = new Size(760, 22)
         });
 
         _tglHomeMaster = new ToggleSwitch
         {
-            OnColor = AccentGreen,
+            OnColor = AccentEmerald,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(hero.Width - 66, 14)
+            Location = new Point(hero.Width - 68, 16)
         };
         _tglHomeMaster.CheckedChanged += (_, _) =>
         {
@@ -499,59 +559,59 @@ public sealed class MainForm : Form
 
         hero.Controls.Add(new Label
         {
-            Text = "Blur Target Gender:",
+            Text = "Blur target:",
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(196, 181, 253),
+            ForeColor = TextSecondary,
             Location = new Point(16, 76),
-            Size = new Size(140, 24)
+            Size = new Size(92, 24)
         });
 
-        _btnQuickFemale = MakeButton("Female Only", SubCardSlate, new Size(120, 30));
-        _btnQuickFemale.Location = new Point(162, 71);
+        _btnQuickFemale = MakeSecondaryButton("Female only", new Size(120, 30));
+        _btnQuickFemale.Location = new Point(116, 72);
         _btnQuickFemale.Click += (_, _) => SetQuickGender(GenderFilter.FemaleOnly);
         hero.Controls.Add(_btnQuickFemale);
 
-        _btnQuickMale = MakeButton("Male Only", SubCardSlate, new Size(120, 30));
-        _btnQuickMale.Location = new Point(290, 71);
+        _btnQuickMale = MakeSecondaryButton("Male only", new Size(120, 30));
+        _btnQuickMale.Location = new Point(244, 72);
         _btnQuickMale.Click += (_, _) => SetQuickGender(GenderFilter.MaleOnly);
         hero.Controls.Add(_btnQuickMale);
 
-        _btnQuickBoth = MakeButton("Both Genders", SubCardSlate, new Size(126, 30));
-        _btnQuickBoth.Location = new Point(418, 71);
+        _btnQuickBoth = MakeSecondaryButton("Both genders", new Size(126, 30));
+        _btnQuickBoth.Location = new Point(372, 72);
         _btnQuickBoth.Click += (_, _) => SetQuickGender(GenderFilter.Both);
         hero.Controls.Add(_btnQuickBoth);
 
-        _btnQuickNone = MakeButton("Off (No Blur)", SubCardSlate, new Size(120, 30));
-        _btnQuickNone.Location = new Point(552, 71);
+        _btnQuickNone = MakeSecondaryButton("Off (no blur)", new Size(120, 30));
+        _btnQuickNone.Location = new Point(506, 72);
         _btnQuickNone.Click += (_, _) => SetQuickGender(GenderFilter.None);
         hero.Controls.Add(_btnQuickNone);
 
         tlp.Controls.Add(hero, 0, 0);
 
         // 2. Quick Block card
-        var quick = new Panel { Dock = DockStyle.Fill, BackColor = SubCardSlate, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 8) };
+        var quick = MakeDockedCard(new Padding(12), new Padding(0, 0, 0, 12));
         quick.Controls.Add(new Label
         {
-            Text = "QUICK ADD BLOCKED WEBSITES & KEYWORDS",
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(56, 189, 248),
-            Location = new Point(14, 8),
+            Text = "Quick block website or keyword",
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = TextPrimary,
+            Location = new Point(16, 10),
             AutoSize = true
         });
 
-        quick.Controls.Add(new Label { Text = "Block Website:", Font = new Font("Segoe UI", 9f, FontStyle.Bold), Location = new Point(14, 38), Size = new Size(115, 22) });
-        _txtQuickSite = new TextBox { Location = new Point(135, 35), Size = new Size(340, 26), BackColor = BgSlate, ForeColor = Color.White };
-        var btnAddSite = MakeButton("+ Add Website", AccentPurple, new Size(135, 28));
-        btnAddSite.Location = new Point(485, 34);
+        quick.Controls.Add(new Label { Text = "Website", Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = TextSecondary, Location = new Point(16, 40), Size = new Size(100, 22) });
+        _txtQuickSite = MakeTextBox(124, 37, 352);
+        var btnAddSite = MakePrimaryButton("Add website", new Size(132, 28));
+        btnAddSite.Location = new Point(484, 36);
         btnAddSite.Click += (_, _) => QuickAddWebsite();
         _txtQuickSite.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; QuickAddWebsite(); } };
         quick.Controls.Add(_txtQuickSite);
         quick.Controls.Add(btnAddSite);
 
-        quick.Controls.Add(new Label { Text = "Block Keyword:", Font = new Font("Segoe UI", 9f, FontStyle.Bold), Location = new Point(14, 74), Size = new Size(115, 22) });
-        _txtQuickKw = new TextBox { Location = new Point(135, 71), Size = new Size(340, 26), BackColor = BgSlate, ForeColor = Color.White };
-        var btnAddKw = MakeButton("+ Add Keyword", AccentPurple, new Size(135, 28));
-        btnAddKw.Location = new Point(485, 70);
+        quick.Controls.Add(new Label { Text = "Keyword", Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = TextSecondary, Location = new Point(16, 76), Size = new Size(100, 22) });
+        _txtQuickKw = MakeTextBox(124, 73, 352);
+        var btnAddKw = MakePrimaryButton("Add keyword", new Size(132, 28));
+        btnAddKw.Location = new Point(484, 72);
         btnAddKw.Click += (_, _) => QuickAddKeyword();
         _txtQuickKw.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; QuickAddKeyword(); } };
         quick.Controls.Add(_txtQuickKw);
@@ -559,30 +619,31 @@ public sealed class MainForm : Form
 
         _lblQuickFeedback = new Label
         {
-            Location = new Point(14, 108),
-            Size = new Size(780, 38),
+            Location = new Point(16, 112),
+            Size = new Size(780, 32),
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(74, 222, 128)
+            ForeColor = AccentEmerald
         };
         quick.Controls.Add(_lblQuickFeedback);
         tlp.Controls.Add(quick, 0, 1);
 
         // 3. Protection Health card
-        var health = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(12), AutoScroll = true };
+        var health = MakeDockedCard(new Padding(12), Padding.Empty);
+        health.AutoScroll = true;
         health.Controls.Add(new Label
         {
-            Text = "LIVE PROTECTION HEALTH",
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Location = new Point(14, 10),
+            Text = "Protection health",
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = TextPrimary,
+            Location = new Point(16, 10),
             AutoSize = true
         });
-        _lblHealthAi = CreateHealthRow(health, 36, "ONNX AI Engines:", "Loading best_320s + pordav4x3 + image_safety_xs + mobileclip + yamnet...");
-        _lblHealthOverlay = CreateHealthRow(health, 64, "Capture-Excluded Overlay:", "Checking WDA_EXCLUDEFROMCAPTURE...");
-        _lblHealthAudio = CreateHealthRow(health, 92, "WASAPI Playback Audio AI:", "Waiting...");
-        _lblHealthSkip = CreateHealthRow(health, 120, "Hybrid Timestamp Skip:", "Checking...");
-        _lblHealthScan = CreateHealthRow(health, 148, "Last Screen Scan:", "Waiting for first frame...");
-        _lblHealthBlocks = CreateHealthRow(health, 176, "Guard Interceptions:", "0 attempts blocked");
+        _lblHealthAi = CreateHealthRow(health, 38, "ONNX engines", "Loading best_320s, pordav4x3, image_safety_xs, mobileclip, yamnet...");
+        _lblHealthOverlay = CreateHealthRow(health, 66, "Screen overlay", "Checking WDA_EXCLUDEFROMCAPTURE...");
+        _lblHealthAudio = CreateHealthRow(health, 94, "Playback audio", "Waiting...");
+        _lblHealthSkip = CreateHealthRow(health, 122, "Timestamp skip", "Checking...");
+        _lblHealthScan = CreateHealthRow(health, 150, "Last scan", "Waiting for first frame...");
+        _lblHealthBlocks = CreateHealthRow(health, 178, "Interceptions", "0 blocked");
         tlp.Controls.Add(health, 0, 2);
 
         page.Controls.Add(tlp);
@@ -590,58 +651,58 @@ public sealed class MainForm : Form
 
     private void BuildAiTab(TabPage page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(18), BackColor = BgSlate };
+        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
 
-        var cardGender = MakeCard(14, 14, 880, 166);
-        cardGender.Controls.Add(MakeTitle("Gender Filter (PordaV4x3 + NudeNet Hybrid)", 14, 10));
-        _rbGenderFemale = MakeRadio(cardGender, "Female Only — Blur female bodies (plus face if Face Blurring ON)", 16, 40);
-        _rbGenderMale = MakeRadio(cardGender, "Male Only — Blur male bodies (plus face if Face Blurring ON)", 16, 68);
-        _rbGenderBoth = MakeRadio(cardGender, "Both — Blur semi-nude/nude bodies for both genders", 16, 96);
-        _rbGenderNone = MakeRadio(cardGender, "Off (No Blur) — Disable body/face blurring while keeping Intimate & ContentGuard active", 16, 124);
+        var cardGender = MakeCard(16, 16, 880, 164);
+        cardGender.Controls.Add(MakeTitle("Gender filter (PordaV4x3 + NudeNet)", 16, 12));
+        _rbGenderFemale = MakeRadio(cardGender, "Female only — blur female bodies (plus face when face blurring is on)", 16, 40);
+        _rbGenderMale = MakeRadio(cardGender, "Male only — blur male bodies (plus face when face blurring is on)", 16, 68);
+        _rbGenderBoth = MakeRadio(cardGender, "Both — blur semi-nude and nude bodies for both genders", 16, 96);
+        _rbGenderNone = MakeRadio(cardGender, "Off (no blur) — disable body blur while keeping intimate and domain guards active", 16, 124);
         _rbGenderFemale.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderMale.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderBoth.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderNone.CheckedChanged += (_, _) => SaveAiSettings();
         panel.Controls.Add(cardGender);
 
-        var cardFace = MakeCard(14, 192, 880, 210);
-        cardFace.Controls.Add(MakeTitle("Face Blurring & Detection Sensitivity", 14, 10));
+        var cardFace = MakeCard(16, 192, 880, 208);
+        cardFace.Controls.Add(MakeTitle("Face blurring and sensitivity", 16, 12));
         (_tglBlurFaces, _) = MakeSwitchRow(
             cardFace,
-            "Face Blurring",
-            "When OFF: preserves eyes/upper face while blurring throat/neck up to jawline. Turning OFF checks Uninstall Protection.",
-            14, 38, 850,
+            "Face blurring",
+            "When off, keeps upper face visible while blurring neck and body up to the jawline",
+            16, 40, 848,
             "Disable Face Blurring",
             v => { _config.BlurFaces = v; SaveAndSync(); });
 
-        _lblSensitivityVal = new Label { Text = "Sensitivity Threshold: 0.25", Location = new Point(16, 102), Size = new Size(420, 22), ForeColor = Color.FromArgb(196, 181, 253), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+        _lblSensitivityVal = new Label { Text = "Sensitivity threshold: 0.25", Location = new Point(16, 104), Size = new Size(424, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardFace.Controls.Add(_lblSensitivityVal);
-        _trkSensitivity = new TrackBar { Minimum = 15, Maximum = 45, TickFrequency = 5, Location = new Point(16, 128), Size = new Size(420, 40) };
-        _trkSensitivity.Scroll += (_, _) => _lblSensitivityVal.Text = $"Sensitivity Threshold: {_trkSensitivity.Value / 100f:F2} (0.15 = Max Protection, 0.45 = Stricter)";
+        _trkSensitivity = new TrackBar { Minimum = 15, Maximum = 45, TickFrequency = 5, Location = new Point(16, 128), Size = new Size(424, 40) };
+        _trkSensitivity.Scroll += (_, _) => _lblSensitivityVal.Text = $"Sensitivity threshold: {_trkSensitivity.Value / 100f:F2} (0.15 stricter blur, 0.45 fewer blurs)";
         _trkSensitivity.MouseUp += (_, _) => OnSensitivityCommitted();
         cardFace.Controls.Add(_trkSensitivity);
 
-        _lblIntervalVal = new Label { Text = "Scan Interval: 320 ms", Location = new Point(470, 102), Size = new Size(360, 22), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+        _lblIntervalVal = new Label { Text = "Scan interval: 320 ms", Location = new Point(468, 104), Size = new Size(360, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardFace.Controls.Add(_lblIntervalVal);
-        _trkInterval = new TrackBar { Minimum = 200, Maximum = 800, TickFrequency = 100, Location = new Point(470, 128), Size = new Size(360, 40) };
-        _trkInterval.Scroll += (_, _) => _lblIntervalVal.Text = $"Scan Interval: {_trkInterval.Value} ms";
+        _trkInterval = new TrackBar { Minimum = 200, Maximum = 800, TickFrequency = 100, Location = new Point(468, 128), Size = new Size(360, 40) };
+        _trkInterval.Scroll += (_, _) => _lblIntervalVal.Text = $"Scan interval: {_trkInterval.Value} ms";
         _trkInterval.MouseUp += (_, _) => SaveAiSettings();
         cardFace.Controls.Add(_trkInterval);
         panel.Controls.Add(cardFace);
 
-        var cardStyle = MakeCard(14, 414, 880, 185);
-        cardStyle.Controls.Add(MakeTitle("Overlay Blur Style & Opacity", 14, 10));
-        _rbStyleBlack = MakeRadio(cardStyle, "Solid Black (HaramBlur style — pitch black opaque)", 16, 40);
-        _rbStyleFrosted = MakeRadio(cardStyle, "Dark Frosted Glass (Deep translucent slate with subtle rim)", 16, 68);
-        _rbStyleLight = MakeRadio(cardStyle, "Light Censor Card (Clean bright censor block)", 16, 96);
+        var cardStyle = MakeCard(16, 412, 880, 168);
+        cardStyle.Controls.Add(MakeTitle("Overlay style and opacity", 16, 12));
+        _rbStyleBlack = MakeRadio(cardStyle, "Solid black — opaque matte cover", 16, 42);
+        _rbStyleFrosted = MakeRadio(cardStyle, "Dark frosted — translucent graphite cover with subtle rim", 16, 70);
+        _rbStyleLight = MakeRadio(cardStyle, "Light censor — bright neutral block", 16, 98);
         _rbStyleBlack.CheckedChanged += (_, _) => SaveAiSettings();
         _rbStyleFrosted.CheckedChanged += (_, _) => SaveAiSettings();
         _rbStyleLight.CheckedChanged += (_, _) => SaveAiSettings();
 
-        _lblOpacityVal = new Label { Text = "Blur Opacity: 100%", Location = new Point(490, 40), Size = new Size(340, 22), ForeColor = Color.FromArgb(196, 181, 253), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+        _lblOpacityVal = new Label { Text = "Blur opacity: 100%", Location = new Point(468, 42), Size = new Size(360, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardStyle.Controls.Add(_lblOpacityVal);
-        _trkOpacity = new TrackBar { Minimum = 50, Maximum = 100, TickFrequency = 10, Location = new Point(490, 68), Size = new Size(340, 40) };
-        _trkOpacity.Scroll += (_, _) => _lblOpacityVal.Text = $"Blur Opacity: {_trkOpacity.Value}%";
+        _trkOpacity = new TrackBar { Minimum = 50, Maximum = 100, TickFrequency = 10, Location = new Point(468, 68), Size = new Size(360, 40) };
+        _trkOpacity.Scroll += (_, _) => _lblOpacityVal.Text = $"Blur opacity: {_trkOpacity.Value}%";
         _trkOpacity.MouseUp += (_, _) => SaveAiSettings();
         cardStyle.Controls.Add(_trkOpacity);
         panel.Controls.Add(cardStyle);
@@ -651,78 +712,78 @@ public sealed class MainForm : Form
 
     private void BuildIntimateTab(TabPage page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(18), BackColor = BgSlate };
+        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
 
-        var cardIntimate = MakeCard(14, 14, 880, 206);
-        cardIntimate.Controls.Add(MakeTitle("Intimate Video, Scene & WASAPI Audio Guard", 14, 10));
+        var cardIntimate = MakeCard(16, 16, 880, 208);
+        cardIntimate.Controls.Add(MakeTitle("Intimate scene and playback audio guard", 16, 12));
 
         (_tglIntimateGuard, _) = MakeSwitchRow(
             cardIntimate,
-            "Auto-Action on Intimate Scenes",
-            "Detects kissing, bed scenes, explicit visuals & moaning audio; blurs immediately first, then skips or exits",
-            14, 36, 850,
+            "Auto-action on intimate scenes",
+            "Covers the screen first, then skips or exits on kissing, bed scenes, explicit frames, or moaning audio",
+            16, 40, 848,
             "Disable Intimate Video Guard",
             v => { _config.IntimateGuardEnabled = v; SaveAndSync(); });
 
         (_tglIntimateAudio, _) = MakeSwitchRow(
             cardIntimate,
-            "System Playback Audio AI (WASAPI + yamnet.onnx)",
-            "On-device system audio analysis, strictly visual-first gated so safe daylight dialogue never triggers",
-            14, 92, 850,
+            "System playback audio analysis (WASAPI + yamnet.onnx)",
+            "Visual-first gated audio check so normal dialogue does not trigger",
+            16, 96, 848,
             "Disable Playback Audio AI",
             v => { _config.IntimateAudioEnabled = v; SaveAndSync(); });
 
         (_tglAutoMovieAudio, _) = MakeSwitchRow(
             cardIntimate,
-            "Auto Audio Guard on Video Players",
-            "Automatically monitors playback audio on VLC, Stremio, Nuvio, MPV, Kodi & browser video players",
-            14, 148, 850,
+            "Auto audio guard on video players",
+            "Monitors playback audio on VLC, Stremio, Nuvio, MPV, Kodi, and browser video players",
+            16, 152, 848,
             "Disable Auto Video Player Audio",
             v => { _config.AutoMovieAudioEnabled = v; SaveAndSync(); });
 
         panel.Controls.Add(cardIntimate);
 
-        var cardSkip = MakeCard(14, 232, 880, 290);
-        cardSkip.Controls.Add(MakeTitle("Hybrid Community & Custom Timestamp Skip (CleanStream + MediaSession + MCF)", 14, 10));
+        var cardSkip = MakeCard(16, 236, 880, 292);
+        cardSkip.Controls.Add(MakeTitle("Community and custom timestamp skip", 16, 12));
 
         (_tglCommunitySkip, _) = MakeSwitchRow(
             cardSkip,
-            "Hybrid Timestamp Skip (CleanStream + Custom)",
-            "Pre-emptively jumps past verified CleanStream & custom timestamps with zero delay; falls back to on-device AI",
-            14, 36, 850,
+            "Hybrid timestamp skip (CleanStream + custom)",
+            "Jumps past verified CleanStream and custom timestamps; falls back to on-device detection",
+            16, 40, 848,
             "Disable Hybrid Timestamp Skip",
             v => { _config.CommunitySkipEnabled = v; SaveAndSync(); });
 
         _lblSkipLiveInfo = new Label
         {
-            Text = "Windows MediaSession Sync Ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)",
-            Location = new Point(16, 94),
-            Size = new Size(845, 20),
-            ForeColor = Color.FromArgb(56, 189, 248),
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold)
+            Text = "Windows MediaSession sync ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)",
+            Location = new Point(16, 96),
+            Size = new Size(844, 20),
+            ForeColor = TextSecondary,
+            Font = new Font("Segoe UI", 8.8f)
         };
         cardSkip.Controls.Add(_lblSkipLiveInfo);
 
         _lblCustomSkipTitle = new Label
         {
-            Text = "Custom Movie / Episode Timestamps (0)",
-            Location = new Point(16, 120),
+            Text = "Custom movie and episode timestamps (0)",
+            Location = new Point(16, 124),
             Size = new Size(560, 24),
-            ForeColor = Color.White,
+            ForeColor = TextPrimary,
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
         };
         cardSkip.Controls.Add(_lblCustomSkipTitle);
 
-        var btnAddCustomSkip = MakeButton("+ Add Custom Timestamps / MCF", AccentPurple, new Size(250, 30));
-        btnAddCustomSkip.Location = new Point(614, 116);
+        var btnAddCustomSkip = MakePrimaryButton("Add custom timestamps", new Size(216, 30));
+        btnAddCustomSkip.Location = new Point(648, 120);
         btnAddCustomSkip.Click += (_, _) => ShowAddCustomTimestampDialog();
         cardSkip.Controls.Add(btnAddCustomSkip);
 
         _flpCustomSkips = new FlowLayoutPanel
         {
-            Location = new Point(16, 152),
-            Size = new Size(848, 124),
-            BackColor = BgSlate,
+            Location = new Point(16, 156),
+            Size = new Size(848, 120),
+            BackColor = BgCanvas,
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
@@ -731,19 +792,19 @@ public sealed class MainForm : Form
         cardSkip.Controls.Add(_flpCustomSkips);
         panel.Controls.Add(cardSkip);
 
-        var cardAction = MakeCard(14, 534, 880, 125);
-        cardAction.Controls.Add(MakeTitle("When Intimate Scene Triggers", 14, 10));
-        _rbActionSmart = MakeRadio(cardAction, "Smart Context (Reels/Shorts -> Next Reel; Movies/Players/Streaming -> Endless +Skip Forward; Web -> Close Tab)", 16, 42);
-        _rbActionBack = MakeRadio(cardAction, "Always Exit Video (Blur First, Pause Playback & Close Tab / Back)", 16, 74);
+        var cardAction = MakeCard(16, 540, 880, 124);
+        cardAction.Controls.Add(MakeTitle("Action when an intimate scene triggers", 16, 12));
+        _rbActionSmart = MakeRadio(cardAction, "Smart context (Reels/Shorts: next reel; players and streaming: progressive skip; general web: close tab)", 16, 44);
+        _rbActionBack = MakeRadio(cardAction, "Always exit video (blur first, pause playback, and close tab or go back)", 16, 76);
         _rbActionSmart.CheckedChanged += (_, _) => SaveIntimateSettings();
         _rbActionBack.CheckedChanged += (_, _) => SaveIntimateSettings();
         panel.Controls.Add(cardAction);
 
-        var cardDrm = MakeCard(14, 671, 880, 148);
-        cardDrm.Controls.Add(MakeTitle("DRM Streaming Policy (Netflix, Prime Video, Hotstar, Chorki, Hoichoi)", 14, 10));
-        _rbDrmWarn = MakeRadio(cardDrm, "Show Warning Notice once per session when DRM streaming may restrict capture", 16, 40);
-        _rbDrmBlock = MakeRadio(cardDrm, "Auto-Block DRM Apps & Sites", 16, 70);
-        _rbDrmOff = MakeRadio(cardDrm, "Off (Allow silently)", 16, 100);
+        var cardDrm = MakeCard(16, 676, 880, 144);
+        cardDrm.Controls.Add(MakeTitle("DRM streaming policy (Netflix, Prime Video, Hotstar, Chorki, Hoichoi)", 16, 12));
+        _rbDrmWarn = MakeRadio(cardDrm, "Show notice once per session when DRM streaming may restrict capture", 16, 42);
+        _rbDrmBlock = MakeRadio(cardDrm, "Auto-block DRM apps and sites", 16, 72);
+        _rbDrmOff = MakeRadio(cardDrm, "Off (allow silently)", 16, 102);
         _rbDrmWarn.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.WarnOnly);
         _rbDrmBlock.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.AutoBlock);
         _rbDrmOff.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.Off);
@@ -754,17 +815,17 @@ public sealed class MainForm : Form
 
     private void BuildGuardTab(TabPage page)
     {
-        var tlp = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(14), RowCount = 2, ColumnCount = 1 };
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 298));
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 420));
+        var tlp = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), RowCount = 2, ColumnCount = 1 };
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 424));
 
-        var togglesCard = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 10) };
-        togglesCard.Controls.Add(MakeTitle("Protection Modules & Uninstall Protection (Mobile v5.3 Parity)", 12, 6));
+        var togglesCard = MakeDockedCard(new Padding(12), new Padding(0, 0, 0, 12));
+        togglesCard.Controls.Add(MakeTitle("Protection modules and uninstall lock", 12, 8));
 
-        (_tglWebsiteBlocker, _) = MakeSwitchRow(togglesCard, "Website & Domain Blocker", "Blocks 60+ adult domains & custom sites via DNS/hosts + URL", 12, 34, 430, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
-        (_tglKeywordBlocker, _) = MakeSwitchRow(togglesCard, "Keyword & Search Blocker", "Blocks adult & custom words in URLs, titles & search bars", 12, 84, 430, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
-        (_tglAppBlocker, _) = MakeSwitchRow(togglesCard, "Blocked Apps Watchdog (.exe)", "Closes custom blocked desktop apps immediately on launch", 12, 134, 430, "Disable App Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
-        (_tglBlockIncognito, _) = MakeSwitchRow(togglesCard, "Block Incognito / Private Mode", "Disables Chrome/Brave/Edge/Firefox private windows", 12, 184, 430, "Allow Incognito Mode", v =>
+        (_tglWebsiteBlocker, _) = MakeSwitchRow(togglesCard, "Website and domain blocker", "Blocks adult domains and custom sites via hosts and URL rules", 12, 36, 430, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
+        (_tglKeywordBlocker, _) = MakeSwitchRow(togglesCard, "Keyword and search blocker", "Blocks adult and custom words in URLs, titles, and search bars", 12, 86, 430, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
+        (_tglAppBlocker, _) = MakeSwitchRow(togglesCard, "Blocked apps watchdog (.exe)", "Closes custom blocked desktop apps on launch", 12, 136, 430, "Disable App Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
+        (_tglBlockIncognito, _) = MakeSwitchRow(togglesCard, "Block incognito and private mode", "Disables Chrome, Brave, Edge, and Firefox private windows", 12, 186, 430, "Allow Incognito Mode", v =>
         {
             _config.BlockIncognito = v;
             if (v) InstallerEngine.EnforceIncognitoPolicies();
@@ -773,20 +834,20 @@ public sealed class MainForm : Form
         });
         (_tglSevereNudity, _) = MakeSwitchRow(
             togglesCard,
-            "Severe / Extreme Nudity Blocker",
-            "Blocks 52+ IMDb Parents Guide Severe/Extreme titles + live api.tiffara.com checks",
-            12, 234, 880,
+            "Severe / extreme nudity blocker",
+            "Blocks 52 built-in IMDb Severe/Extreme titles plus live Parents Guide checks",
+            12, 236, 880,
             "Disable Severe Nudity Blocker",
             v => { _config.SevereNudityBlockerEnabled = v; SaveAndSync(); });
 
-        (_tglCrossBlock, _) = MakeSwitchRow(togglesCard, "5-in-10m Auto-Lockout", "Locks screen 5 min after 5 blocked attempts in 10 min", 462, 34, 430, "Disable Auto-Lockout", v => { _config.CrossBlockLockoutEnabled = v; SaveAndSync(); });
-        (_tglSocialBlock, _) = MakeSwitchRow(togglesCard, "Block Social Media Sites", "Also blocks Instagram, Facebook, TikTok, Reddit, X, Telegram", 462, 84, 430, "Unblock Social Sites", v => { _config.BlockSocialDistractions = v; SaveAndSync(); });
-        (_tglHostsBlock, _) = MakeSwitchRow(togglesCard, "System Hosts File Blocking", "Enforces OS-level domain blocklist in Windows hosts file", 462, 134, 430, "Disable Hosts Blocking", v => { _config.BlockHostsFile = v; SaveAndSync(); });
+        (_tglCrossBlock, _) = MakeSwitchRow(togglesCard, "5-in-10m auto-lockout", "Locks screen 5 min after 5 blocked attempts in 10 min", 462, 36, 430, "Disable Auto-Lockout", v => { _config.CrossBlockLockoutEnabled = v; SaveAndSync(); });
+        (_tglSocialBlock, _) = MakeSwitchRow(togglesCard, "Block social media sites", "Blocks Instagram, Facebook, TikTok, Reddit, X, and Telegram", 462, 86, 430, "Unblock Social Sites", v => { _config.BlockSocialDistractions = v; SaveAndSync(); });
+        (_tglHostsBlock, _) = MakeSwitchRow(togglesCard, "System hosts file blocking", "Writes blocked domains to the Windows hosts file", 462, 136, 430, "Disable Hosts Blocking", v => { _config.BlockHostsFile = v; SaveAndSync(); });
         (_tglTamperGuard, _lblTamperGuardSub) = MakeSwitchRow(
             togglesCard,
-            "Uninstall Protection",
+            "Uninstall protection",
             GetUninstallProtectionSubtitle(false),
-            462, 184, 430,
+            462, 186, 430,
             "Disable Uninstall Protection",
             SetUninstallProtection,
             isUninstallProtectionToggle: true);
@@ -888,160 +949,160 @@ public sealed class MainForm : Form
 
     private void BuildSecurityTab(TabPage page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(18), BackColor = BgSlate };
+        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
 
-        // Uninstall Protection Card (synced with Guard tab, matching Mobile SettingsScreen)
-        var cardTamper = MakeCard(14, 14, 880, 102);
-        cardTamper.Controls.Add(MakeTitle("Uninstall Protection & Settings Tamper Shield", 14, 10));
+        // Uninstall Protection Card
+        var cardTamper = MakeCard(16, 16, 880, 100);
+        cardTamper.Controls.Add(MakeTitle("Uninstall protection and tamper shield", 16, 12));
         (_tglSecurityTamper, _lblSecurityTamperSub) = MakeSwitchRow(
             cardTamper,
-            "Uninstall Protection",
+            "Uninstall protection",
             GetUninstallProtectionSubtitle(false),
-            14, 38, 850,
+            16, 40, 848,
             "Disable Uninstall Protection",
             SetUninstallProtection,
             isUninstallProtectionToggle: true);
         panel.Controls.Add(cardTamper);
 
-        // Unlock Method & Zero-Setup Cloudflare OTP Card
-        var cardOtp = MakeCard(14, 128, 880, 260);
-        cardOtp.Controls.Add(MakeTitle("Unlock Method & Zero-Setup OTP Relay (Email / Telegram @SaveGaze_Bot)", 14, 10));
+        // Unlock Method & OTP Card
+        var cardOtp = MakeCard(16, 128, 880, 260);
+        cardOtp.Controls.Add(MakeTitle("Unlock method and OTP relay (Email or @SaveGaze_Bot)", 16, 12));
 
-        _rbUnlockPw = MakeRadio(cardOtp, "Password & phrase (Master password + 40s commitment sentence)", 16, 38);
-        _rbUnlockEmail = MakeRadio(cardOtp, "Email code (6-digit OTP to verified email — fail-closed offline)", 16, 64);
-        _rbUnlockTelegram = MakeRadio(cardOtp, "Telegram code (6-digit OTP via @SaveGaze_Bot — fail-closed offline)", 16, 90);
+        _rbUnlockPw = MakeRadio(cardOtp, "Password and phrase (master password + 40s commitment sentence)", 16, 40);
+        _rbUnlockEmail = MakeRadio(cardOtp, "Email code (6-digit OTP to verified email — fail-closed offline)", 16, 66);
+        _rbUnlockTelegram = MakeRadio(cardOtp, "Telegram code (6-digit OTP via @SaveGaze_Bot — fail-closed offline)", 16, 92);
         _rbUnlockPw.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.PasswordAndSentence);
         _rbUnlockEmail.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.EmailOtp);
         _rbUnlockTelegram.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.TelegramOtp);
 
-        cardOtp.Controls.Add(new Label { Text = "Verified Email:", Location = new Point(16, 126), Size = new Size(105, 22), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
-        _txtOtpEmail = new TextBox { Location = new Point(126, 123), Size = new Size(280, 25), BackColor = BgSlate, ForeColor = Color.White, PlaceholderText = "name@example.com" };
+        cardOtp.Controls.Add(new Label { Text = "Verified email", Location = new Point(16, 128), Size = new Size(104, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+        _txtOtpEmail = MakeTextBox(124, 125, 280, "name@example.com");
         cardOtp.Controls.Add(_txtOtpEmail);
 
-        _btnVerifyEmail = MakeButton("Verify & Save Email", Color.FromArgb(56, 189, 248), new Size(155, 28));
-        _btnVerifyEmail.ForeColor = Color.FromArgb(15, 23, 42);
-        _btnVerifyEmail.Location = new Point(416, 122);
+        _btnVerifyEmail = MakePrimaryButton("Verify and save", new Size(148, 28));
+        _btnVerifyEmail.Location = new Point(412, 124);
         _btnVerifyEmail.Click += (_, _) => VerifyAndSaveEmail();
         cardOtp.Controls.Add(_btnVerifyEmail);
 
-        _btnRemoveEmail = MakeButton("Remove Email", Color.FromArgb(51, 65, 85), new Size(122, 28));
-        _btnRemoveEmail.Location = new Point(580, 122);
+        _btnRemoveEmail = MakeSecondaryButton("Remove email", new Size(124, 28));
+        _btnRemoveEmail.Location = new Point(568, 124);
         _btnRemoveEmail.Click += (_, _) => RemoveVerifiedEmail();
         cardOtp.Controls.Add(_btnRemoveEmail);
 
-        _lblEmailStatus = new Label { Location = new Point(126, 152), Size = new Size(730, 20), Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(148, 163, 184) };
+        _lblEmailStatus = new Label { Location = new Point(124, 156), Size = new Size(732, 20), Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
         cardOtp.Controls.Add(_lblEmailStatus);
 
-        cardOtp.Controls.Add(new Label { Text = "Telegram Bot:", Location = new Point(16, 186), Size = new Size(105, 22), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
-        _btnConnectTelegram = MakeButton("Connect @SaveGaze_Bot", AccentPurple, new Size(185, 30));
-        _btnConnectTelegram.Location = new Point(126, 182);
+        cardOtp.Controls.Add(new Label { Text = "Telegram bot", Location = new Point(16, 188), Size = new Size(104, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+        _btnConnectTelegram = MakePrimaryButton("Connect @SaveGaze_Bot", new Size(184, 30));
+        _btnConnectTelegram.Location = new Point(124, 184);
         _btnConnectTelegram.Click += async (_, _) => await StartTelegramPairingAsync();
         cardOtp.Controls.Add(_btnConnectTelegram);
 
-        _btnCancelPair = MakeButton("Cancel Pairing", Color.FromArgb(51, 65, 85), new Size(125, 30));
-        _btnCancelPair.Location = new Point(320, 182);
+        _btnCancelPair = MakeSecondaryButton("Cancel pairing", new Size(124, 30));
+        _btnCancelPair.Location = new Point(316, 184);
         _btnCancelPair.Visible = false;
         _btnCancelPair.Click += (_, _) => StopTelegramPairing("Telegram pairing cancelled.");
         cardOtp.Controls.Add(_btnCancelPair);
 
-        _btnDisconnectTelegram = MakeButton("Disconnect Telegram", Color.FromArgb(51, 65, 85), new Size(160, 30));
-        _btnDisconnectTelegram.Location = new Point(320, 182);
+        _btnDisconnectTelegram = MakeSecondaryButton("Disconnect Telegram", new Size(156, 30));
+        _btnDisconnectTelegram.Location = new Point(316, 184);
         _btnDisconnectTelegram.Visible = false;
         _btnDisconnectTelegram.Click += (_, _) => DisconnectTelegram();
         cardOtp.Controls.Add(_btnDisconnectTelegram);
 
-        _lblTelegramStatus = new Label { Location = new Point(126, 218), Size = new Size(730, 28), Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(148, 163, 184) };
+        _lblTelegramStatus = new Label { Location = new Point(124, 220), Size = new Size(732, 28), Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
         cardOtp.Controls.Add(_lblTelegramStatus);
         panel.Controls.Add(cardOtp);
 
         // Master Password Card
-        var cardPw = MakeCard(14, 400, 880, 168);
-        cardPw.Controls.Add(MakeTitle("Master Password Protection", 14, 10));
-        cardPw.Controls.Add(new Label { Text = "Current Password:", Location = new Point(16, 48), Size = new Size(135, 22) });
-        _txtCurPw = new TextBox { PasswordChar = '*', Location = new Point(155, 45), Size = new Size(220, 25), BackColor = BgSlate, ForeColor = Color.White };
+        var cardPw = MakeCard(16, 400, 880, 168);
+        cardPw.Controls.Add(MakeTitle("Master password", 16, 12));
+        cardPw.Controls.Add(new Label { Text = "Current password", Location = new Point(16, 48), Size = new Size(132, 22), ForeColor = TextSecondary });
+        _txtCurPw = MakeTextBox(152, 45, 224);
+        _txtCurPw.PasswordChar = '*';
         cardPw.Controls.Add(_txtCurPw);
 
-        cardPw.Controls.Add(new Label { Text = "New Password:", Location = new Point(16, 84), Size = new Size(135, 22) });
-        _txtNewPw = new TextBox { PasswordChar = '*', Location = new Point(155, 81), Size = new Size(220, 25), BackColor = BgSlate, ForeColor = Color.White };
+        cardPw.Controls.Add(new Label { Text = "New password", Location = new Point(16, 84), Size = new Size(132, 22), ForeColor = TextSecondary });
+        _txtNewPw = MakeTextBox(152, 81, 224);
+        _txtNewPw.PasswordChar = '*';
         cardPw.Controls.Add(_txtNewPw);
 
-        var btnPw = MakeButton("Set / Update Password", Color.FromArgb(56, 189, 248), new Size(175, 30));
-        btnPw.ForeColor = Color.FromArgb(15, 23, 42);
-        btnPw.Location = new Point(392, 79);
+        var btnPw = MakePrimaryButton("Update password", new Size(164, 30));
+        btnPw.Location = new Point(388, 79);
         btnPw.Click += (_, _) => UpdateMasterPassword();
         cardPw.Controls.Add(btnPw);
 
-        _btnClearPw = MakeButton("Remove Password", Color.FromArgb(51, 65, 85), new Size(155, 30));
-        _btnClearPw.Location = new Point(578, 79);
+        _btnClearPw = MakeSecondaryButton("Remove password", new Size(152, 30));
+        _btnClearPw.Location = new Point(560, 79);
         _btnClearPw.Click += (_, _) => ClearMasterPassword();
         cardPw.Controls.Add(_btnClearPw);
 
-        _lblPwFeedback = new Label { Location = new Point(16, 122), Size = new Size(760, 26), Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        _lblPwFeedback = new Label { Location = new Point(16, 124), Size = new Size(760, 24), Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardPw.Controls.Add(_lblPwFeedback);
         panel.Controls.Add(cardPw);
 
         // Browser Extension & Native Host Card
-        var cardExt = MakeCard(14, 580, 880, 136);
-        cardExt.Controls.Add(MakeTitle("Chrome / Brave / Edge Extension Sync", 14, 10));
-        cardExt.Controls.Add(new Label { Text = "Extension ID:", Location = new Point(16, 46), Size = new Size(110, 22) });
-        _txtExtId = new TextBox { Location = new Point(130, 43), Size = new Size(340, 25), BackColor = BgSlate, ForeColor = Color.White };
+        var cardExt = MakeCard(16, 580, 880, 136);
+        cardExt.Controls.Add(MakeTitle("Browser extension sync (Chrome, Brave, Edge)", 16, 12));
+        cardExt.Controls.Add(new Label { Text = "Extension ID", Location = new Point(16, 48), Size = new Size(104, 22), ForeColor = TextSecondary });
+        _txtExtId = MakeTextBox(124, 45, 344);
         cardExt.Controls.Add(_txtExtId);
 
-        var btnBindExt = MakeButton("Register Native Host", AccentPurple, new Size(165, 30));
-        btnBindExt.Location = new Point(485, 41);
+        var btnBindExt = MakePrimaryButton("Register native host", new Size(164, 30));
+        btnBindExt.Location = new Point(480, 43);
         btnBindExt.Click += (_, _) =>
         {
             _config.ExtensionId = _txtExtId.Text.Trim();
             _config.Save();
             InstallerEngine.RegisterNativeMessagingHost(AppContext.BaseDirectory, _config.ExtensionId);
-            MessageBox.Show($"Native Messaging registered for Chrome, Brave & Edge ({BrandConfig.NativeHostName}).",
+            MessageBox.Show($"Native Messaging registered for Chrome, Brave, and Edge ({BrandConfig.NativeHostName}).",
                 BrandConfig.DesktopDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         cardExt.Controls.Add(btnBindExt);
 
-        var btnOpenExt = MakeButton("Open Extension Folder", Color.FromArgb(51, 65, 85), new Size(175, 30));
-        btnOpenExt.Location = new Point(665, 41);
+        var btnOpenExt = MakeSecondaryButton("Open extension folder", new Size(172, 30));
+        btnOpenExt.Location = new Point(652, 43);
         btnOpenExt.Click += (_, _) => OpenExtensionFolder();
         cardExt.Controls.Add(btnOpenExt);
 
         cardExt.Controls.Add(new Label
         {
-            Text = "Load the SaveGaze extension folder in chrome://extensions or brave://extensions (Developer mode) to sync keywords, websites & timestamps.",
-            Location = new Point(16, 84),
-            Size = new Size(840, 36),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            Text = "Load the SaveGaze extension folder in chrome://extensions or brave://extensions (Developer mode) to sync lists and timestamps.",
+            Location = new Point(16, 86),
+            Size = new Size(840, 32),
+            ForeColor = TextMuted,
             Font = new Font("Segoe UI", 8.5f)
         });
         panel.Controls.Add(cardExt);
 
-        // GitHub Release Auto-Updater + Uninstall Card
-        var cardUpd = MakeCard(14, 728, 880, 198);
-        cardUpd.Controls.Add(MakeTitle($"App Updates & Uninstall ({BrandConfig.DesktopDisplayName} v{BrandConfig.AppVersion})", 14, 10));
+        // App Updates & Uninstall Card
+        var cardUpd = MakeCard(16, 728, 880, 196);
+        cardUpd.Controls.Add(MakeTitle($"Updates and uninstall ({BrandConfig.DesktopDisplayName} v{BrandConfig.AppVersion})", 16, 12));
 
         (_tglAutoUpdates, _) = MakeSwitchRow(
             cardUpd,
-            "Auto-Check on App Launch",
-            "Automatically check GitHub Releases (pc-v*) when opening SaveGaze. Updates always work seamlessly even when Uninstall Protection is ON.",
-            14, 36, 850,
+            "Auto-check on launch",
+            "Checks GitHub Releases (pc-v*) on startup. Updates work even when uninstall protection is on",
+            16, 40, 848,
             "Disable Auto-Check Updates",
             v => { _config.AutoCheckUpdates = v; _config.Save(); });
 
-        _btnCheckUpdates = MakeButton("Check for Updates", AccentPurple, new Size(180, 34));
-        _btnCheckUpdates.Location = new Point(16, 98);
+        _btnCheckUpdates = MakePrimaryButton("Check for updates", new Size(172, 34));
+        _btnCheckUpdates.Location = new Point(16, 100);
         _btnCheckUpdates.Click += async (_, _) => await CheckUpdatesAsync(manual: true);
         cardUpd.Controls.Add(_btnCheckUpdates);
 
         _lblUpdateStatus = new Label
         {
-            Text = $"Installed: v{BrandConfig.AppVersion} (Branch: {BrandConfig.PcBranch}) — In-app & installer updates always allowed",
-            Location = new Point(210, 106),
+            Text = $"Installed: v{BrandConfig.AppVersion} ({BrandConfig.PcBranch}) · Updates always allowed",
+            Location = new Point(204, 108),
             Size = new Size(640, 24),
-            ForeColor = Color.FromArgb(148, 163, 184)
+            ForeColor = TextMuted
         };
         cardUpd.Controls.Add(_lblUpdateStatus);
 
-        _btnUninstall = MakeButton($"Uninstall {BrandConfig.AppName}", Color.FromArgb(225, 29, 72), new Size(340, 36));
-        _btnUninstall.Location = new Point(16, 146);
+        _btnUninstall = MakeButton($"Uninstall {BrandConfig.AppName}", AccentCrimson, new Size(320, 34));
+        _btnUninstall.Location = new Point(16, 148);
         _btnUninstall.Click += (_, _) => PromptUninstall();
         cardUpd.Controls.Add(_btnUninstall);
 
@@ -1105,7 +1166,7 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             _lblHealthAi.Text = "Failed to initialize ONNX models: " + ex.Message;
-            _lblHealthAi.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblHealthAi.ForeColor = AccentCrimson;
         }
     }
 
@@ -1122,14 +1183,14 @@ public sealed class MainForm : Form
 
             _tglBlurFaces.Checked = _config.BlurFaces;
             _trkSensitivity.Value = Math.Clamp((int)Math.Round(_config.Sensitivity * 100f), 15, 45);
-            _lblSensitivityVal.Text = $"Sensitivity Threshold: {_config.Sensitivity:F2} (0.15 = Max Protection, 0.45 = Stricter)";
+            _lblSensitivityVal.Text = $"Sensitivity threshold: {_config.Sensitivity:F2} (0.15 stricter blur, 0.45 fewer blurs)";
             _trkInterval.Value = Math.Clamp(_config.ScanIntervalMs, 200, 800);
-            _lblIntervalVal.Text = $"Scan Interval: {_config.ScanIntervalMs} ms";
+            _lblIntervalVal.Text = $"Scan interval: {_config.ScanIntervalMs} ms";
             _rbStyleBlack.Checked = _config.BlurStyle == BlurStyle.SolidBlack;
             _rbStyleFrosted.Checked = _config.BlurStyle == BlurStyle.DarkFrosted;
             _rbStyleLight.Checked = _config.BlurStyle == BlurStyle.LightCensor;
             _trkOpacity.Value = Math.Clamp(_config.BlurOpacity, 50, 100);
-            _lblOpacityVal.Text = $"Blur Opacity: {_config.BlurOpacity}%";
+            _lblOpacityVal.Text = $"Blur opacity: {_config.BlurOpacity}%";
 
             _tglIntimateGuard.Checked = _config.IntimateGuardEnabled;
             _tglIntimateAudio.Checked = _config.IntimateAudioEnabled;
@@ -1156,11 +1217,10 @@ public sealed class MainForm : Form
             _lblTamperGuardSub.Text = tamperSub;
             _lblSecurityTamperSub.Text = tamperSub;
             _btnUninstall.Text = _config.TamperGuardEnabled
-                ? $"Uninstall Blocked (Uninstall Protection ON)"
+                ? "Uninstall locked (uninstall protection on)"
                 : $"Uninstall {BrandConfig.AppName}";
-            _btnUninstall.BackColor = _config.TamperGuardEnabled
-                ? Color.FromArgb(51, 65, 85)
-                : Color.FromArgb(225, 29, 72);
+            _btnUninstall.BackColor = _config.TamperGuardEnabled ? BgRaised : AccentCrimson;
+            _btnUninstall.ForeColor = _config.TamperGuardEnabled ? TextMuted : TextPrimary;
 
             BindOtpUi();
             RefreshListCards();
@@ -1186,12 +1246,12 @@ public sealed class MainForm : Form
         _btnRemoveEmail.Visible = emailCfg.IsValid;
         if (emailCfg.IsValid)
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(74, 222, 128);
-            _lblEmailStatus.Text = $"Verified: {emailCfg.MaskedRecipient()} (changing or removing always verifies current email first)";
+            _lblEmailStatus.ForeColor = AccentEmerald;
+            _lblEmailStatus.Text = $"Verified: {emailCfg.MaskedRecipient()} (changing or removing verifies current email first)";
         }
         else
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(148, 163, 184);
+            _lblEmailStatus.ForeColor = TextMuted;
             _lblEmailStatus.Text = "Not configured. Enter an email and verify a 6-digit code via SaveGaze OTP relay.";
         }
 
@@ -1204,23 +1264,31 @@ public sealed class MainForm : Form
         {
             if (tgCfg.IsValid)
             {
-                _lblTelegramStatus.ForeColor = Color.FromArgb(74, 222, 128);
-                _lblTelegramStatus.Text = $"Connected to @SaveGaze_Bot: {tgCfg.DisplayLabel()} (partnerToken encrypted with Windows DPAPI)";
+                _lblTelegramStatus.ForeColor = AccentEmerald;
+                _lblTelegramStatus.Text = $"Connected to @SaveGaze_Bot: {tgCfg.DisplayLabel()} (partner token encrypted via Windows DPAPI)";
             }
             else
             {
-                _lblTelegramStatus.ForeColor = Color.FromArgb(148, 163, 184);
-                _lblTelegramStatus.Text = "Not connected. Click 'Connect @SaveGaze_Bot' to open Telegram and pair in 1 click.";
+                _lblTelegramStatus.ForeColor = TextMuted;
+                _lblTelegramStatus.Text = "Not connected. Click 'Connect @SaveGaze_Bot' to pair in Telegram.";
             }
         }
     }
 
     private void UpdateGenderQuickChips()
     {
-        _btnQuickFemale.BackColor = _config.GenderFilter == GenderFilter.FemaleOnly ? AccentPurple : SubCardSlate;
-        _btnQuickMale.BackColor = _config.GenderFilter == GenderFilter.MaleOnly ? AccentPurple : SubCardSlate;
-        _btnQuickBoth.BackColor = _config.GenderFilter == GenderFilter.Both ? AccentPurple : SubCardSlate;
-        _btnQuickNone.BackColor = _config.GenderFilter == GenderFilter.None ? AccentPurple : SubCardSlate;
+        StyleQuickChip(_btnQuickFemale, _config.GenderFilter == GenderFilter.FemaleOnly);
+        StyleQuickChip(_btnQuickMale, _config.GenderFilter == GenderFilter.MaleOnly);
+        StyleQuickChip(_btnQuickBoth, _config.GenderFilter == GenderFilter.Both);
+        StyleQuickChip(_btnQuickNone, _config.GenderFilter == GenderFilter.None);
+    }
+
+    private static void StyleQuickChip(Button btn, bool active)
+    {
+        btn.BackColor = active ? AccentEmerald : BgRaised;
+        btn.ForeColor = active ? BgCanvas : TextPrimary;
+        btn.FlatAppearance.BorderSize = active ? 0 : 1;
+        btn.FlatAppearance.BorderColor = BorderHairline;
     }
 
     private void RefreshListCards()
@@ -1283,8 +1351,8 @@ public sealed class MainForm : Form
             {
                 _flpCustomSkips.Controls.Add(new Label
                 {
-                    Text = "No custom entries yet. Click '+ Add Custom Timestamps / MCF' to add exact time ranges (e.g. 35:30-37:10) for unlisted movies or series.",
-                    ForeColor = Color.FromArgb(148, 163, 184),
+                    Text = "No custom entries yet. Click 'Add custom timestamps' to enter time ranges (for example 35:30-37:10) for unlisted movies or series.",
+                    ForeColor = TextMuted,
                     Font = new Font("Segoe UI", 8.8f),
                     Size = new Size(810, 42),
                     Margin = new Padding(4, 6, 4, 4)
@@ -1297,7 +1365,7 @@ public sealed class MainForm : Form
                 var row = new Panel
                 {
                     Size = new Size(814, 46),
-                    BackColor = SubCardSlate,
+                    BackColor = BgRaised,
                     Margin = new Padding(2, 2, 2, 4)
                 };
 
@@ -1305,7 +1373,7 @@ public sealed class MainForm : Form
                 {
                     Text = entry.DisplayTitle,
                     Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                    ForeColor = Color.White,
+                    ForeColor = TextPrimary,
                     Location = new Point(12, 4),
                     Size = new Size(730, 20)
                 });
@@ -1316,12 +1384,13 @@ public sealed class MainForm : Form
                 {
                     Text = segSummary,
                     Font = new Font("Segoe UI", 8.5f),
-                    ForeColor = Color.FromArgb(56, 189, 248),
+                    ForeColor = TextSecondary,
                     Location = new Point(12, 24),
                     Size = new Size(730, 18)
                 });
 
-                var btnDel = MakeButton("✕", Color.FromArgb(51, 65, 85), new Size(34, 30));
+                var btnDel = MakeSecondaryButton("✕", new Size(34, 30));
+                btnDel.ForeColor = AccentCrimson;
                 btnDel.Location = new Point(770, 8);
                 string keyCopy = entry.Key;
                 string titleCopy = entry.DisplayTitle;
@@ -1356,7 +1425,7 @@ public sealed class MainForm : Form
                 flp.Controls.Add(new Label
                 {
                     Text = "None added yet.",
-                    ForeColor = Color.FromArgb(148, 163, 184),
+                    ForeColor = TextMuted,
                     Font = new Font("Segoe UI", 8.5f),
                     AutoSize = true,
                     Margin = new Padding(4, 6, 4, 4)
@@ -1368,7 +1437,7 @@ public sealed class MainForm : Form
             {
                 var chip = new Panel
                 {
-                    BackColor = SubCardSlate,
+                    BackColor = BgRaised,
                     Height = 28,
                     Margin = new Padding(3),
                     Padding = new Padding(8, 4, 4, 4)
@@ -1377,8 +1446,8 @@ public sealed class MainForm : Form
                 {
                     Text = item,
                     AutoSize = true,
-                    ForeColor = Color.FromArgb(226, 232, 240),
-                    Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                    ForeColor = TextPrimary,
+                    Font = new Font("Segoe UI", 8.8f),
                     Location = new Point(8, 5)
                 };
                 chip.Controls.Add(lbl);
@@ -1387,8 +1456,8 @@ public sealed class MainForm : Form
                 {
                     Text = "✕",
                     FlatStyle = FlatStyle.Flat,
-                    BackColor = Color.FromArgb(51, 65, 85),
-                    ForeColor = Color.FromArgb(248, 113, 113),
+                    BackColor = BgCard,
+                    ForeColor = AccentCrimson,
                     Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
                     Size = new Size(22, 20),
                     Location = new Point(12 + textW, 4),
@@ -1421,13 +1490,14 @@ public sealed class MainForm : Form
         {
             _isBindingUi = false;
         }
-        _lblHeaderMaster.Text = on ? "Shield ON" : "Paused";
-        _lblHeaderMaster.ForeColor = on ? Color.FromArgb(74, 222, 128) : Color.FromArgb(250, 204, 21);
+        _lblHeaderMaster.Text = on ? "Shield on" : "Paused";
+        _lblHeaderMaster.ForeColor = on ? TextPrimary : TextMuted;
+        _statusDot.Invalidate();
         if (_trayToggleItem != null) _trayToggleItem.Text = on ? "Pause Protection" : "Resume Protection";
         _lblHomeHero.Text = on
-            ? $"{BrandConfig.DesktopDisplayName} Protection Active — System-Wide AI Shield Armed"
-            : $"{BrandConfig.DesktopDisplayName} Protection Paused — Toggle Switch ON to Resume";
-        _lblHomeHero.ForeColor = on ? Color.FromArgb(74, 222, 128) : Color.FromArgb(250, 204, 21);
+            ? $"{BrandConfig.DesktopDisplayName} protection active"
+            : $"{BrandConfig.DesktopDisplayName} paused — switch on to resume";
+        _lblHomeHero.ForeColor = on ? AccentEmerald : AccentAmber;
     }
 
     private void RefreshHealthLabels()
@@ -1438,24 +1508,28 @@ public sealed class MainForm : Form
         {
             _lblHealthAi.Text = snap.DetectorReady
                 ? (snap.ClipActive
-                    ? "Ready (best_320s + pordav4x3 + image_safety_xs + mobileclip + yamnet)"
-                    : "Ready (best_320s + pordav4x3 + image_safety_xs + yamnet)")
+                    ? "Ready (best_320s, pordav4x3, image_safety_xs, mobileclip, yamnet)"
+                    : "Ready (best_320s, pordav4x3, image_safety_xs, yamnet)")
                 : "Loading...";
-            _lblHealthAi.ForeColor = snap.DetectorReady ? Color.FromArgb(74, 222, 128) : Color.FromArgb(250, 204, 21);
-            _lblHealthOverlay.Text = _overlay.IsOverlayActive ? "Active & Capture-Excluded (WDA_EXCLUDEFROMCAPTURE)" : "Active (Layered Window)";
-            _lblHealthOverlay.ForeColor = Color.FromArgb(74, 222, 128);
+            _lblHealthAi.ForeColor = snap.DetectorReady ? AccentEmerald : AccentAmber;
+            _lblHealthOverlay.Text = _overlay.IsCleanCapture
+                ? "Active · capture-excluded (WDA_EXCLUDEFROMCAPTURE)"
+                : "Active · layered overlay";
+            _lblHealthOverlay.ForeColor = _overlay.IsCleanCapture ? AccentEmerald : TextSecondary;
             _lblHealthAudio.Text = snap.AudioStatus;
-            _lblHealthAudio.ForeColor = snap.AudioActive ? Color.FromArgb(74, 222, 128) : Color.FromArgb(148, 163, 184);
+            _lblHealthAudio.ForeColor = snap.AudioActive ? AccentEmerald : TextMuted;
             string skipText = snap.ActiveSkipMatchInfo
-                ?? (_config.CommunitySkipEnabled ? "Ready (CleanStream + Custom MCF + MediaSession)" : "Off");
+                ?? (_config.CommunitySkipEnabled ? "Ready (CleanStream, custom MCF, MediaSession)" : "Off");
             _lblHealthSkip.Text = skipText;
-            _lblHealthSkip.ForeColor = snap.ActiveSkipMatchInfo != null ? Color.FromArgb(56, 189, 248) : Color.FromArgb(148, 163, 184);
-            _lblSkipLiveInfo.Text = snap.ActiveSkipMatchInfo ?? "Windows MediaSession Sync Ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)";
+            _lblHealthSkip.ForeColor = snap.ActiveSkipMatchInfo != null ? AccentEmerald : TextMuted;
+            _lblSkipLiveInfo.Text = snap.ActiveSkipMatchInfo ?? "Windows MediaSession sync ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)";
             long ageMs = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - snap.LastFrameAtMs);
-            _lblHealthScan.Text = snap.LastFrameAtMs == 0 ? "Waiting..." : (ageMs < 2000 ? $"Just now ({snap.ActiveBlurBoxCount} active blur regions)" : $"{ageMs / 1000}s ago");
+            _lblHealthScan.Text = snap.LastFrameAtMs == 0 ? "Waiting..." : (ageMs < 2000 ? $"Just now ({snap.ActiveBlurBoxCount} blur regions)" : $"{ageMs / 1000}s ago");
+            _lblHealthScan.ForeColor = TextPrimary;
             _trayStatusItem.Text = _config.ProtectionEnabled ? $"Status: Active ({snap.ActiveBlurBoxCount} blurs)" : "Status: Paused";
         }
-        _lblHealthBlocks.Text = $"{_config.TotalBlockedCount} blocked | {_config.CustomKeywords.Count} keywords | {_config.CustomWebsites.Count} sites | {_config.CustomSkipEntries.Count} skips | {_config.SevereNudityTitles.Count + SevereNudityRules.DefaultSevereNudityTitles.Count} severe titles";
+        _lblHealthBlocks.Text = $"{_config.TotalBlockedCount} blocked · {_config.CustomKeywords.Count} keywords · {_config.CustomWebsites.Count} sites · {_config.CustomSkipEntries.Count} skips · {_config.SevereNudityTitles.Count + SevereNudityRules.DefaultSevereNudityTitles.Count} severe titles";
+        _lblHealthBlocks.ForeColor = TextSecondary;
     }
 
     public void ReloadConfigFromDisk()
@@ -1522,7 +1596,7 @@ public sealed class MainForm : Form
         {
             _isBindingUi = true;
             _trkSensitivity.Value = Math.Clamp((int)Math.Round(_config.Sensitivity * 100f), 15, 45);
-            _lblSensitivityVal.Text = $"Sensitivity Threshold: {_config.Sensitivity:F2} (0.15 = Max Protection, 0.45 = Stricter)";
+            _lblSensitivityVal.Text = $"Sensitivity threshold: {_config.Sensitivity:F2} (0.15 stricter blur, 0.45 fewer blurs)";
             _isBindingUi = false;
             return;
         }
@@ -1542,41 +1616,41 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Add Custom Skip Timestamps",
-            Size = new Size(540, 350),
+            Size = new Size(540, 352),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            BackColor = BgSlate,
-            ForeColor = Color.White,
+            BackColor = BgCanvas,
+            ForeColor = TextPrimary,
             Font = new Font("Segoe UI", 9.5f)
         };
 
-        dlg.Controls.Add(new Label { Text = "Movie or Series Title (e.g. The Wolverine or The Body S01E06):", Location = new Point(18, 14), Size = new Size(490, 22) });
-        var txtTitle = new TextBox { Location = new Point(18, 38), Size = new Size(488, 26), BackColor = CardSlate, ForeColor = Color.White };
+        dlg.Controls.Add(new Label { Text = "Movie or series title (e.g. The Wolverine or The Body S01E06)", Location = new Point(20, 16), Size = new Size(488, 22), ForeColor = TextSecondary });
+        var txtTitle = MakeTextBox(20, 40, 484);
         dlg.Controls.Add(txtTitle);
 
-        dlg.Controls.Add(new Label { Text = "Time Ranges or MCF / CleanStream JSON (e.g. 35:30-37:10, 01:14:48-01:15:13):", Location = new Point(18, 74), Size = new Size(490, 22) });
-        var txtRanges = new TextBox { Location = new Point(18, 98), Size = new Size(488, 112), Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = CardSlate, ForeColor = Color.White };
+        dlg.Controls.Add(new Label { Text = "Time ranges or MCF / CleanStream JSON (e.g. 35:30-37:10, 01:14:48-01:15:13)", Location = new Point(20, 76), Size = new Size(488, 22), ForeColor = TextSecondary });
+        var txtRanges = new TextBox { Location = new Point(20, 100), Size = new Size(484, 112), Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = BgRaised, ForeColor = TextPrimary, BorderStyle = BorderStyle.FixedSingle };
         dlg.Controls.Add(txtRanges);
 
         var lblParsed = new Label
         {
             Text = "Enter start-end ranges (mm:ss-mm:ss or hh:mm:ss-hh:mm:ss) or paste JSON.",
-            Location = new Point(18, 216),
-            Size = new Size(488, 24),
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold)
+            Location = new Point(20, 220),
+            Size = new Size(484, 24),
+            ForeColor = TextMuted,
+            Font = new Font("Segoe UI", 8.8f)
         };
         dlg.Controls.Add(lblParsed);
 
-        var btnCancel = MakeButton("Cancel", Color.FromArgb(51, 65, 85), new Size(100, 34));
-        btnCancel.Location = new Point(248, 254);
+        var btnCancel = MakeSecondaryButton("Cancel", new Size(96, 34));
+        btnCancel.Location = new Point(252, 256);
         btnCancel.Click += (_, _) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
         dlg.Controls.Add(btnCancel);
 
-        var btnSave = MakeButton("Save Timestamps", AccentPurple, new Size(148, 34));
-        btnSave.Location = new Point(358, 254);
+        var btnSave = MakePrimaryButton("Save timestamps", new Size(148, 34));
+        btnSave.Location = new Point(356, 256);
         btnSave.Enabled = false;
 
         void RefreshValidation()
@@ -1584,13 +1658,13 @@ public sealed class MainForm : Form
             var segs = CommunitySkipRules.ParseCustomTimestampsInput(txtRanges.Text);
             if (segs.Count > 0)
             {
-                lblParsed.Text = $"Parsed {segs.Count} segment(s) ready to skip accurately.";
-                lblParsed.ForeColor = Color.FromArgb(74, 222, 128);
+                lblParsed.Text = $"Parsed {segs.Count} segment(s) ready to skip.";
+                lblParsed.ForeColor = AccentEmerald;
             }
             else
             {
                 lblParsed.Text = "Enter start-end ranges (mm:ss-mm:ss or hh:mm:ss-hh:mm:ss) or paste JSON.";
-                lblParsed.ForeColor = Color.FromArgb(148, 163, 184);
+                lblParsed.ForeColor = TextMuted;
             }
             btnSave.Enabled = !string.IsNullOrWhiteSpace(txtTitle.Text) && segs.Count > 0;
         }
@@ -1640,7 +1714,7 @@ public sealed class MainForm : Form
         string site = ContentGuardRules.NormalizeHost(_txtQuickSite.Text);
         if (string.IsNullOrEmpty(site) || !site.Contains('.'))
         {
-            _lblQuickFeedback.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblQuickFeedback.ForeColor = AccentCrimson;
             _lblQuickFeedback.Text = "Enter a valid domain (e.g. example.com).";
             return;
         }
@@ -1650,7 +1724,7 @@ public sealed class MainForm : Form
             SaveAndSync();
         }
         _txtQuickSite.Clear();
-        _lblQuickFeedback.ForeColor = Color.FromArgb(74, 222, 128);
+        _lblQuickFeedback.ForeColor = AccentEmerald;
         _lblQuickFeedback.Text = $"Blocked website added: {site}";
     }
 
@@ -1659,7 +1733,7 @@ public sealed class MainForm : Form
         string kw = _txtQuickKw.Text.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(kw))
         {
-            _lblQuickFeedback.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblQuickFeedback.ForeColor = AccentCrimson;
             _lblQuickFeedback.Text = "Enter a keyword to block.";
             return;
         }
@@ -1669,8 +1743,8 @@ public sealed class MainForm : Form
             SaveAndSync();
         }
         _txtQuickKw.Clear();
-        _lblQuickFeedback.ForeColor = Color.FromArgb(74, 222, 128);
-        _lblQuickFeedback.Text = $"Blocked keyword added: '{kw}' (enforced in URLs, titles & live search bars)";
+        _lblQuickFeedback.ForeColor = AccentEmerald;
+        _lblQuickFeedback.Text = $"Blocked keyword added: '{kw}' (enforced in URLs, titles, and search bars)";
     }
 
     private void UpdateMasterPassword()
@@ -1679,13 +1753,13 @@ public sealed class MainForm : Form
         string next = _txtNewPw.Text;
         if (string.IsNullOrWhiteSpace(next))
         {
-            _lblPwFeedback.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblPwFeedback.ForeColor = AccentCrimson;
             _lblPwFeedback.Text = "New password cannot be empty.";
             return;
         }
         if (!string.IsNullOrWhiteSpace(_config.PasswordHash) && !ContentGuardRules.VerifyPassword(cur, _config.PasswordHash))
         {
-            _lblPwFeedback.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblPwFeedback.ForeColor = AccentCrimson;
             _lblPwFeedback.Text = "Current password is incorrect.";
             return;
         }
@@ -1694,8 +1768,8 @@ public sealed class MainForm : Form
         _txtCurPw.Clear();
         _txtNewPw.Clear();
         _btnClearPw.Visible = true;
-        _lblPwFeedback.ForeColor = Color.FromArgb(74, 222, 128);
-        _lblPwFeedback.Text = "Master password updated successfully.";
+        _lblPwFeedback.ForeColor = AccentEmerald;
+        _lblPwFeedback.Text = "Master password updated.";
     }
 
     private void ClearMasterPassword()
@@ -1709,7 +1783,7 @@ public sealed class MainForm : Form
         _txtCurPw.Clear();
         _txtNewPw.Clear();
         _btnClearPw.Visible = false;
-        _lblPwFeedback.ForeColor = Color.FromArgb(74, 222, 128);
+        _lblPwFeedback.ForeColor = AccentEmerald;
         _lblPwFeedback.Text = "Master password removed.";
     }
 
@@ -1750,7 +1824,7 @@ public sealed class MainForm : Form
         string nextEmail = _txtOtpEmail.Text.Trim();
         if (!OtpRules.IsValidEmail(nextEmail))
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.ForeColor = AccentCrimson;
             _lblEmailStatus.Text = "Enter a valid email address first.";
             return;
         }
@@ -1758,7 +1832,7 @@ public sealed class MainForm : Form
         var current = _config.GetEmailOtpConfig();
         if (current.IsValid && string.Equals(nextEmail, current.RecipientEmail, StringComparison.OrdinalIgnoreCase))
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(74, 222, 128);
+            _lblEmailStatus.ForeColor = AccentEmerald;
             _lblEmailStatus.Text = $"Already verified: {current.MaskedRecipient()}";
             return;
         }
@@ -1768,7 +1842,7 @@ public sealed class MainForm : Form
         {
             if (!OtpChallengeForm.VerifyEmailAddress(current.RecipientEmail, "Verify Current Email", isSetup: false, this))
             {
-                _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblEmailStatus.ForeColor = AccentCrimson;
                 _lblEmailStatus.Text = "Current email verification cancelled or failed. Email unchanged.";
                 return;
             }
@@ -1776,7 +1850,7 @@ public sealed class MainForm : Form
 
         if (!OtpChallengeForm.VerifyEmailAddress(nextEmail, "Verify Email Address", isSetup: true, this))
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.ForeColor = AccentCrimson;
             _lblEmailStatus.Text = "New email verification cancelled or failed.";
             return;
         }
@@ -1795,7 +1869,7 @@ public sealed class MainForm : Form
         // Security rule: removing a verified email ALWAYS verifies the current verified email first (even when Uninstall Protection is OFF)
         if (!OtpChallengeForm.VerifyEmailAddress(current.RecipientEmail, "Remove Verified Email", isSetup: false, this))
         {
-            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.ForeColor = AccentCrimson;
             _lblEmailStatus.Text = "Current email verification cancelled or failed. Email kept.";
             return;
         }
@@ -1814,7 +1888,7 @@ public sealed class MainForm : Form
     {
         if (_pairPollTimer != null) return;
         _btnConnectTelegram.Enabled = false;
-        _lblTelegramStatus.ForeColor = Color.FromArgb(250, 204, 21);
+        _lblTelegramStatus.ForeColor = AccentAmber;
         _lblTelegramStatus.Text = "Requesting pairing link from SaveGaze OTP relay...";
 
         var (ok, data, err) = await OtpDeliveryClient.StartTelegramPairingAsync();
@@ -1823,7 +1897,7 @@ public sealed class MainForm : Form
         if (!ok || data == null)
         {
             _btnConnectTelegram.Enabled = true;
-            _lblTelegramStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblTelegramStatus.ForeColor = AccentCrimson;
             _lblTelegramStatus.Text = err;
             return;
         }
@@ -1832,7 +1906,7 @@ public sealed class MainForm : Form
         _pairDeadlineMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3L * 60_000L;
         _btnCancelPair.Visible = true;
         _btnDisconnectTelegram.Visible = false;
-        _lblTelegramStatus.ForeColor = Color.FromArgb(56, 189, 248);
+        _lblTelegramStatus.ForeColor = TextSecondary;
         _lblTelegramStatus.Text = $"Opened @{data.BotUsername} — tap Start in Telegram to finish pairing (waiting up to 3 min)...";
 
         try
@@ -1890,7 +1964,7 @@ public sealed class MainForm : Form
         _btnConnectTelegram.Enabled = true;
         if (!string.IsNullOrWhiteSpace(statusMessage))
         {
-            _lblTelegramStatus.ForeColor = Color.FromArgb(250, 204, 21);
+            _lblTelegramStatus.ForeColor = AccentAmber;
             _lblTelegramStatus.Text = statusMessage;
         }
         BindOtpUi();
@@ -2050,15 +2124,46 @@ public sealed class MainForm : Form
 
     // ── Small UI builder helpers ───────────────────────────────────────
 
-    private static Panel MakeCard(int x, int y, int w, int h) =>
-        new() { Location = new Point(x, y), Size = new Size(w, h), BackColor = CardSlate };
+    private static void AttachHairlineBorder(Panel p)
+    {
+        p.Paint += (_, pe) =>
+        {
+            using var pen = new Pen(BorderHairline, 1f);
+            pe.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
+        };
+    }
+
+    private static Panel MakeCard(int x, int y, int w, int h)
+    {
+        var p = new Panel { Location = new Point(x, y), Size = new Size(w, h), BackColor = BgCard };
+        AttachHairlineBorder(p);
+        return p;
+    }
+
+    private static Panel MakeDockedCard(Padding padding, Padding margin)
+    {
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = BgCard, Padding = padding, Margin = margin };
+        AttachHairlineBorder(p);
+        return p;
+    }
+
+    private static TextBox MakeTextBox(int x, int y, int width, string placeholder = "") =>
+        new()
+        {
+            Location = new Point(x, y),
+            Size = new Size(width, 26),
+            BackColor = BgRaised,
+            ForeColor = TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle,
+            PlaceholderText = placeholder
+        };
 
     private static Label MakeTitle(string text, int x, int y) =>
-        new() { Text = text, Location = new Point(x, y), AutoSize = true, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = Color.FromArgb(196, 181, 253) };
+        new() { Text = text, Location = new Point(x, y), AutoSize = true, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = TextPrimary };
 
     private static RadioButton MakeRadio(Control parent, string text, int x, int y)
     {
-        var rb = new RadioButton { Text = text, Location = new Point(x, y), AutoSize = true, ForeColor = Color.White };
+        var rb = new RadioButton { Text = text, Location = new Point(x, y), AutoSize = true, ForeColor = TextPrimary };
         parent.Controls.Add(rb);
         return rb;
     }
@@ -2086,7 +2191,7 @@ public sealed class MainForm : Form
         {
             Text = title,
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.White,
+            ForeColor = TextPrimary,
             Location = new Point(2, 2),
             Size = new Size(width - 66, 20),
             Cursor = Cursors.Hand
@@ -2095,7 +2200,7 @@ public sealed class MainForm : Form
         {
             Text = subtitle,
             Font = new Font("Segoe UI", 8.2f),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            ForeColor = TextMuted,
             Location = new Point(2, 22),
             Size = new Size(width - 66, 24),
             Cursor = Cursors.Hand
@@ -2145,12 +2250,12 @@ public sealed class MainForm : Form
         Action<string> onAdd,
         Action<string> onRemove)
     {
-        var card = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(10), Margin = new Padding(5) };
-        var lblTitle = new Label { Text = $"{baseTitle} (0)", Dock = DockStyle.Top, Height = 26, Font = new Font("Segoe UI", 9.8f, FontStyle.Bold), ForeColor = Color.White };
+        var card = MakeDockedCard(new Padding(12), new Padding(4));
+        var lblTitle = new Label { Text = $"{baseTitle} (0)", Dock = DockStyle.Top, Height = 26, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = TextPrimary };
 
         var inputRow = new Panel { Dock = DockStyle.Top, Height = 32, Padding = new Padding(0, 0, 0, 4) };
-        var txt = new TextBox { Dock = DockStyle.Fill, BackColor = BgSlate, ForeColor = Color.White, PlaceholderText = placeholder };
-        var btnAdd = MakeButton("+ Add", AccentPurple, new Size(64, 28));
+        var txt = new TextBox { Dock = DockStyle.Fill, BackColor = BgRaised, ForeColor = TextPrimary, BorderStyle = BorderStyle.FixedSingle, PlaceholderText = placeholder };
+        var btnAdd = MakePrimaryButton("Add", new Size(64, 28));
         btnAdd.Dock = DockStyle.Right;
         btnAdd.Click += (_, _) =>
         {
@@ -2174,7 +2279,7 @@ public sealed class MainForm : Form
         var flp = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            BackColor = BgSlate,
+            BackColor = BgCanvas,
             AutoScroll = true,
             WrapContents = true,
             Padding = new Padding(4)
@@ -2190,10 +2295,26 @@ public sealed class MainForm : Form
 
     private static Label CreateHealthRow(Panel parent, int y, string label, string initialValue)
     {
-        parent.Controls.Add(new Label { Text = label, Location = new Point(14, y), Size = new Size(210, 22), ForeColor = Color.FromArgb(148, 163, 184) });
-        var val = new Label { Text = initialValue, Location = new Point(230, y), Size = new Size(640, 22), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = Color.FromArgb(74, 222, 128) };
+        parent.Controls.Add(new Label { Text = label, Location = new Point(16, y), Size = new Size(164, 22), ForeColor = TextMuted });
+        var val = new Label { Text = initialValue, Location = new Point(188, y), Size = new Size(680, 22), Font = new Font("Segoe UI", 9.2f, FontStyle.Bold), ForeColor = TextSecondary };
         parent.Controls.Add(val);
         return val;
+    }
+
+    private static Button MakePrimaryButton(string text, Size size)
+    {
+        var b = MakeButton(text, TextPrimary, size);
+        b.ForeColor = BgCanvas;
+        return b;
+    }
+
+    private static Button MakeSecondaryButton(string text, Size size)
+    {
+        var b = MakeButton(text, BgRaised, size);
+        b.ForeColor = TextPrimary;
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = BorderHairline;
+        return b;
     }
 
     private static Button MakeButton(string text, Color bg, Size size)
@@ -2202,7 +2323,7 @@ public sealed class MainForm : Form
         {
             Text = text,
             BackColor = bg,
-            ForeColor = Color.White,
+            ForeColor = TextPrimary,
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Size = size,

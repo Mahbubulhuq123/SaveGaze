@@ -53,6 +53,11 @@ public sealed class ContextExitController
         if (Interlocked.CompareExchange(ref _actionInProgress, 1, 0) != 0) return;
 
         var (hwnd, procName, title, isFullscreen) = CaptureForegroundWindowInfo();
+        if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName))
+        {
+            Volatile.Write(ref _actionInProgress, 0);
+            return;
+        }
         string videoKey = $"{procName}:{title}";
         if (!string.Equals(videoKey, _lastVideoKey, StringComparison.Ordinal))
         {
@@ -132,6 +137,7 @@ public sealed class ContextExitController
         string windowTitle,
         Action? onResetAfterAction = null)
     {
+        if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName)) return false;
         if (Interlocked.CompareExchange(ref _actionInProgress, 1, 0) != 0) return false;
 
         string startStr = CommunitySkipRules.FormatMs(match.Segment.StartMs);

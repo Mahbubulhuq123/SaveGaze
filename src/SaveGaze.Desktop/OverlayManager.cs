@@ -24,6 +24,7 @@ public sealed class OverlayManager : IDisposable
     private IReadOnlyList<BoundingBox> _protectedFaces = [];
 
     public bool IsOverlayActive { get; private set; }
+    public bool IsCleanCapture => _blurForm.IsExcludedFromCapture;
     public event Action<bool>? VisibilityChanged;
 
     public OverlayManager(Control uiInvoker)
@@ -364,14 +365,14 @@ public sealed class OverlayManager : IDisposable
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = vs;
-            BackColor = Color.FromArgb(8, 12, 22);
+            BackColor = Color.FromArgb(15, 15, 16);
             Opacity = 0.98;
 
             var lblTitle = new Label
             {
-                Text = $"{BrandConfig.AppName} Shield Active",
+                Text = $"{BrandConfig.AppName} shield active",
                 Font = new Font("Segoe UI", 22f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(244, 63, 94),
+                ForeColor = Color.FromArgb(237, 237, 237),
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Dock = DockStyle.Top,
@@ -381,8 +382,8 @@ public sealed class OverlayManager : IDisposable
             var lblReason = new Label
             {
                 Text = $"{reason}\n{detail}",
-                Font = new Font("Segoe UI", 13f),
-                ForeColor = Color.FromArgb(226, 232, 240),
+                Font = new Font("Segoe UI", 12.5f),
+                ForeColor = Color.FromArgb(161, 161, 166),
                 AutoSize = false,
                 TextAlign = ContentAlignment.TopCenter,
                 Dock = DockStyle.Fill,
@@ -422,26 +423,31 @@ public sealed class OverlayManager : IDisposable
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(460, 86);
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 22);
-            BackColor = Color.FromArgb(15, 23, 42);
-            Opacity = 0.96;
+            Size = new Size(460, 84);
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 20);
+            BackColor = Color.FromArgb(25, 25, 27);
+            Opacity = 0.97;
+            Paint += (_, pe) =>
+            {
+                using var pen = new Pen(Color.FromArgb(45, 45, 49), 1f);
+                pe.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            };
 
             var lblT = new Label
             {
                 Text = title,
-                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(244, 63, 94),
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(237, 237, 237),
                 Location = new Point(16, 12),
-                Size = new Size(428, 24)
+                Size = new Size(428, 22)
             };
             var lblD = new Label
             {
                 Text = detail,
                 Font = new Font("Segoe UI", 9f),
-                ForeColor = Color.FromArgb(226, 232, 240),
-                Location = new Point(16, 38),
-                Size = new Size(428, 38)
+                ForeColor = Color.FromArgb(161, 161, 166),
+                Location = new Point(16, 36),
+                Size = new Size(428, 36)
             };
             Controls.Add(lblT);
             Controls.Add(lblD);

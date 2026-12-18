@@ -468,11 +468,13 @@ public sealed class SaveGazeRulesTests
         Assert.Equal(20, IntimateExitRules.ChooseSkipSeconds(2, false));
         Assert.Equal(30, IntimateExitRules.ChooseSkipSeconds(0, true));
 
-        // Mixed-gender explicit triggers IsTwoPersonFullyNudeIntimate
-        var maleChest = new Detection(NudeLabel.MaleBreastExposed, 0.65f, new BoundingBox(100, 200, 250, 350));
-        var femBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.72f, new BoundingBox(260, 210, 410, 360));
+        // Mixed-gender explicit with 2 separate people triggers IsTwoPersonFullyNudeIntimate (v5.4+ requires genuine 2-person / identity evidence)
+        var malePerson = new PersonGenderBox(PersonGender.Male, 0.82f, new BoundingBox(60, 80, 260, 620), OppositeConfidence: 0.04f);
+        var femalePerson = new PersonGenderBox(PersonGender.Female, 0.85f, new BoundingBox(250, 90, 460, 640), OppositeConfidence: 0.04f);
+        var maleChest = new Detection(NudeLabel.MaleBreastExposed, 0.65f, new BoundingBox(100, 200, 240, 350));
+        var femBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.72f, new BoundingBox(270, 210, 410, 360));
         var sig = IntimateSceneRules.Evaluate(
-            [maleChest, femBreast], [], new SceneSafetyScores(0f, 0.60f, 0.40f), 0f, null, 1920, 1080);
+            [maleChest, femBreast], [malePerson, femalePerson], new SceneSafetyScores(0f, 0.60f, 0.40f), 0f, null, 1920, 1080);
         Assert.True(sig.Triggered);
         Assert.True(sig.IsTwoPersonFullyNudeIntimate);
         Assert.True(sig.Instant);
@@ -586,5 +588,270 @@ public sealed class SaveGazeRulesTests
         Assert.NotEqual(validTg.PartnerToken, enc);
         Assert.Equal(validTg.PartnerToken, DpapiCrypto.Decrypt(enc));
         Assert.Equal("", DpapiCrypto.Decrypt("dpapi1:not_valid_base64!!!"));
+    }
+
+    // ── SaveGaze Android v5.4 - v5.11 Ported Test Suites ───────────────────
+
+    [Fact]
+    public void SplitHeadTorsoAndTightShirtMuscularMaleRespectAllGenderFilters()
+    {
+        // Case 1: Split head-only male + headless FEMALE-mislabeled torso (v5.5)
+        var headMale = new PersonGenderBox(PersonGender.Male, 0.72f, new BoundingBox(380, 120, 560, 310), OppositeConfidence: 0.04f);
+        var mislabeledTorso = new PersonGenderBox(PersonGender.Female, 0.56f, new BoundingBox(320, 300, 640, 820), OppositeConfidence: 0.09f);
+        var maleFace = new Detection(NudeLabel.FaceMale, 0.62f, new BoundingBox(410, 145, 530, 290));
+        var bareChest = new Detection(NudeLabel.MaleBreastExposed, 0.58f, new BoundingBox(370, 360, 590, 520));
+        var belly = new Detection(NudeLabel.BellyExposed, 0.54f, new BoundingBox(390, 530, 570, 690));
+
+        var femOnly = NudeNetFilterEngine.FilterDetectionsPure(
+            [maleFace, bareChest, belly], [headMale, mislabeledTorso], GenderFilter.FemaleOnly, blurFaces: false);
+        Assert.False(femOnly.HasNsfwContent);
+        Assert.Empty(femOnly.MergedBlurBoxes);
+
+        var maleOnly = NudeNetFilterEngine.FilterDetectionsPure(
+            [maleFace, bareChest, belly], [headMale, mislabeledTorso], GenderFilter.MaleOnly, blurFaces: false);
+        Assert.True(maleOnly.HasNsfwContent);
+        Assert.Single(maleOnly.MergedBlurBoxes);
+
+        var both = NudeNetFilterEngine.FilterDetectionsPure(
+            [maleFace, bareChest, belly], [headMale, mislabeledTorso], GenderFilter.Both, blurFaces: false);
+        Assert.True(both.HasNsfwContent);
+        Assert.Single(both.MergedBlurBoxes);
+
+        // Case 2: Tight-shirt muscular male (Porda MALE 0.90 / opp 0.06 + biased FACE_FEMALE + dual FEMALE_BREAST_COVERED 0.72) -> 0 blur in all 3 modes (v5.6)
+        var muscularMan = new PersonGenderBox(PersonGender.Male, 0.90f, new BoundingBox(300, 120, 680, 960), OppositeConfidence: 0.06f);
+        var biasedFace = new Detection(NudeLabel.FaceFemale, 0.42f, new BoundingBox(420, 150, 560, 300));
+        var pecLeft = new Detection(NudeLabel.FemaleBreastCovered, 0.72f, new BoundingBox(360, 360, 480, 490));
+        var pecRight = new Detection(NudeLabel.FemaleBreastCovered, 0.72f, new BoundingBox(490, 360, 610, 490));
+
+        foreach (var gf in new[] { GenderFilter.FemaleOnly, GenderFilter.MaleOnly, GenderFilter.Both })
+        {
+            var res = NudeNetFilterEngine.FilterDetectionsPure(
+                [biasedFace, pecLeft, pecRight], [muscularMan], gf, blurFaces: false);
+            Assert.False(res.HasNsfwContent, $"Expected 0 blur for tight-shirt muscular male in {gf}");
+            Assert.Empty(res.MergedBlurBoxes);
+        }
+
+        // Case 3: All male semi-nude & full-nude labels blur in MaleOnly & Both, stay clear in FemaleOnly (v5.4)
+        var semiAndFullMaleLabels = new[]
+        {
+            NudeLabel.MaleBreastExposed,
+            NudeLabel.BellyExposed,
+            NudeLabel.ButtocksCovered,
+            NudeLabel.ArmpitsExposed,
+            NudeLabel.MaleGenitaliaExposed,
+            NudeLabel.ButtocksExposed,
+            NudeLabel.AnusExposed
+        };
+        var clearMan = new PersonGenderBox(PersonGender.Male, 0.85f, new BoundingBox(300, 100, 650, 980), OppositeConfidence: 0.04f);
+        var clearMaleFace = new Detection(NudeLabel.FaceMale, 0.76f, new BoundingBox(410, 120, 540, 260));
+        foreach (var lbl in semiAndFullMaleLabels)
+        {
+            var det = new Detection(lbl, 0.78f, new BoundingBox(380, 380, 560, 540));
+            Assert.False(NudeNetFilterEngine.FilterDetectionsPure([clearMaleFace, det], [clearMan], GenderFilter.FemaleOnly, blurFaces: false).HasNsfwContent);
+            Assert.True(NudeNetFilterEngine.FilterDetectionsPure([clearMaleFace, det], [clearMan], GenderFilter.MaleOnly, blurFaces: false).HasNsfwContent, $"Expected blur in MaleOnly for {lbl}");
+            Assert.True(NudeNetFilterEngine.FilterDetectionsPure([clearMaleFace, det], [clearMan], GenderFilter.Both, blurFaces: false).HasNsfwContent, $"Expected blur in Both for {lbl}");
+        }
+    }
+
+    [Fact]
+    public void CrowdedGroupPhotosNeverBleedOntoFlankingOrMiddleMen()
+    {
+        // Scenario A: Woman flanked by Center Man + cropped-tile Right Man (v5.7 / v5.8)
+        var woman = new PersonGenderBox(PersonGender.Female, 0.84f, new BoundingBox(60, 260, 320, 980), OppositeConfidence: 0.04f);
+        var centerMan = new PersonGenderBox(PersonGender.Male, 0.86f, new BoundingBox(350, 240, 640, 980), OppositeConfidence: 0.05f);
+        var rightCroppedMan = new PersonGenderBox(PersonGender.Male, 0.319f, new BoundingBox(670, 250, 950, 980), OppositeConfidence: 0.071f, FromCroppedTile: true);
+
+        var womanFace = new Detection(NudeLabel.FaceFemale, 0.80f, new BoundingBox(130, 290, 250, 420));
+        var womanChest = new Detection(NudeLabel.FemaleBreastCovered, 0.68f, new BoundingBox(120, 460, 260, 590));
+        var centerManFace = new Detection(NudeLabel.FaceMale, 0.74f, new BoundingBox(430, 270, 550, 400));
+        var rightBiasedFace = new Detection(NudeLabel.FaceFemale, 0.35f, new BoundingBox(750, 280, 870, 410));
+
+        var resA = NudeNetFilterEngine.FilterDetectionsPure(
+            [womanFace, womanChest, centerManFace, rightBiasedFace],
+            [woman, centerMan, rightCroppedMan],
+            GenderFilter.FemaleOnly,
+            blurFaces: false);
+
+        Assert.Single(resA.MergedBlurBoxes);
+        Assert.True(resA.MergedBlurBoxes[0].X2 <= centerMan.Box.CenterX, $"Blur bled onto center man: X2={resA.MergedBlurBoxes[0].X2}");
+        Assert.Contains(resA.Faces, f => f.Box.CenterX > 700f && f.Label == NudeLabel.FaceMale);
+
+        // Scenario B: Two women separated by Middle Man (M 0.782 / opp 0.063 / FromCroppedTile=true + biased FACE_FEMALE) (v5.9)
+        var leftWoman = new PersonGenderBox(PersonGender.Female, 0.82f, new BoundingBox(40, 260, 300, 960), OppositeConfidence: 0.05f);
+        var middleMan = new PersonGenderBox(PersonGender.Male, 0.782f, new BoundingBox(290, 240, 560, 960), OppositeConfidence: 0.063f, FromCroppedTile: true);
+        var rightWoman = new PersonGenderBox(PersonGender.Female, 0.80f, new BoundingBox(550, 260, 810, 960), OppositeConfidence: 0.05f);
+        var farRightMan = new PersonGenderBox(PersonGender.Male, 0.85f, new BoundingBox(805, 250, 1050, 960), OppositeConfidence: 0.04f);
+
+        var lwFace = new Detection(NudeLabel.FaceFemale, 0.80f, new BoundingBox(110, 290, 220, 410));
+        var lwChest = new Detection(NudeLabel.FemaleBreastCovered, 0.66f, new BoundingBox(115, 450, 275, 570));
+        var mmBiasedFace = new Detection(NudeLabel.FaceFemale, 0.36f, new BoundingBox(370, 270, 480, 390));
+        var rwFace = new Detection(NudeLabel.FaceFemale, 0.78f, new BoundingBox(625, 290, 735, 410));
+        var rwChest = new Detection(NudeLabel.FemaleBreastCovered, 0.64f, new BoundingBox(580, 450, 740, 570));
+        var frmFace = new Detection(NudeLabel.FaceMale, 0.72f, new BoundingBox(875, 280, 985, 400));
+
+        var resB = NudeNetFilterEngine.FilterDetectionsPure(
+            [lwFace, lwChest, mmBiasedFace, rwFace, rwChest, frmFace],
+            [leftWoman, middleMan, rightWoman, farRightMan],
+            GenderFilter.FemaleOnly,
+            blurFaces: false);
+
+        Assert.Equal(2, resB.MergedBlurBoxes.Count);
+        var sorted = resB.MergedBlurBoxes.OrderBy(b => b.CenterX).ToList();
+        Assert.True(sorted[0].X2 <= middleMan.Box.CenterX, "Left woman box must not cross middle man");
+        Assert.True(sorted[1].X1 >= middleMan.Box.CenterX, "Right woman box must not cross middle man");
+        Assert.Contains(resB.Faces, f => f.Box.CenterX > 850f && f.Label == NudeLabel.FaceMale);
+    }
+
+    [Fact]
+    public void SevenPortraitCollageZoomCropBlursOnlyBottomRightSemiNudeWomanAboveFooter()
+    {
+        // 1080x2400 immersive collage: 3 men, 3 modest women, 1 semi-nude bottom-right woman (F 0.308 / opp 0.001) (v5.11)
+        var persons = new List<PersonGenderBox>
+        {
+            new(PersonGender.Male, 0.78f, new BoundingBox(40, 280, 290, 720), OppositeConfidence: 0.03f),
+            new(PersonGender.Female, 0.75f, new BoundingBox(380, 280, 640, 720), OppositeConfidence: 0.04f),
+            new(PersonGender.Male, 0.76f, new BoundingBox(740, 280, 1000, 720), OppositeConfidence: 0.03f),
+            new(PersonGender.Female, 0.74f, new BoundingBox(40, 820, 290, 1260), OppositeConfidence: 0.04f),
+            new(PersonGender.Male, 0.77f, new BoundingBox(380, 820, 640, 1260), OppositeConfidence: 0.03f),
+            new(PersonGender.Female, 0.73f, new BoundingBox(740, 820, 1000, 1260), OppositeConfidence: 0.04f),
+            new(PersonGender.Female, 0.308f, new BoundingBox(740, 1320, 990, 1660), OppositeConfidence: 0.001f)
+        };
+
+        var zoomRegions = BlurTrackerRules.SelectCollageZoomRegions(persons, [], GenderFilter.FemaleOnly, 1080f, 2400f);
+        Assert.Equal(4, zoomRegions.Count); // All 4 small female portraits selected (conf >= 0.25 & > 2x opp)
+
+        var bottomRightFace = new Detection(NudeLabel.FaceFemale, 0.62f, new BoundingBox(810, 1345, 920, 1455));
+        var zoomCropChest = new Detection(NudeLabel.FemaleBreastCovered, 0.424f, new BoundingBox(805, 1480, 930, 1585));
+
+        var filtered = NudeNetFilterEngine.FilterDetectionsPure(
+            [bottomRightFace, zoomCropChest], persons, GenderFilter.FemaleOnly, blurFaces: false);
+
+        Assert.Single(filtered.MergedBlurBoxes);
+        var box = filtered.MergedBlurBoxes[0];
+        Assert.True(box.X1 >= 680f, $"Box should stay on bottom-right woman, got X1={box.X1}");
+        Assert.True(box.Y2 <= 1760f, $"Waist-up bottom cap must prevent footer bleed, got Y2={box.Y2}");
+    }
+
+    [Fact]
+    public void Synthetic3dOutstretchedArmRejectedRealFaceKeptAndShirtlessMaleNeverTriggersIntimate()
+    {
+        // Two-tone grey/white 3D CGI studio backdrop (no real face -> rejected; with real face >= 0.45 -> NOT rejected)
+        Assert.True(SyntheticImageRules.IsLikelySynthetic(
+            insideUniqueColors: 210,
+            insideFlatRatio: 0.15f,
+            outerDominantBgRatio: 0.30f,
+            outerZeroDiffRatio: 0.40f,
+            sideZeroDiffRatio: 0.88f,
+            sideTop2BinRatio: 0.85f,
+            sideUniqueColors: 8,
+            hasConfidentRealFace: false));
+
+        Assert.False(SyntheticImageRules.IsLikelySynthetic(
+            insideUniqueColors: 210,
+            insideFlatRatio: 0.15f,
+            outerDominantBgRatio: 0.90f,
+            outerZeroDiffRatio: 0.92f,
+            sideZeroDiffRatio: 0.90f,
+            sideTop2BinRatio: 0.90f,
+            sideUniqueColors: 6,
+            hasConfidentRealFace: true));
+
+        // Frame-level outstretched-arm 3D CGI mannequin sampler:
+        // Subject at x=[420..580], noisy outstretched arms in [340..420] & [580..660], clean two-tone studio wall+floor in far strips
+        var cgiSampler = new SyntheticStudioSampler(1000, 1000);
+        var subjectBox = new BoundingBox(420, 200, 580, 760);
+        Assert.True(cgiSampler.IsLikelySyntheticOrAnimation(subjectBox, hasConfidentRealFace: false));
+        Assert.False(cgiSampler.IsLikelySyntheticOrAnimation(subjectBox, hasConfidentRealFace: true));
+
+        // Solo shirtless male dual-labeled MALE_BREAST_EXPOSED + FEMALE_BREAST_EXPOSED + SwiftFormer nsfw=0.88 -> triggered = false (v5.4)
+        var manBox = new PersonGenderBox(PersonGender.Male, 0.84f, new BoundingBox(300, 120, 700, 960), OppositeConfidence: 0.04f);
+        var manFace = new Detection(NudeLabel.FaceMale, 0.72f, new BoundingBox(430, 140, 570, 280));
+        var maleChest = new Detection(NudeLabel.MaleBreastExposed, 0.64f, new BoundingBox(370, 350, 620, 500));
+        var hallucinatedFemBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.58f, new BoundingBox(385, 360, 605, 495));
+
+        var intimate = IntimateSceneRules.Evaluate(
+            detections: [manFace, maleChest, hallucinatedFemBreast],
+            personBoxes: [manBox],
+            sceneSafety: new SceneSafetyScores(Nsfl: 0.01f, Nsfw: 0.88f, Sfw: 0.11f),
+            audioScore: 0f,
+            audioLabel: "",
+            screenW: 1000,
+            screenH: 1000,
+            sensitivity: 0.25f);
+        Assert.False(intimate.Triggered);
+        Assert.False(intimate.IsTwoPersonFullyNudeIntimate);
+
+        // Media-context gating: utility app returns false; browser / VLC return true
+        Assert.False(IntimateExitRules.ShouldEvaluateDesktopIntimateExit("notepad", MediaAppContext.BrowserOrGeneral, isFullscreenWindow: false, hasActiveMedia: false));
+        Assert.True(IntimateExitRules.ShouldEvaluateDesktopIntimateExit("vlc", MediaAppContext.MovieSeriesPlayer, isFullscreenWindow: false, hasActiveMedia: true));
+        Assert.True(IntimateExitRules.ShouldEvaluateDesktopIntimateExit("brave", MediaAppContext.BrowserOrGeneral, isFullscreenWindow: false, hasActiveMedia: false));
+    }
+
+    [Fact]
+    public void LetterboxedGallerySceneCutCleanHoldAndInlineScrollFilterWork()
+    {
+        // 196-pixel signature: 45% dark gallery chrome (rgb 16,16,16 <= 26) unchanged, 55% photo pixels completely changed -> IsSceneCut = true
+        var sig1 = new int[196];
+        var sig2 = new int[196];
+        int darkCount = 88; // ~45%
+        for (int i = 0; i < 196; i++)
+        {
+            if (i < darkCount)
+            {
+                sig1[i] = (16 << 16) | (16 << 8) | 16;
+                sig2[i] = sig1[i];
+            }
+            else
+            {
+                sig1[i] = (200 << 16) | (140 << 8) | 110;
+                sig2[i] = (40 << 16) | (110 << 8) | 220;
+            }
+        }
+        var change = BlurTrackerRules.AnalyzeScreenChange(sig1, sig2);
+        Assert.True(change.IsSceneCut);
+        Assert.False(change.IsStatic);
+
+        // Clean capture static stale box expires after 350ms; scene cut drops unmatched immediately
+        var tracked = new List<TrackedBoxState> { new(new BoundingBox(100, 100, 300, 500), lastSeenMs: 1000L) };
+        var keptAt200 = BlurTrackerRules.UpdateTrackedBoxes(
+            tracked, [], [], [], [], 0, 0, 1920, 1080,
+            nowMs: 1200L, isStaticScreen: true, isSceneCut: false, didScroll: false, isCleanCapture: true);
+        Assert.Single(keptAt200);
+
+        var droppedAt1400 = BlurTrackerRules.UpdateTrackedBoxes(
+            tracked, [], [], [], [], 0, 0, 1920, 1080,
+            nowMs: 1400L, isStaticScreen: true, isSceneCut: false, didScroll: false, isCleanCapture: true);
+        Assert.Empty(droppedAt1400);
+
+        var trackedCut = new List<TrackedBoxState> { new(new BoundingBox(100, 100, 300, 500), lastSeenMs: 1000L) };
+        var droppedOnCut = BlurTrackerRules.UpdateTrackedBoxes(
+            trackedCut, [new BoundingBox(700, 100, 900, 500)], [], [], [], 0, 0, 1920, 1080,
+            nowMs: 1050L, isStaticScreen: false, isSceneCut: true, didScroll: false, isCleanCapture: true);
+        Assert.Single(droppedOnCut);
+        Assert.Equal(700f, droppedOnCut[0].X1);
+
+        // Inline marquee/ticker scroll (96px tall or <=20px micro-scroll) ignored; fullscreen horizontal swipe allowed (v5.10)
+        Assert.True(BlurTrackerRules.ShouldIgnoreInlineScroll("HorizontalScrollView", sourceHeightPx: 96, screenHeightPx: 1080, scrollDeltaX: 60, scrollDeltaY: 0));
+        Assert.True(BlurTrackerRules.ShouldIgnoreInlineScroll("RecyclerView", sourceHeightPx: 900, screenHeightPx: 1080, scrollDeltaX: 10, scrollDeltaY: 12));
+        Assert.False(BlurTrackerRules.ShouldIgnoreInlineScroll("ViewPager2", sourceHeightPx: 1000, screenHeightPx: 1080, scrollDeltaX: 400, scrollDeltaY: 0, fromIndex: 0, toIndex: 1));
+    }
+
+    private sealed class SyntheticStudioSampler(int width, int height) : ISkinImageSampler
+    {
+        public int Width => width;
+        public int Height => height;
+
+        public (byte R, byte G, byte B) GetRgb(int x, int y)
+        {
+            // Noisy subject + arm swing zone strictly inside (340..660), clean two-tone studio wall (top) + floor (bottom) in far strips
+            if (x is > 340 and < 660)
+            {
+                byte r = (byte)(120 + ((x * 7 + y * 13) % 100));
+                byte g = (byte)(80 + ((x * 11 + y * 5) % 90));
+                byte b = (byte)(70 + ((x * 3 + y * 17) % 80));
+                return (r, g, b);
+            }
+            return y < 600 ? ((byte)242, (byte)242, (byte)244) : ((byte)214, (byte)214, (byte)218);
+        }
     }
 }

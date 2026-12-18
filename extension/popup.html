@@ -14,7 +14,7 @@
         <div class="cg-title" id="brand-title">SaveGaze</div>
         <div class="cg-native-pill" id="native-status">Checking SaveGaze PC...</div>
       </div>
-      <div class="cg-version" id="brand-version">v1.0.0</div>
+      <div class="cg-version" id="brand-version">v1.4.0</div>
     </header>
 
     <section class="cg-section">
@@ -94,20 +94,24 @@
   <div id="cg-challenge-modal" class="cg-modal" style="display: none;">
     <div class="cg-modal-content">
       <div class="cg-modal-header">
-        <span class="cg-modal-icon">&#9888;</span>
-        <h3 id="modal-title" class="cg-modal-title">Protection Deactivation Challenge</h3>
+        <svg class="cg-modal-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l8 4v5c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V7l8-4z"/>
+          <path d="M12 9v4"/>
+          <circle cx="12" cy="16" r="0.6" fill="currentColor"/>
+        </svg>
+        <h3 id="modal-title" class="cg-modal-title">Protection challenge</h3>
       </div>
       <p id="modal-subtitle" class="cg-modal-subtitle">
-        To turn off this protection feature, enter your Master Password and accurately type the commitment sentence below.
+        Enter your master password and type the commitment sentence below to turn off this protection.
       </p>
 
       <div class="cg-modal-field" id="modal-password-wrap">
-        <label for="modal-password" class="cg-modal-label">Master Password:</label>
+        <label for="modal-password" class="cg-modal-label">Master password</label>
         <input type="password" id="modal-password" class="cg-modal-input" placeholder="Enter master password">
       </div>
 
       <div class="cg-modal-timer-bar">
-        <span id="modal-timer" class="cg-modal-timer">Time Remaining: 0:40</span>
+        <span id="modal-timer" class="cg-modal-timer">Time remaining: 0:40</span>
         <div class="cg-progress-bg">
           <div id="modal-progress" class="cg-progress-fill" style="width: 100%;"></div>
         </div>
@@ -118,7 +122,7 @@
       </div>
 
       <div class="cg-modal-field">
-        <label for="modal-input" class="cg-modal-label">Type the exact sentence (Copy-Paste blocked):</label>
+        <label for="modal-input" class="cg-modal-label">Type the exact sentence (paste disabled)</label>
         <textarea id="modal-input" class="cg-modal-textarea" rows="3" placeholder="Type sentence exactly as shown above..."></textarea>
       </div>
 
@@ -127,7 +131,7 @@
 
       <div class="cg-modal-actions">
         <button id="modal-btn-cancel" class="cg-btn-cancel">Cancel</button>
-        <button id="modal-btn-submit" class="cg-btn-submit" disabled>Verify &amp; Turn Off</button>
+        <button id="modal-btn-submit" class="cg-btn-submit" disabled>Verify and turn off</button>
       </div>
     </div>
   </div>

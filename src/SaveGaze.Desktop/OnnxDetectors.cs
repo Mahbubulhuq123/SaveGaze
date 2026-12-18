@@ -322,27 +322,70 @@ public sealed class NudeNetOnnxDetector : IDisposable
                 }
             }
 
-            var consolidated = NudeNetFilterEngine.Nms(all, IouThreshold);
-            var faces = consolidated.Where(d => d.Label.IsFace()).ToList();
-
-            return consolidated.Where(det =>
-            {
-                if (det.Label.IsFace()) return true;
-                bool hasNearFace = faces.Any(f =>
-                    MathF.Abs(f.Box.CenterX - det.Box.CenterX) < Math.Max(f.Box.Width * 2.5f, det.Box.Width * 1.5f) &&
-                    det.Box.Y1 >= f.Box.Y1 - 10f && det.Box.Y1 <= f.Box.Y2 + f.Box.Height * 6.0f);
-                if (det.Label.IsExposed())
-                {
-                    return sampler.HasHumanSkin(det.Box, hasNearFace ? 0.05f : 0.14f, hasNearFace);
-                }
-                var contextRing = new BoundingBox(
-                    Math.Max(0f, det.Box.X1 - det.Box.Width * 0.15f),
-                    Math.Max(0f, det.Box.Y1 - det.Box.Height * 0.15f),
-                    det.Box.X2 + det.Box.Width * 0.15f,
-                    det.Box.Y2 + det.Box.Height * 0.15f);
-                return sampler.HasHumanSkin(contextRing, 0.05f, hasNearFace);
-            }).ToList();
+            return ConsolidateAndSkinFilter(sampler, all);
         }
+    }
+
+    public List<Detection> DetectInRegions(
+        Bitmap bitmap,
+        ISkinImageSampler sampler,
+        IReadOnlyList<BoundingBox> regions,
+        IReadOnlyList<Detection> existingDetections,
+        float minCoveredConfidence = 0.39f)
+    {
+        lock (_lock)
+        {
+            if (regions.Count == 0) return existingDetections.ToList();
+            var extra = new List<Detection>(16);
+            foreach (var region in regions)
+            {
+                int left = Math.Clamp((int)region.X1, 0, Math.Max(0, bitmap.Width - 1));
+                int top = Math.Clamp((int)region.Y1, 0, Math.Max(0, bitmap.Height - 1));
+                int right = Math.Clamp((int)region.X2, left, bitmap.Width);
+                int bottom = Math.Clamp((int)region.Y2, top, bitmap.Height);
+                int w = right - left;
+                int h = bottom - top;
+                if (w < 64 || h < 64) continue;
+                try
+                {
+                    using var crop = bitmap.Clone(new Rectangle(left, top, w, h), PixelFormat.Format32bppArgb);
+                    foreach (var det in RunInference(crop, left, top))
+                    {
+                        if (det.Label.IsFace() || det.Label.IsExposed() || det.Confidence >= minCoveredConfidence)
+                        {
+                            extra.Add(det);
+                        }
+                    }
+                }
+                catch { }
+            }
+            if (extra.Count == 0) return existingDetections.ToList();
+            return ConsolidateAndSkinFilter(sampler, existingDetections.Concat(extra).ToList());
+        }
+    }
+
+    private List<Detection> ConsolidateAndSkinFilter(ISkinImageSampler sampler, IReadOnlyList<Detection> rawDetections)
+    {
+        var consolidated = NudeNetFilterEngine.Nms(rawDetections, IouThreshold);
+        var faces = consolidated.Where(d => d.Label.IsFace()).ToList();
+
+        return consolidated.Where(det =>
+        {
+            if (det.Label.IsFace()) return true;
+            bool hasNearFace = faces.Any(f =>
+                MathF.Abs(f.Box.CenterX - det.Box.CenterX) < Math.Max(f.Box.Width * 2.5f, det.Box.Width * 1.5f) &&
+                det.Box.Y1 >= f.Box.Y1 - 10f && det.Box.Y1 <= f.Box.Y2 + f.Box.Height * 6.0f);
+            if (det.Label.IsExposed())
+            {
+                return sampler.HasHumanSkin(det.Box, hasNearFace ? 0.05f : 0.14f, hasNearFace);
+            }
+            var contextRing = new BoundingBox(
+                Math.Max(0f, det.Box.X1 - det.Box.Width * 0.15f),
+                Math.Max(0f, det.Box.Y1 - det.Box.Height * 0.15f),
+                det.Box.X2 + det.Box.Width * 0.15f,
+                det.Box.Y2 + det.Box.Height * 0.15f);
+            return sampler.HasHumanSkin(contextRing, 0.05f, hasNearFace);
+        }).ToList();
     }
 
     private List<Detection> RunInference(Bitmap tile, float offsetX, float offsetY)

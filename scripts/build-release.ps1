@@ -74,7 +74,7 @@ $Meta = @{
   versionName = $Version
   tagName = $Tag
   publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-  releaseNotes = "SaveGaze PC v${Version} (Android v5.0-v5.3 parity): deep-skin + leg-tracing + synthetic 2D/3D CGI rejection, PordaV4x3 tile-seam NMS & NudeNet v5 rules (including GenderFilter.None), progressive intimate scene skipping (10s -> 20s -> 30s on 2-person nude scenes), Severe/Extreme Nudity Blocker (52 built-in IMDb titles + live api.tiffara.com Parents Guide), and shared zero-setup Email/Telegram (@SaveGaze_Bot) OTP unlock with Windows DPAPI token encryption."
+  releaseNotes = "SaveGaze PC v${Version} (Android v5.4-v5.11 parity + Graphite UI polish): group-photo male-bleed & strict-X clustering fixes, tight-shirt muscular male & head+torso merge fixes, 7-portrait collage zoom-crop scanning (Porda >= 0.25 / covered >= 0.39), outstretched-arm 3D CGI animation rejection with real-face protection, male-pec intimate false-positive & media-context gating, letterbox-aware scene-cut detection & scan-generation abort, plus a refined dark Graphite UI across desktop and browser extension."
   downloadUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-Setup-win-x64.exe"
   portableUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-PC-win-x64.zip"
   extensionUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-Extension.zip"
