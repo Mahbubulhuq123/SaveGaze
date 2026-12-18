@@ -2178,7 +2178,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             GenderFilter.NONE -> false
                         }
                         matchesGender &&
-                            pb.confidence >= 0.34f &&
+                            pb.confidence >= 0.25f &&
+                            pb.confidence > pb.oppositeConfidence * 2.0f &&
                             pb.box.width in 70f..(bWidth * 0.38f) &&
                             pb.box.height in 90f..(bHeight * 0.28f) &&
                             baseDetections.none { d ->
@@ -2205,7 +2206,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         bitmap = bitmap,
                         regions = cropBoxes,
                         existingDetections = baseDetections,
-                        minCoveredConfidence = 0.48f
+                        minCoveredConfidence = 0.39f
                     )
                 } else {
                     baseDetections
@@ -2239,8 +2240,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val matchingPersons = when (genderFilter) {
                 GenderFilter.NONE -> emptyList()
                 GenderFilter.BOTH -> personBoxes.map { it.box }
-                GenderFilter.FEMALE_ONLY -> personBoxes.filter { it.gender == PersonGender.FEMALE && it.confidence >= 0.30f }.map { it.box }
-                GenderFilter.MALE_ONLY -> personBoxes.filter { it.gender == PersonGender.MALE && it.confidence >= 0.30f }.map { it.box }
+                GenderFilter.FEMALE_ONLY -> personBoxes.filter { it.gender == PersonGender.FEMALE && it.confidence >= 0.25f && it.confidence > it.oppositeConfidence * 2.0f }.map { it.box }
+                GenderFilter.MALE_ONLY -> personBoxes.filter { it.gender == PersonGender.MALE && it.confidence >= 0.25f && it.confidence > it.oppositeConfidence * 2.0f }.map { it.box }
             }
 
             val needsTransform = winOffsetX != 0f || winOffsetY != 0f || winScaleX != 1f || winScaleY != 1f

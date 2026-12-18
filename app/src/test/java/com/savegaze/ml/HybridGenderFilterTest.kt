@@ -674,4 +674,42 @@ class HybridGenderFilterTest {
             filtered.faces.any { it.label == NudeLabel.FACE_MALE && it.box.centerX >= 840f }
         )
     }
+
+    @Test
+    fun immersiveCollageBottomRightWomanWithLowPordaAndMidCoveredScoreBlursCleanlyWithoutBleed() {
+        // Exact chrome-hidden 4 of 4 geometry (user_4th.png): F_BR Porda drops to 0.308 (opp=0.001) and crop covered score to 0.424
+        val men = listOf(
+            PersonGenderBox(PersonGender.MALE, 0.957f, BoundingBox(439f, 1036f, 672f, 1303f), 0.001f),
+            PersonGenderBox(PersonGender.MALE, 0.865f, BoundingBox(773f, 1037f, 1004f, 1402f), 0.004f),
+            PersonGenderBox(PersonGender.MALE, 0.751f, BoundingBox(96f, 1022f, 273f, 1307f), 0.026f)
+        )
+        val modestWomen = listOf(
+            PersonGenderBox(PersonGender.FEMALE, 0.627f, BoundingBox(285f, 794f, 477f, 1077f), 0.002f),
+            PersonGenderBox(PersonGender.FEMALE, 0.621f, BoundingBox(268f, 1329f, 498f, 1660f), 0.001f),
+            PersonGenderBox(PersonGender.FEMALE, 0.471f, BoundingBox(610f, 766f, 838f, 1124f), 0.001f)
+        )
+        val bottomRightWoman = PersonGenderBox(PersonGender.FEMALE, 0.308f, BoundingBox(594f, 1329f, 851f, 1664f), 0.001f)
+
+        val dets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.854f, BoundingBox(353f, 828f, 418f, 893f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.850f, BoundingBox(361f, 1375f, 430f, 1441f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.844f, BoundingBox(684f, 803f, 746f, 869f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.820f, BoundingBox(689f, 1360f, 751f, 1427f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.424f, BoundingBox(733f, 1458f, 793f, 1528f))
+        )
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = dets,
+            personDetections = men + modestWomen + bottomRightWoman,
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+
+        assertTrue("Bottom-right woman must blur in immersive chrome-hidden view", filtered.hasNsfwContent)
+        assertEquals("Only bottom-right woman should blur (all 3 modest women & 3 men clear)", 1, filtered.mergedBlurBoxes.size)
+        val box = filtered.mergedBlurBoxes[0]
+        assertTrue("Blur box must center on bottom-right woman (got cx=${box.centerX})", box.centerX in 600f..850f)
+        assertTrue("Blur box must start below her face (got y1=${box.y1})", box.y1 >= 1410f)
+        assertTrue("Blur box must stay above footer area (got y2=${box.y2})", box.y2 <= 1760f)
+    }
 }
