@@ -569,6 +569,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var staticClipEvaluated = false
     private val clipInferenceInFlight = AtomicBoolean(false)
     private val clipGeneration = AtomicInteger(0)
+    private val scanGeneration = AtomicInteger(0)
     @Volatile private var lastAudioResult = AudioIntimateResult(0f, "", 0f, false)
     @Volatile private var lastAudioScoredMs = 0L
     private var lastFullInferenceMs = 0L
@@ -847,6 +848,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     activeWindowPackage() == packageName
                 )
             if (ownAppIsActive) {
+                scanGeneration.incrementAndGet()
                 lastForegroundPackage = packageName
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
@@ -903,6 +905,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 val switchedApp = lastForegroundPackage != null
                 lastForegroundPackage = pkg
                 if (switchedApp) {
+                    scanGeneration.incrementAndGet()
                     windowShotFallbackUntilByPkg.remove(pkg)
                     trackedBoxes.clear()
                     activeBlurBoxes = emptyList()
@@ -938,11 +941,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     event.scrollDeltaX == 0 && event.scrollDeltaY == 0 &&
                     event.fromIndex < 0 && event.toIndex < 0
                 if (!isProgressWidget && !hasZeroScrollDelta) {
+                    scanGeneration.incrementAndGet()
                     if (pkg.isNotBlank()) windowShotFallbackUntilByPkg.remove(pkg)
                     userJustScrolled = true
                     lastScrollTimestamp = now
                     settledTilePassDone = false
                     staticCleanConfirmed = false
+                    val isHorizontalGallerySwipe = cls.contains("viewpager") ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && abs(event.scrollDeltaX) > 30 && abs(event.scrollDeltaX) >= abs(event.scrollDeltaY))
+                    if (isHorizontalGallerySwipe) {
+                        trackedBoxes.clear()
+                        activeBlurBoxes = emptyList()
+                        lastScreenSignature = null
+                        overlayManager?.clearBlurRegionsNow()
+                    }
                     // Invalidate previous Reel/post CLIP & SwiftFormer scores immediately on manual scroll/swipe
                     resetIntimateVideoState()
                 }
@@ -1987,6 +1999,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
 
         try {
+            val myScanGen = scanGeneration.get()
             if (preferencesManager?.getIsEnabled() == false) {
                 overlayManager?.clearBlurRegions()
                 return
@@ -2052,7 +2065,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
             // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
-            val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || activeBlurBoxes.isNotEmpty() || recentAudioActive)
+            val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || recentAudioActive)
             val (baseDetections: List<Detection>, personBoxes: List<PersonGenderBox>, sceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
                 val nudeJob = async { currentDetector.detect(bitmap, includeQuadrants = runQuadrantTiles) }
                 val genderJob = async { genderPersonDetector?.detect(bitmap, includeTiles = !isFullScreenReel) ?: emptyList() }
@@ -2162,6 +2175,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val screenMatchingPersons = if (needsTransform) matchingPersons.map(::mapBox) else matchingPersons
             val trackScreenW = if (needsTransform) maxOf(winOffsetX + bWidth * winScaleX, resources.displayMetrics.widthPixels.toFloat()) else bWidth
             val trackScreenH = if (needsTransform) maxOf(winOffsetY + bHeight * winScaleY, resources.displayMetrics.heightPixels.toFloat()) else bHeight
+
+            // Abort painting stale ONNX results if the user swiped, scrolled, or switched apps mid-scan
+            if (scanGeneration.get() != myScanGen) return
 
             val boxesToApply = BlurTrackerRules.updateTrackedBoxes(
                 trackedBoxes = trackedBoxes,
@@ -2846,6 +2862,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         isRunning = false
         scanJob?.cancel()
         scanJob = null
+        scanGeneration.incrementAndGet()
         trackedBoxes.clear()
         activeBlurBoxes = emptyList()
         lastScreenSignature = null

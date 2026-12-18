@@ -631,4 +631,47 @@ class HybridGenderFilterTest {
         assertTrue("Woman 4 blur must clamp away from center man (got x1=${blur.x1})", blur.x1 >= 605f)
         assertTrue("Woman 4 blur must clamp away from right man (got x2=${blur.x2})", blur.x2 <= 895f)
     }
+
+    @Test
+    fun middleManWithCroppedMaleTileAndBiasedFemaleFaceNeverStealsAdjacentWomanBreastOrFlipsFemale() {
+        // Exact Image 3 geometry when Middle Man's TOP-tile Porda box is fromCroppedTile=true and NudeNet flips his face to FACE_FEMALE
+        val leftMan = PersonGenderBox(PersonGender.MALE, 0.937f, BoundingBox(7f, 910f, 225f, 1303f), 0.012f, fromCroppedTile = true)
+        val woman1 = PersonGenderBox(PersonGender.FEMALE, 0.958f, BoundingBox(181f, 1037f, 440f, 1466f), 0.001f)
+        val middleMan = PersonGenderBox(PersonGender.MALE, 0.782f, BoundingBox(427f, 890f, 642f, 1306f), 0.063f, fromCroppedTile = true)
+        val woman2 = PersonGenderBox(PersonGender.FEMALE, 0.622f, BoundingBox(612f, 943f, 882f, 1304f), 0.015f, fromCroppedTile = true)
+        val rightMan = PersonGenderBox(PersonGender.MALE, 0.595f, BoundingBox(823f, 980f, 1077f, 1454f), 0.025f)
+
+        val dets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.781f, BoundingBox(267f, 982f, 374f, 1087f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.420f, BoundingBox(467f, 982f, 570f, 1045f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.761f, BoundingBox(681f, 1002f, 788f, 1106f)),
+            Detection(NudeLabel.FACE_MALE, 0.499f, BoundingBox(851f, 997f, 948f, 1096f)),
+            Detection(NudeLabel.FACE_MALE, 0.315f, BoundingBox(100f, 990f, 201f, 1084f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.548f, BoundingBox(190f, 1128f, 353f, 1282f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.493f, BoundingBox(280f, 1133f, 445f, 1297f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.536f, BoundingBox(590f, 1143f, 765f, 1320f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.319f, BoundingBox(690f, 1142f, 882f, 1322f))
+        )
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = dets,
+            personDetections = listOf(leftMan, woman1, middleMan, woman2, rightMan),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+
+        assertTrue(filtered.hasNsfwContent)
+        assertEquals("Two women separated by Middle Man must stay 2 separate boxes", 2, filtered.mergedBlurBoxes.size)
+        val sortedBoxes = filtered.mergedBlurBoxes.sortedBy { it.centerX }
+        assertTrue("Woman 1 blur must stop before Middle Man (got x2=${sortedBoxes[0].x2})", sortedBoxes[0].x2 <= 465f)
+        assertTrue("Woman 2 blur must start after Middle Man (got x1=${sortedBoxes[1].x1})", sortedBoxes[1].x1 >= 580f)
+        assertTrue(
+            "Middle Man's biased FACE_FEMALE must be corrected to FACE_MALE",
+            filtered.faces.any { it.label == NudeLabel.FACE_MALE && it.box.centerX in 460f..580f }
+        )
+        assertTrue(
+            "Right Man's FACE_MALE must stay attached to Right Man",
+            filtered.faces.any { it.label == NudeLabel.FACE_MALE && it.box.centerX >= 840f }
+        )
+    }
 }
