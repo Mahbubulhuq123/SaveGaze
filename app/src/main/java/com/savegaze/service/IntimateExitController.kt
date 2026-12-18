@@ -198,6 +198,44 @@ object IntimateExitRules {
         }
     }
 
+    private val INTIMATE_EXIT_APP_TOKENS = listOf(
+        "browser", "chrome", "firefox", "opera", "brave", "duckduckgo", "vivaldi",
+        "kiwi", "torbrowser", "webview", "whatsapp", "discord", "pinterest",
+        "tumblr", "twitch", "gallery", "photo", "video", "player", "cinema",
+        "movie", "stream", "media", "threads", "bluesky", "vkontakte", "wechat",
+        "viber", "signal", "quora"
+    )
+
+    /**
+     * Returns true when intimate auto-skip / auto-exit (`NEXT_REEL_SWIPE`, `SKIP_SCENE_FORWARD`,
+     * or `PAUSE_AND_BACK`) is appropriate for the foreground app. Portrait, non-playing utility
+     * and fitness apps still receive screen blurring without being force-closed by `GLOBAL_ACTION_BACK`.
+     */
+    fun shouldEvaluateIntimateExit(
+        packageName: String,
+        context: MediaAppContext,
+        hasSeekBarOrPlayerControls: Boolean,
+        isLandscape: Boolean,
+        isMediaPlaying: Boolean
+    ): Boolean {
+        val pkg = packageName.lowercase()
+        if (pkg.isBlank()) return false
+        if (context == MediaAppContext.MOVIE_SERIES_PLAYER || context == MediaAppContext.REELS_SHORT) {
+            return true
+        }
+        if (hasSeekBarOrPlayerControls || isLandscape || isMediaPlaying) {
+            return true
+        }
+        if (pkg in ContentGuardLists.BROWSER_PACKAGES ||
+            isSocialFeedApp(pkg) ||
+            pkg in YOUTUBE_PACKAGES ||
+            pkg in ContentGuardLists.DRM_PROTECTED_PACKAGES
+        ) {
+            return true
+        }
+        return INTIMATE_EXIT_APP_TOKENS.any { pkg.contains(it) }
+    }
+
     /**
      * Progressive forward-skip step selector:
      * - 2-person fully nude intimate scene -> 30s immediately

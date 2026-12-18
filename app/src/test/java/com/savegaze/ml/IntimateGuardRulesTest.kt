@@ -1067,4 +1067,146 @@ class IntimateGuardRulesTest {
         assertTrue(clipNakedCouple.triggered)
         assertTrue("MobileCLIP naked-couple + explicit nudity must flag 30s skip", clipNakedCouple.isTwoPersonFullyNudeIntimate)
     }
+
+    @Test
+    fun shirtlessMaleWorkoutDoesNotTriggerIntimateOrTwoPersonNudeExit() {
+        // Solo shirtless muscular male with NudeNet hallucinating FEMALE_BREAST_EXPOSED on his pec + high SwiftFormer NSFW
+        val maleFace = Detection(NudeLabel.FACE_MALE, 0.62f, BoundingBox(590f, 60f, 760f, 210f))
+        val maleChest = Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.70f, BoundingBox(520f, 240f, 840f, 450f))
+        val pecHallucination = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.68f, BoundingBox(560f, 255f, 810f, 430f))
+        val malePerson = PersonGenderBox(PersonGender.MALE, 0.78f, BoundingBox(480f, 40f, 890f, 720f), 0.05f)
+
+        val soloWorkout = IntimateSceneRules.evaluate(
+            detections = listOf(maleFace, maleChest, pecHallucination),
+            personBoxes = listOf(malePerson),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.86f, sfw = 0.14f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 923f,
+            screenH = 2000f
+        )
+        assertFalse("Solo shirtless muscular male must NOT trigger intimate exit", soloWorkout.triggered)
+        assertFalse("Solo shirtless muscular male must NOT flag 2-person nude", soloWorkout.isTwoPersonFullyNudeIntimate)
+
+        // Two shirtless muscular men lifting weights (zero female cues) must NOT trigger 2-person nude exit
+        val maleA = PersonGenderBox(PersonGender.MALE, 0.80f, BoundingBox(80f, 100f, 440f, 820f), 0.04f)
+        val maleB = PersonGenderBox(PersonGender.MALE, 0.82f, BoundingBox(500f, 100f, 880f, 820f), 0.04f)
+        val chestA = Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.72f, BoundingBox(140f, 260f, 380f, 440f))
+        val pecHallucinationB = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.64f, BoundingBox(560f, 260f, 800f, 440f))
+
+        val twoGymMen = IntimateSceneRules.evaluate(
+            detections = listOf(chestA, pecHallucinationB),
+            personBoxes = listOf(maleA, maleB),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.84f, sfw = 0.16f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 923f,
+            screenH = 2000f
+        )
+        assertFalse("Two shirtless gym men with zero female cues must NOT trigger intimate exit", twoGymMen.triggered)
+        assertFalse(twoGymMen.isTwoPersonFullyNudeIntimate)
+    }
+
+    @Test
+    fun intimateExitScopeExcludesPortraitFitnessUtilityAppsButKeepsMediaAndBrowsers() {
+        assertFalse(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "dumbbellworkout.dumbbell.workout",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertFalse(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "homeworkout.homeworkouts.noequipment",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.android.chrome",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.nuvio.app",
+                context = MediaAppContext.MOVIE_SERIES_PLAYER,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = true,
+                isMediaPlaying = true
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.instagram.android",
+                context = MediaAppContext.REELS_SHORT,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.facebook.katana",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.zhiliaoapp.musically",
+                context = MediaAppContext.REELS_SHORT,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.google.android.youtube",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.example.customapp",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = true,
+                isLandscape = false,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.example.customapp",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = true,
+                isMediaPlaying = false
+            )
+        )
+        assertTrue(
+            IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = "com.example.customapp",
+                context = MediaAppContext.BROWSER_OR_GENERAL,
+                hasSeekBarOrPlayerControls = false,
+                isLandscape = false,
+                isMediaPlaying = true
+            )
+        )
+    }
 }

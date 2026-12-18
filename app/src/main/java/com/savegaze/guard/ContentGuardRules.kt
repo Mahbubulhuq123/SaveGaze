@@ -275,4 +275,17 @@ object ContentGuardRules {
         if (current == target) return false
         return tamperEnabled && current != com.savegaze.ml.GenderFilter.NONE
     }
+
+    fun resolveEffectiveWindowPackage(eventPkg: String, activeWindowPkg: String?): String {
+        val active = activeWindowPkg?.trim().orEmpty()
+        return if (active.isNotEmpty()) active else eventPkg.trim()
+    }
+
+    fun shouldSkipGuardWindow(eventPkg: String, activeWindowPkg: String?, ownPkg: String): Boolean {
+        val active = activeWindowPkg?.trim().orEmpty()
+        if (active == ownPkg || eventPkg == ownPkg) return true
+        val effective = resolveEffectiveWindowPackage(eventPkg, activeWindowPkg)
+        return effective == "com.android.systemui" ||
+            effective.contains("permissioncontroller", ignoreCase = true)
+    }
 }

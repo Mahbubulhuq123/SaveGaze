@@ -128,6 +128,67 @@ object IntimateSceneRules {
             (clipKissProb >= 0.48f && clipMargin >= -0.015f)
     }
 
+    private fun isMalePecHallucination(
+        det: Detection,
+        faces: List<Detection>,
+        bodyDetections: List<Detection>,
+        personBoxes: List<PersonGenderBox>
+    ): Boolean {
+        if (det.label != NudeLabel.FEMALE_BREAST_EXPOSED) return false
+        val hasNearFemaleFace = faces.any { f ->
+            f.label == NudeLabel.FACE_FEMALE &&
+                det.box.y1 >= f.box.y1 - 20f &&
+                abs(f.box.centerX - det.box.centerX) <= max(f.box.width * 2.2f, det.box.width * 1.8f)
+        }
+        if (hasNearFemaleFace) return false
+
+        val insideConfidentFemalePerson = personBoxes.any { pb ->
+            pb.gender == PersonGender.FEMALE &&
+                pb.confidence >= 0.45f &&
+                pb.confidence > pb.oppositeConfidence + 0.10f &&
+                (det.box.iou(pb.box) > 0.05f ||
+                    (det.box.centerX in (pb.box.x1 - pb.box.width * 0.15f)..(pb.box.x2 + pb.box.width * 0.15f) &&
+                        det.box.centerY in (pb.box.y1 - 16f)..(pb.box.y2 + 24f))) &&
+                faces.none { f -> f.label == NudeLabel.FACE_MALE && (f.box.iou(pb.box) > 0.05f || (f.box.centerX in pb.box.x1..pb.box.x2 && f.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)) } &&
+                bodyDetections.none { m ->
+                    m.label == NudeLabel.MALE_BREAST_EXPOSED && m.confidence >= 0.22f &&
+                        (m.box.iou(pb.box) > 0.05f || (m.box.centerX in pb.box.x1..pb.box.x2 && m.box.centerY in pb.box.y1..pb.box.y2))
+                }
+        }
+        if (insideConfidentFemalePerson) return false
+
+        val matchesMaleChest = bodyDetections.any { mb ->
+            mb.label == NudeLabel.MALE_BREAST_EXPOSED &&
+                mb.confidence >= 0.22f &&
+                (det.box.iou(mb.box) > 0.05f ||
+                    (abs(mb.box.centerY - det.box.centerY) <= max(mb.box.height, det.box.height) * 0.85f &&
+                        abs(mb.box.centerX - det.box.centerX) <= max(mb.box.width, det.box.width) * 1.8f))
+        }
+        if (matchesMaleChest) return true
+
+        val underMaleFace = faces.any { fm ->
+            fm.label == NudeLabel.FACE_MALE &&
+                fm.confidence >= 0.15f &&
+                det.box.y1 >= fm.box.y1 - 20f &&
+                det.box.y1 <= fm.box.y2 + fm.box.height * 3.5f &&
+                abs(det.box.centerX - fm.box.centerX) <= max(fm.box.width * 2.0f, det.box.width * 1.5f)
+        }
+        if (underMaleFace) return true
+
+        return personBoxes.any { pb ->
+            pb.gender == PersonGender.MALE &&
+                pb.confidence >= 0.35f &&
+                !pb.fromCroppedTile &&
+                (det.box.iou(pb.box) > 0.05f ||
+                    (det.box.centerX in (pb.box.x1 - pb.box.width * 0.15f)..(pb.box.x2 + pb.box.width * 0.15f) &&
+                        det.box.centerY in (pb.box.y1 - 16f)..(pb.box.y2 + min(pb.box.height * 0.15f, 40f))) ||
+                    (pb.box.height <= pb.box.width * 1.45f &&
+                        det.box.y1 >= pb.box.y1 - 20f &&
+                        det.box.y1 <= pb.box.y2 + pb.box.height * 3.8f &&
+                        abs(det.box.centerX - pb.box.centerX) <= max(pb.box.width * 1.5f, det.box.width * 1.2f)))
+        }
+    }
+
     fun isTwoPersonFullyNudeIntimate(
         faces: List<Detection>,
         bodyDetections: List<Detection>,
@@ -148,22 +209,29 @@ object IntimateSceneRules {
             return true
         }
 
-        // 2. Mixed-gender explicit nudity (e.g., male bare chest/genitalia + female bare breast/genitalia/buttocks)
-        val hasMaleExposed = bodyDetections.any {
+        // 2. Mixed-gender explicit nudity requiring separate boxes and genuine 2-person or genitalia evidence
+        val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
+        val maleDets = bodyDetections.filter {
             (it.label == NudeLabel.MALE_GENITALIA_EXPOSED || it.label == NudeLabel.MALE_BREAST_EXPOSED) &&
                 it.confidence >= explicitThresh
         }
-        val hasFemaleExplicit = explicitDets.any {
+        val femaleExplicitDets = explicitDets.filter {
             it.label == NudeLabel.FEMALE_BREAST_EXPOSED ||
                 it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED ||
                 it.label == NudeLabel.BUTTOCKS_EXPOSED
         }
-        if (hasMaleExposed && hasFemaleExplicit) {
+        val hasSeparateMixedPair = maleDets.any { m ->
+            femaleExplicitDets.any { f -> m.box.iou(f.box) < 0.35f }
+        }
+        val hasMaleGenitalia = maleDets.any { it.label == NudeLabel.MALE_GENITALIA_EXPOSED }
+        val hasFemaleGenitalia = femaleExplicitDets.any { it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED }
+        val hasFemaleIdentityCue = faces.any { it.label == NudeLabel.FACE_FEMALE } ||
+            personBoxes.any { it.gender == PersonGender.FEMALE && it.confidence >= 0.35f }
+        if (hasSeparateMixedPair && (hasMaleGenitalia || hasFemaleGenitalia || (twoOrMorePeople && hasFemaleIdentityCue))) {
             return true
         }
 
         // 3. Two or more people present with explicit nudity + intimacy/overlap/high NSFW cues
-        val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
         if (twoOrMorePeople && hasExplicit) {
             val overlappingPersons = personBoxes.size >= 2 && (0 until personBoxes.size).any { i ->
                 (i + 1 until personBoxes.size).any { j -> personBoxes[i].box.iou(personBoxes[j].box) >= 0.15f }
@@ -199,15 +267,18 @@ object IntimateSceneRules {
         val bodyDetections = detections.filter { det ->
             !det.label.isFace && faces.none { f -> det.box.iou(f.box) > 0.35f }
         }
-        val hasExplicit = bodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
-        val highExplicit = bodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= 0.62f }
-        val hasSemiNude = bodyDetections.any { it.label in SEMI_NUDE_LABELS && it.confidence >= sensitivity }
+        val effectiveBodyDetections = bodyDetections.filterNot {
+            isMalePecHallucination(it, faces, bodyDetections, personBoxes)
+        }
+        val hasExplicit = effectiveBodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= explicitThresh }
+        val highExplicit = effectiveBodyDetections.any { it.label in EXPLICIT_NUDITY_LABELS && it.confidence >= 0.62f }
+        val hasSemiNude = effectiveBodyDetections.any { it.label in SEMI_NUDE_LABELS && it.confidence >= sensitivity }
 
         val nsfwProb = sceneSafety?.nsfw ?: 0f
         val kissOrBedCue = hasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH)
         val twoPersonFullyNude = isTwoPersonFullyNudeIntimate(
             faces = faces,
-            bodyDetections = bodyDetections,
+            bodyDetections = effectiveBodyDetections,
             personBoxes = personBoxes,
             nsfwProb = nsfwProb,
             kissOrBedCue = kissOrBedCue,
@@ -239,9 +310,16 @@ object IntimateSceneRules {
             )
         }
 
-        // 2. Strong overall NSFW/suggestive frame (on social Reels, never skip fitness/fashion/swimwear on bare SwiftFormer alone)
+        // 2. Strong overall NSFW/suggestive frame (never skip solo shirtless male fitness/action frames on bare SwiftFormer alone)
+        val isMaleOnlyShirtlessFrame = !hasExplicit && !kissOrBedCue &&
+            faces.none { it.label == NudeLabel.FACE_FEMALE } &&
+            personBoxes.none { it.gender == PersonGender.FEMALE && it.confidence >= 0.40f } &&
+            (faces.any { it.label == NudeLabel.FACE_MALE } ||
+                personBoxes.any { it.gender == PersonGender.MALE && it.confidence >= 0.30f } ||
+                bodyDetections.any { it.label == NudeLabel.MALE_BREAST_EXPOSED }) &&
+            (clipKissProb < 0.74f || clipMargin < 0.023f)
         val nsfwSceneFloor = if (continuingIntimateScene) 0.65f else 0.82f
-        val rule2Triggered = if (isSocialReel) {
+        val rule2Triggered = !isMaleOnlyShirtlessFrame && if (isSocialReel) {
             nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.035f))
         } else {
             nsfwProb >= nsfwSceneFloor

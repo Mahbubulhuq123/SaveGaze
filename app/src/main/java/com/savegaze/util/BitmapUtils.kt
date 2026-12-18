@@ -572,12 +572,21 @@ object SyntheticImageRules {
         insideFlatRatio: Float,
         insideUniqueColors: Int,
         outerZeroDiffRatio: Float,
-        outerDominantBgRatio: Float
+        outerDominantBgRatio: Float,
+        sideZeroDiffRatio: Float = 0f,
+        sideTop2BinRatio: Float = 0f,
+        sideUniqueColors: Int = Int.MAX_VALUE,
+        hasConfidentRealFace: Boolean = false
     ): Boolean {
         // 1. Flat 2D cartoons, vector graphics, icons, anime cel-shading
         if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true
-        // 2. 3D CGI / workout mannequins / rendered studio graphics on noiseless synthetic backdrop
-        if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true
+        // Backdrop-based 3D CGI rules must NOT reject real studio human photos with a confident real face
+        if (!hasConfidentRealFace) {
+            // 2. Single-tone noiseless 3D CGI backdrop
+            if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true
+            // 3. Two-tone wall+floor 3D CGI studio backdrop (measured on left/right side strips at subject height)
+            if (sideZeroDiffRatio >= 0.80f && sideTop2BinRatio >= 0.76f && sideUniqueColors <= 18) return true
+        }
         return false
     }
 }
@@ -586,7 +595,10 @@ object SyntheticImageRules {
  * Fast (<2ms) pixel-level discriminator distinguishing 2D cartoons/vector art and noiseless 3D CGI
  * workout/app animations from real camera photographs of humans.
  */
-fun Bitmap.isLikelySyntheticOrAnimation(box: BoundingBox): Boolean {
+fun Bitmap.isLikelySyntheticOrAnimation(
+    box: BoundingBox,
+    hasConfidentRealFace: Boolean = false
+): Boolean {
     val bWidth = this.width
     val bHeight = this.height
     if (bWidth < 32 || bHeight < 32) return false
@@ -704,11 +716,67 @@ fun Bitmap.isLikelySyntheticOrAnimation(box: BoundingBox): Boolean {
     val outerZeroDiffRatio = if (zeroDiffTotal > 0) zeroDiffCount.toFloat() / zeroDiffTotal.toFloat() else 0f
     val outerDominantBgRatio = if (domBgTotal > 0) domBgCount.toFloat() / domBgTotal.toFloat() else 0f
 
+    // Sample left and right outer side strips strictly at subject height [iy1..iy2) (excludes UI chrome above/below)
+    val sideBinCounts = HashMap<Int, Int>(32)
+    var sideSampleCount = 0
+    var sideZeroDiffCount = 0
+    var sideZeroDiffTotal = 0
+    val sideStepY = maxOf(1, ih / 22)
+
+    fun sampleSideStrip(stripStart: Int, stripEnd: Int) {
+        val stripW = stripEnd - stripStart
+        if (stripW < 8) return
+        val stripStepX = maxOf(1, stripW / 14)
+        var sy = iy1
+        while (sy < iy2) {
+            var sx = stripStart
+            while (sx < stripEnd - 1) {
+                val p = this.getPixel(sx, sy)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                if (maxOf(r, g, b) > 5) {
+                    sideSampleCount++
+                    val q = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
+                    sideBinCounts[q] = (sideBinCounts[q] ?: 0) + 1
+                    val p2 = this.getPixel(sx + 1, sy)
+                    val r2 = (p2 shr 16) and 0xFF
+                    val g2 = (p2 shr 8) and 0xFF
+                    val b2 = p2 and 0xFF
+                    if (maxOf(r2, g2, b2) > 5) {
+                        sideZeroDiffTotal++
+                        if (r == r2 && g == g2 && b == b2) {
+                            sideZeroDiffCount++
+                        }
+                    }
+                }
+                sx += stripStepX
+            }
+            sy += sideStepY
+        }
+    }
+
+    sampleSideStrip(ox1, ix1)
+    sampleSideStrip(ix2, ox2)
+
+    val hasValidSides = sideSampleCount >= 24 && sideZeroDiffTotal >= 16
+    val sideZeroDiffRatio = if (hasValidSides) sideZeroDiffCount.toFloat() / sideZeroDiffTotal.toFloat() else 0f
+    val sideUniqueColors = if (hasValidSides) sideBinCounts.size else Int.MAX_VALUE
+    val sideTop2BinRatio = if (hasValidSides) {
+        sideBinCounts.values.sortedDescending().take(2).sum().toFloat() / sideSampleCount.toFloat()
+    } else {
+        0f
+    }
+
     return SyntheticImageRules.isLikelySynthetic(
         insideFlatRatio = insideFlatRatio,
         insideUniqueColors = uniqueColors,
         outerZeroDiffRatio = outerZeroDiffRatio,
-        outerDominantBgRatio = outerDominantBgRatio
+        outerDominantBgRatio = outerDominantBgRatio,
+        sideZeroDiffRatio = sideZeroDiffRatio,
+        sideTop2BinRatio = sideTop2BinRatio,
+        sideUniqueColors = sideUniqueColors,
+        hasConfidentRealFace = hasConfidentRealFace
     )
 }
 

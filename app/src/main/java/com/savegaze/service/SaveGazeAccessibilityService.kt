@@ -70,6 +70,7 @@ import com.savegaze.ml.PersonGender
 import com.savegaze.ml.PersonGenderBox
 import com.savegaze.ml.SceneSafetyScores
 import com.savegaze.util.Constants
+import com.savegaze.util.isLikelySyntheticOrAnimation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -821,15 +822,16 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 (now - lastCastGrantedMs < 3_500L) ||
                 clsName.contains("ProjectionPromptActivity") ||
                 clsName.contains("ChallengeActivity")
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                pkg == packageName &&
-                clsName.contains("MainActivity") &&
-                !isOverlayPromptOrRecentDismiss
-            ) {
-                lastForegroundPackage = pkg
+            val ownAppIsActive = pkg == packageName && !isOverlayPromptOrRecentDismiss && (
+                (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && clsName.contains("MainActivity")) ||
+                    activeWindowPackage() == packageName
+                )
+            if (ownAppIsActive) {
+                lastForegroundPackage = packageName
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = null
+                consecutiveIntimateHits = 0
                 resetIntimateVideoState()
                 overlayManager?.clearBlurRegionsNow()
                 evaluateAutoMovieCast()
@@ -970,6 +972,19 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         } ?: return
 
         try {
+            val rootPkg = root.packageName?.toString() ?: ""
+            if (ContentGuardRules.shouldSkipGuardWindow(pkg, rootPkg, packageName)) {
+                if (rootPkg == packageName && !projectionPromptOpen) {
+                    lastForegroundPackage = packageName
+                    trackedBoxes.clear()
+                    activeBlurBoxes = emptyList()
+                    consecutiveIntimateHits = 0
+                    overlayManager?.clearBlurRegionsNow()
+                }
+                return
+            }
+            val effectivePkg = ContentGuardRules.resolveEffectiveWindowPackage(pkg, rootPkg)
+
             val urls = mutableListOf<String>()
             val searchTexts = mutableListOf<String>()
             val visibleLines = mutableListOf<String>()
@@ -985,11 +1000,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val allText = texts.toString()
 
             // A. Tamper / Settings / Launcher Uninstall Shield
-            val isTamperCandidate = pkg in ContentGuardLists.SETTINGS_PACKAGES ||
-                pkg.contains("launcher", ignoreCase = true) ||
-                pkg == "com.miui.home"
+            val isTamperCandidate = effectivePkg in ContentGuardLists.SETTINGS_PACKAGES ||
+                effectivePkg.contains("launcher", ignoreCase = true) ||
+                effectivePkg == "com.miui.home"
             if (cgTamperEnabled && now > cgTamperUnlockUntilMs && isTamperCandidate) {
-                if (ContentGuardRules.isTamperSettingsScreen(pkg, allText, DeviceAdminHelper.isActive(this))) {
+                if (ContentGuardRules.isTamperSettingsScreen(effectivePkg, allText, DeviceAdminHelper.isActive(this))) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     overlayManager?.showBlockBanner(
@@ -1001,24 +1016,24 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
 
             // B. App Blocker fallback (if another launcher/split window hosts blocked package)
-            if (cgAppEnabled && pkg in cgBlockedApps) {
-                triggerGuardBlock("App Blocked", "Blocked app: $pkg", goHome = true)
+            if (cgAppEnabled && effectivePkg in cgBlockedApps) {
+                triggerGuardBlock("App Blocked", "Blocked app: $effectivePkg", goHome = true)
                 return
             }
 
             // C. Browser URL Bar, Search Input (e.g. Facebook/Social/Search), & Visible Text Blocker
-            val skipTextGuard = pkg in ContentGuardLists.SETTINGS_PACKAGES ||
-                pkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
-                pkg.contains("launcher", ignoreCase = true) ||
-                pkg.contains("inputmethod", ignoreCase = true) ||
-                pkg.contains("keyboard", ignoreCase = true) ||
-                pkg.contains("gboard", ignoreCase = true)
+            val skipTextGuard = effectivePkg in ContentGuardLists.SETTINGS_PACKAGES ||
+                effectivePkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
+                effectivePkg.contains("launcher", ignoreCase = true) ||
+                effectivePkg.contains("inputmethod", ignoreCase = true) ||
+                effectivePkg.contains("keyboard", ignoreCase = true) ||
+                effectivePkg.contains("gboard", ignoreCase = true)
 
             // B2. Cross-App & Cross-Browser Severe/Extreme Nudity Movie & Series Blocker (Nuvio Parents Guide)
-            if (severeNudityBlockerEnabled && !skipTextGuard && pkg != packageName) {
-                val activePlaybackTitle = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, pkg)?.title
-                val isNuvioApp = pkg.contains("nuvio", ignoreCase = true)
-                val isMediaContext = SevereNudityRules.isStreamingOrVideoApp(pkg) ||
+            if (severeNudityBlockerEnabled && !skipTextGuard && effectivePkg != packageName) {
+                val activePlaybackTitle = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, effectivePkg)?.title
+                val isNuvioApp = effectivePkg.contains("nuvio", ignoreCase = true)
+                val isMediaContext = SevereNudityRules.isStreamingOrVideoApp(effectivePkg) ||
                     !activePlaybackTitle.isNullOrBlank() ||
                     urls.any { SevereNudityRules.hasMediaIntent(it) } ||
                     searchTexts.any { SevereNudityRules.hasMediaIntent(it) } ||
@@ -1027,7 +1042,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 // 1. Instant zero-network block when Nuvio itself displays Severe/Extreme Nudity warning
                 if (isNuvioApp && SevereNudityRules.detectSevereNudityInNuvioUi(allText)) {
                     val candidates = SevereNudityRules.extractMediaTitleCandidates(
-                        pkg = pkg,
+                        pkg = effectivePkg,
                         urls = urls,
                         searchTexts = searchTexts,
                         visibleLines = visibleLines,
@@ -1040,7 +1055,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         val discovered = SevereTitleEntry(key = key, title = title, imdbId = imdb, severity = "severe")
                         serviceScope.launch { preferencesManager?.addBlockedSevereTitle(discovered) }
                     }
-                    blockSevereNudityTitle(title, pkg)
+                    blockSevereNudityTitle(title, effectivePkg)
                     return
                 }
 
@@ -1049,25 +1064,25 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 if (activeSevereList.isNotEmpty()) {
                     if (!activePlaybackTitle.isNullOrBlank()) {
                         SevereNudityRules.matchesBlockedSevereTitle(activePlaybackTitle, activeSevereList, isMediaContext = true)?.let { hit ->
-                            blockSevereNudityTitle(hit.title, pkg)
+                            blockSevereNudityTitle(hit.title, effectivePkg)
                             return
                         }
                     }
                     for (u in urls) {
                         SevereNudityRules.matchesBlockedSevereTitle(u, activeSevereList, isMediaContext = true)?.let { hit ->
-                            blockSevereNudityTitle(hit.title, pkg)
+                            blockSevereNudityTitle(hit.title, effectivePkg)
                             return
                         }
                     }
                     for (q in searchTexts) {
                         SevereNudityRules.matchesBlockedSevereTitle(q, activeSevereList, isMediaContext = true)?.let { hit ->
-                            blockSevereNudityTitle(hit.title, pkg)
+                            blockSevereNudityTitle(hit.title, effectivePkg)
                             return
                         }
                     }
                     if (allText.isNotEmpty()) {
                         SevereNudityRules.matchesBlockedSevereTitle(allText, activeSevereList, isMediaContext = isMediaContext)?.let { hit ->
-                            blockSevereNudityTitle(hit.title, pkg)
+                            blockSevereNudityTitle(hit.title, effectivePkg)
                             return
                         }
                     }
@@ -1078,7 +1093,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 for (u in urls) SevereNudityRules.extractImdbId(u)?.let { liveQueries.add(it) }
                 SevereNudityRules.extractImdbId(allText.take(4_000))?.let { liveQueries.add(it) }
                 SevereNudityRules.extractMediaTitleCandidates(
-                    pkg = pkg,
+                    pkg = effectivePkg,
                     urls = urls,
                     searchTexts = searchTexts,
                     visibleLines = visibleLines,
@@ -1088,13 +1103,13 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 for (query in liveQueries.take(2)) {
                     val state = severeNudityRepository.checkNonBlocking(query, serviceScope) { entry ->
                         serviceScope.launch(Dispatchers.Main) {
-                            if (severeNudityBlockerEnabled && lastForegroundPackage == pkg) {
-                                blockSevereNudityTitle(entry.title, pkg)
+                            if (severeNudityBlockerEnabled && lastForegroundPackage == effectivePkg) {
+                                blockSevereNudityTitle(entry.title, effectivePkg)
                             }
                         }
                     }
                     if (state is SevereCheckState.Blocked) {
-                        blockSevereNudityTitle(state.entry.title, pkg)
+                        blockSevereNudityTitle(state.entry.title, effectivePkg)
                         return
                     }
                 }
@@ -1129,7 +1144,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 }
 
                 if (cgKeywordEnabled && allText.isNotEmpty()) {
-                    val threshold = if (pkg in ContentGuardLists.BROWSER_PACKAGES) 3 else 2
+                    val threshold = if (effectivePkg in ContentGuardLists.BROWSER_PACKAGES) 3 else 2
                     val textRes = ContentGuardRules.checkVisibleScreenText(
                         screenText = allText,
                         customKeywords = cgCustomKeywords,
@@ -1270,6 +1285,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     }
 
     private fun blockSevereNudityTitle(title: String, pkg: String) {
+        if (activeWindowPackage() == packageName) return
         val now = System.currentTimeMillis()
         if (now - lastSevereBlockMs < 1_400L) return
         val repeatedSameScreen = (pkg == lastSevereBlockPkg && title.equals(lastSevereBlockTitle, ignoreCase = true) && now - lastSevereBlockMs < 4_500L)
@@ -1316,6 +1332,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     }
 
     private fun triggerGuardBlock(reason: String, detail: String, goHome: Boolean) {
+        if (activeWindowPackage() == packageName) return
         val now = System.currentTimeMillis()
         if (now - lastGuardBlockMs < 1_800L) return
         lastGuardBlockMs = now
@@ -1350,6 +1367,16 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         if (!screenOn) return false
         val locked = keyguardManager?.isKeyguardLocked ?: false
         return !locked
+    }
+
+    private fun activeWindowPackage(): String? = try {
+        val root = rootInActiveWindow
+        val rPkg = root?.packageName?.toString()
+        @Suppress("DEPRECATION")
+        try { root?.recycle() } catch (_: Exception) {}
+        rPkg
+    } catch (_: Exception) {
+        null
     }
 
     private fun isIdleOrSystemPackage(pkg: String?): Boolean {
@@ -1454,6 +1481,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
 
                     val enabled = isProtectionEnabled
+                    val activeRootPkg = activeWindowPackage()
+                    if (activeRootPkg == packageName) {
+                        if (!projectionPromptOpen) {
+                            lastForegroundPackage = packageName
+                        }
+                        if (activeBlurBoxes.isNotEmpty()) {
+                            trackedBoxes.clear()
+                            activeBlurBoxes = emptyList()
+                            overlayManager?.clearBlurRegions()
+                        }
+                        publishSkipInfo(null, activeMatch = false)
+                        delay(1_100L)
+                        continue
+                    }
                     evaluateAutoMovieCast()
                     val activePkgForLoop = lastForegroundPackage ?: ""
                     val blockedSeverePlayback = if (severeNudityBlockerEnabled && !isIdleOrSystemPackage(activePkgForLoop)) {
@@ -1511,6 +1552,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     }
 
     private fun performScan() {
+        if (activeWindowPackage() == packageName) {
+            if (!projectionPromptOpen) lastForegroundPackage = packageName
+            if (activeBlurBoxes.isNotEmpty()) {
+                trackedBoxes.clear()
+                activeBlurBoxes = emptyList()
+                overlayManager?.clearBlurRegionsNow()
+            }
+            return
+        }
         if (!isScreenAwakeAndUnlocked() || isIdleOrSystemPackage(lastForegroundPackage) || intimateActionInProgress.get()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Respect Android's 333ms AccessibilityService screenshot throttle to avoid dropped cycles
@@ -1526,6 +1576,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
     @RequiresApi(Build.VERSION_CODES.R)
     private fun performNativeScreenshot() {
+        if (activeWindowPackage() == packageName) {
+            if (!projectionPromptOpen) lastForegroundPackage = packageName
+            scanning.set(false)
+            return
+        }
         val activePkg = lastForegroundPackage ?: ""
         // On Android 14+, takeScreenshotOfWindow captures ONLY the target app window (excluding our blur overlay)
         // so AI tracking, gender classification, and MobileCLIP never suffer self-occlusion flicker.
@@ -2053,8 +2108,23 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 activePkg in ContentGuardLists.SETTINGS_PACKAGES ||
                 activePkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
                 activePkg.contains("launcher", ignoreCase = true)
+            val hasActiveMedia = if (!skipIntimateExit && activeContext == MediaAppContext.BROWSER_OR_GENERAL && !lastHasSeekBarOrPlayer && !isLandscapeFrame) {
+                SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, activePkg) != null
+            } else {
+                false
+            }
+            val allowIntimateExit = !skipIntimateExit && IntimateExitRules.shouldEvaluateIntimateExit(
+                packageName = activePkg,
+                context = activeContext,
+                hasSeekBarOrPlayerControls = lastHasSeekBarOrPlayer,
+                isLandscape = isLandscapeFrame,
+                isMediaPlaying = hasActiveMedia
+            )
+            if (!allowIntimateExit) {
+                consecutiveIntimateHits = 0
+            }
 
-            if (intimateGuardEnabled && clipGeneration.get() == scanGen && !skipIntimateExit && !intimateActionInProgress.get()) {
+            if (intimateGuardEnabled && clipGeneration.get() == scanGen && allowIntimateExit && !intimateActionInProgress.get()) {
                 val clipDetector = mobileClipDetector
                 val isSocialFeedBrowse = IntimateExitRules.isSocialFeedApp(activePkg) &&
                     activeContext == MediaAppContext.BROWSER_OR_GENERAL
@@ -2093,66 +2163,77 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                val audioActive = !IntimateExitRules.isSocialFeedApp(activePkg) &&
-                    (intimateAudioEnabled || (autoMovieAudioCastEnabled && mediaProjection != null))
-                val freshAudioScore = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.score else 0f
-                val freshAudioLabel = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.topLabel else ""
-                val evalSafety = sceneSafety ?: if (!lastScreenIsStatic && !isActiveVideoPlayback) null else lastSceneSafety
-                val freshClip = if (!isSocialFeedBrowse) lastClipScore?.takeIf { now - lastClipScoredMs < 2_200L } else null
-                val hasFreshVisual = (evalSafety != null) || (freshClip != null)
-                val continuingIntimateScene = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER) &&
-                    consecutiveSkipsOnSameVideo in 1..15 &&
-                    (now - lastIntimateActionMs <= 7_500L)
-                val rawSignals = IntimateSceneRules.evaluate(
-                    detections = detections,
-                    personBoxes = personBoxes,
-                    sceneSafety = evalSafety,
-                    audioScore = freshAudioScore,
-                    audioLabel = freshAudioLabel,
-                    screenW = bWidth,
-                    screenH = bHeight,
-                    sensitivity = sensitivity,
-                    clipKissProb = freshClip?.intimateProb ?: 0f,
-                    clipMargin = freshClip?.margin ?: 0f,
-                    allowDarkClipFallback = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER),
-                    continuingIntimateScene = continuingIntimateScene,
-                    hasFreshVisual = hasFreshVisual,
-                    isSocialReel = (activeContext == MediaAppContext.REELS_SHORT),
-                    clipNakedCoupleSim = freshClip?.nakedCoupleSim ?: 0f,
-                    clipNakedCoupleMargin = freshClip?.nakedCoupleMargin ?: -1f
-                )
-                // On social home feeds (reading text/posts), blur boxes still protect media; never auto-scroll/back unless explicit nudity
-                val signals = if (isSocialFeedBrowse && rawSignals.triggered && !rawSignals.reason.contains("Explicit")) {
-                    rawSignals.copy(triggered = false, instant = false)
-                } else {
-                    rawSignals
+                val hasConfidentRealFace = detections.any { it.label.isFace && it.confidence >= 0.45f }
+                val nonSyntheticDetections = detections.filter { d ->
+                    d.label.isFace || !bitmap.isLikelySyntheticOrAnimation(d.box, hasConfidentRealFace)
                 }
-                if (signals.triggered) {
-                    val isClipTrigger = signals.reason.contains("CLIP")
-                    val isDuplicateClipSample = !signals.instant && isClipTrigger && freshClip != null && lastClipScoredMs == lastEvaluatedClipMs
-                    if (!isDuplicateClipSample) {
-                        if (isClipTrigger && freshClip != null) {
-                            lastEvaluatedClipMs = lastClipScoredMs
-                        }
-                        consecutiveIntimateHits++
-                        val neededHits = if (signals.instant) 1 else 2
-                        if (consecutiveIntimateHits >= neededHits && (now - lastIntimateActionMs >= 1_400L)) {
-                            Log.i(TAG, "Triggering intimate action: ${signals.reason} (conf=${signals.confidence}, pkg=$activePkg)")
-                            consecutiveIntimateHits = 0
-                            cleanFramesSinceSkip = 0
-                            serviceScope.launch(Dispatchers.Main) {
-                                triggerIntimateAction(signals)
+                val onlySyntheticBodies = !hasConfidentRealFace &&
+                    detections.any { !it.label.isFace } &&
+                    nonSyntheticDetections.none { !it.label.isFace }
+                if (onlySyntheticBodies) {
+                    consecutiveIntimateHits = 0
+                } else {
+                    val audioActive = !IntimateExitRules.isSocialFeedApp(activePkg) &&
+                        (intimateAudioEnabled || (autoMovieAudioCastEnabled && mediaProjection != null))
+                    val freshAudioScore = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.score else 0f
+                    val freshAudioLabel = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.topLabel else ""
+                    val evalSafety = sceneSafety ?: if (!lastScreenIsStatic && !isActiveVideoPlayback) null else lastSceneSafety
+                    val freshClip = if (!isSocialFeedBrowse) lastClipScore?.takeIf { now - lastClipScoredMs < 2_200L } else null
+                    val hasFreshVisual = (evalSafety != null) || (freshClip != null)
+                    val continuingIntimateScene = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER) &&
+                        consecutiveSkipsOnSameVideo in 1..15 &&
+                        (now - lastIntimateActionMs <= 7_500L)
+                    val rawSignals = IntimateSceneRules.evaluate(
+                        detections = nonSyntheticDetections,
+                        personBoxes = personBoxes,
+                        sceneSafety = evalSafety,
+                        audioScore = freshAudioScore,
+                        audioLabel = freshAudioLabel,
+                        screenW = bWidth,
+                        screenH = bHeight,
+                        sensitivity = sensitivity,
+                        clipKissProb = freshClip?.intimateProb ?: 0f,
+                        clipMargin = freshClip?.margin ?: 0f,
+                        allowDarkClipFallback = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER),
+                        continuingIntimateScene = continuingIntimateScene,
+                        hasFreshVisual = hasFreshVisual,
+                        isSocialReel = (activeContext == MediaAppContext.REELS_SHORT),
+                        clipNakedCoupleSim = freshClip?.nakedCoupleSim ?: 0f,
+                        clipNakedCoupleMargin = freshClip?.nakedCoupleMargin ?: -1f
+                    )
+                    // On social home feeds (reading text/posts), blur boxes still protect media; never auto-scroll/back unless explicit nudity
+                    val signals = if (isSocialFeedBrowse && rawSignals.triggered && !rawSignals.reason.contains("Explicit")) {
+                        rawSignals.copy(triggered = false, instant = false)
+                    } else {
+                        rawSignals
+                    }
+                    if (signals.triggered) {
+                        val isClipTrigger = signals.reason.contains("CLIP")
+                        val isDuplicateClipSample = !signals.instant && isClipTrigger && freshClip != null && lastClipScoredMs == lastEvaluatedClipMs
+                        if (!isDuplicateClipSample) {
+                            if (isClipTrigger && freshClip != null) {
+                                lastEvaluatedClipMs = lastClipScoredMs
+                            }
+                            consecutiveIntimateHits++
+                            val neededHits = if (signals.instant) 1 else 2
+                            if (consecutiveIntimateHits >= neededHits && (now - lastIntimateActionMs >= 1_400L)) {
+                                Log.i(TAG, "Triggering intimate action: ${signals.reason} (conf=${signals.confidence}, pkg=$activePkg)")
+                                consecutiveIntimateHits = 0
+                                cleanFramesSinceSkip = 0
+                                serviceScope.launch(Dispatchers.Main) {
+                                    triggerIntimateAction(signals)
+                                }
                             }
                         }
-                    }
-                } else {
-                    consecutiveIntimateHits = (consecutiveIntimateHits - 1).coerceAtLeast(0)
-                    if (consecutiveSkipsOnSameVideo > 0 && (freshClip != null || (!isActiveVideoPlayback && sceneSafety != null))) {
-                        cleanFramesSinceSkip++
-                    }
-                    if ((cleanFramesSinceSkip >= 2 && (now - lastIntimateActionMs >= 1_800L)) || (now - lastIntimateActionMs >= 8_000L)) {
-                        consecutiveSkipsOnSameVideo = 0
-                        cleanFramesSinceSkip = 0
+                    } else {
+                        consecutiveIntimateHits = (consecutiveIntimateHits - 1).coerceAtLeast(0)
+                        if (consecutiveSkipsOnSameVideo > 0 && (freshClip != null || (!isActiveVideoPlayback && sceneSafety != null))) {
+                            cleanFramesSinceSkip++
+                        }
+                        if ((cleanFramesSinceSkip >= 2 && (now - lastIntimateActionMs >= 1_800L)) || (now - lastIntimateActionMs >= 8_000L)) {
+                            consecutiveSkipsOnSameVideo = 0
+                            cleanFramesSinceSkip = 0
+                        }
                     }
                 }
             }
@@ -2603,6 +2684,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     }
 
     private fun performPauseAndBack(reason: String) {
+        if (activeWindowPackage() == packageName) return
         try {
             val am = getSystemService(AUDIO_SERVICE) as AudioManager
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))

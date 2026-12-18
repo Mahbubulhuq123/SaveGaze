@@ -304,4 +304,178 @@ class HybridGenderFilterTest {
         assertTrue(filtered.mergedBlurBoxes.isEmpty())
         assertTrue(filtered.faceBlurBoxes.isEmpty())
     }
+
+    @Test
+    fun syntheticTwoToneWallFloorCgiRejectedWhileRealGymAndStudioPhotosKept() {
+        // 3D Dumbbell Squats animation (wall+floor two-tone backdrop measured: sideZeroDiff=0.927, sideTop2=0.940, uniq=6)
+        assertTrue(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.35f,
+                insideUniqueColors = 65,
+                outerZeroDiffRatio = 0.55f,
+                outerDominantBgRatio = 0.32f,
+                sideZeroDiffRatio = 0.927f,
+                sideTop2BinRatio = 0.940f,
+                sideUniqueColors = 6,
+                hasConfidentRealFace = false
+            )
+        )
+        // Real gym photo (Level 2 / Level 3 shirtless male: sideZeroDiff=0.641, sideTop2=0.493, uniq=37) must NOT be rejected
+        assertFalse(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.38f,
+                insideUniqueColors = 75,
+                outerZeroDiffRatio = 0.50f,
+                outerDominantBgRatio = 0.12f,
+                sideZeroDiffRatio = 0.641f,
+                sideTop2BinRatio = 0.493f,
+                sideUniqueColors = 37,
+                hasConfidentRealFace = false
+            )
+        )
+        // Real human studio photo on white backdrop with a confident real face must NOT be rejected as 3D CGI
+        assertFalse(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.35f,
+                insideUniqueColors = 85,
+                outerZeroDiffRatio = 0.90f,
+                outerDominantBgRatio = 0.88f,
+                sideZeroDiffRatio = 0.94f,
+                sideTop2BinRatio = 0.95f,
+                sideUniqueColors = 4,
+                hasConfidentRealFace = true
+            )
+        )
+    }
+
+    @Test
+    fun shirtlessLivingMaleWithHeadCropOrPordaMislabelRespectsAllGenderFilters() {
+        // Scenario A: Level 2 shirtless male — head-crop Porda MALE (0.32, opp=0.0026), no face (text occluded),
+        // MALE_BREAST_EXPOSED + hallucinated FEMALE_BREAST_EXPOSED (0.55) & FEMALE_BREAST_COVERED (0.72)
+        val headCropMale = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.32f,
+            box = BoundingBox(592f, 36f, 766f, 213f),
+            oppositeConfidence = 0.0026f
+        )
+        val maleChest = Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.58f, BoundingBox(540f, 250f, 820f, 440f))
+        val pecHallucinationExposed = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.55f, BoundingBox(560f, 260f, 790f, 420f))
+        val pecHallucinationCovered = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.72f, BoundingBox(550f, 255f, 800f, 430f))
+        val detectionsA = listOf(maleChest, pecHallucinationExposed, pecHallucinationCovered)
+
+        val femaleOnlyA = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsA,
+            personDetections = listOf(headCropMale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("FEMALE_ONLY must NOT blur living shirtless male", femaleOnlyA.hasNsfwContent)
+        assertTrue(femaleOnlyA.mergedBlurBoxes.isEmpty())
+
+        val maleOnlyA = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsA,
+            personDetections = listOf(headCropMale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("MALE_ONLY must blur living shirtless male", maleOnlyA.hasNsfwContent)
+        assertTrue(maleOnlyA.mergedBlurBoxes.any { it.y2 >= 440f })
+
+        val bothA = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsA,
+            personDetections = listOf(headCropMale),
+            genderFilter = GenderFilter.BOTH,
+            blurFaces = false
+        )
+        assertTrue("BOTH must blur living shirtless male", bothA.hasNsfwContent)
+        assertTrue(bothA.mergedBlurBoxes.any { it.y2 >= 440f })
+
+        // Scenario B: Shirtless male where Porda misclassified torso as FEMALE (0.55), while FACE_MALE (0.58) & MALE_BREAST_EXPOSED (0.35) exist
+        val pordaMislabelFemale = PersonGenderBox(
+            gender = PersonGender.FEMALE,
+            confidence = 0.55f,
+            box = BoundingBox(480f, 40f, 900f, 720f),
+            oppositeConfidence = 0.12f
+        )
+        val faceMale = Detection(NudeLabel.FACE_MALE, 0.58f, BoundingBox(610f, 75f, 750f, 210f))
+        val maleBreast = Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.35f, BoundingBox(530f, 250f, 840f, 450f))
+        val belly = Detection(NudeLabel.BELLY_EXPOSED, 0.62f, BoundingBox(550f, 460f, 820f, 640f))
+        val detectionsB = listOf(faceMale, maleBreast, belly)
+
+        val femaleOnlyB = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsB,
+            personDetections = listOf(pordaMislabelFemale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("FEMALE_ONLY must NOT blur shirtless male despite Porda FEMALE 0.55", femaleOnlyB.hasNsfwContent)
+
+        val maleOnlyB = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsB,
+            personDetections = listOf(pordaMislabelFemale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("MALE_ONLY must blur shirtless male despite Porda FEMALE 0.55", maleOnlyB.hasNsfwContent)
+
+        val bothB = NudeNetDetector.filterDetectionsPure(
+            detections = detectionsB,
+            personDetections = listOf(pordaMislabelFemale),
+            genderFilter = GenderFilter.BOTH,
+            blurFaces = false
+        )
+        assertTrue("BOTH must blur shirtless male despite Porda FEMALE 0.55", bothB.hasNsfwContent)
+    }
+
+    @Test
+    fun headlessBikiniWomanBlurredInFemaleOnlyAndBothButNotInMaleOnly() {
+        val bikiniTop = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.72f, BoundingBox(280f, 300f, 520f, 450f))
+        val belly = Detection(NudeLabel.BELLY_EXPOSED, 0.65f, BoundingBox(290f, 460f, 510f, 620f))
+        val bikiniBottom = Detection(NudeLabel.FEMALE_GENITALIA_COVERED, 0.70f, BoundingBox(295f, 630f, 505f, 770f))
+        val dets = listOf(bikiniTop, belly, bikiniBottom)
+
+        val femaleOnly = NudeNetDetector.filterDetectionsPure(dets, emptyList(), GenderFilter.FEMALE_ONLY, false)
+        assertTrue("Headless bikini woman must blur in FEMALE_ONLY", femaleOnly.hasNsfwContent)
+
+        val both = NudeNetDetector.filterDetectionsPure(dets, emptyList(), GenderFilter.BOTH, false)
+        assertTrue("Headless bikini woman must blur in BOTH", both.hasNsfwContent)
+
+        val maleOnly = NudeNetDetector.filterDetectionsPure(dets, emptyList(), GenderFilter.MALE_ONLY, false)
+        assertFalse("Headless bikini woman must NOT blur in MALE_ONLY", maleOnly.hasNsfwContent)
+    }
+
+    @Test
+    fun maleOnlyBlursAllMaleSemiNudeAndFullNudeWhileBothBlursBothGenders() {
+        val malePerson = PersonGenderBox(PersonGender.MALE, 0.86f, BoundingBox(60f, 80f, 420f, 920f), 0.04f)
+        val maleFace = Detection(NudeLabel.FACE_MALE, 0.84f, BoundingBox(170f, 100f, 300f, 230f))
+        val femalePerson = PersonGenderBox(PersonGender.FEMALE, 0.88f, BoundingBox(560f, 80f, 940f, 920f), 0.03f)
+        val femaleFace = Detection(NudeLabel.FACE_FEMALE, 0.86f, BoundingBox(680f, 100f, 810f, 230f))
+        val femaleBikini = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.78f, BoundingBox(650f, 300f, 840f, 440f))
+
+        val maleSemiAndFullCases = listOf(
+            Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.72f, BoundingBox(140f, 280f, 340f, 430f)),
+            Detection(NudeLabel.BELLY_EXPOSED, 0.68f, BoundingBox(150f, 440f, 330f, 590f)),
+            Detection(NudeLabel.BUTTOCKS_COVERED, 0.70f, BoundingBox(140f, 590f, 340f, 750f)),
+            Detection(NudeLabel.MALE_GENITALIA_EXPOSED, 0.78f, BoundingBox(180f, 590f, 300f, 720f)),
+            Detection(NudeLabel.BUTTOCKS_EXPOSED, 0.76f, BoundingBox(140f, 590f, 340f, 750f)),
+            Detection(NudeLabel.ANUS_EXPOSED, 0.74f, BoundingBox(180f, 620f, 300f, 720f))
+        )
+
+        for (malePart in maleSemiAndFullCases) {
+            val allDets = listOf(maleFace, malePart, femaleFace, femaleBikini)
+            val allPersons = listOf(malePerson, femalePerson)
+
+            val maleOnly = NudeNetDetector.filterDetectionsPure(allDets, allPersons, GenderFilter.MALE_ONLY, false)
+            assertTrue("MALE_ONLY must blur ${malePart.label}", maleOnly.mergedBlurBoxes.any { it.centerX < 460f })
+            assertFalse("MALE_ONLY must NOT blur female alongside ${malePart.label}", maleOnly.mergedBlurBoxes.any { it.centerX > 520f })
+
+            val both = NudeNetDetector.filterDetectionsPure(allDets, allPersons, GenderFilter.BOTH, false)
+            assertTrue("BOTH must blur male ${malePart.label}", both.mergedBlurBoxes.any { it.centerX < 460f })
+            assertTrue("BOTH must blur female alongside ${malePart.label}", both.mergedBlurBoxes.any { it.centerX > 520f })
+
+            val femaleOnly = NudeNetDetector.filterDetectionsPure(allDets, allPersons, GenderFilter.FEMALE_ONLY, false)
+            assertFalse("FEMALE_ONLY must NOT blur male ${malePart.label}", femaleOnly.mergedBlurBoxes.any { it.centerX < 460f })
+            assertTrue("FEMALE_ONLY must blur female alongside ${malePart.label}", femaleOnly.mergedBlurBoxes.any { it.centerX > 520f })
+        }
+    }
 }

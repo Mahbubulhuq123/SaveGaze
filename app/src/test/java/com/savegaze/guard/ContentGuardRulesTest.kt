@@ -258,4 +258,46 @@ class ContentGuardRulesTest {
             )
         )
     }
+
+    @Test
+    fun guardWindowSkipsOwnAppEvenWhenBackgroundEventHasStalePackage() {
+        // Trailing launcher or browser event arriving while SaveGaze MainActivity is active must be skipped
+        assertTrue(
+            ContentGuardRules.shouldSkipGuardWindow(
+                eventPkg = "com.sec.android.app.launcher",
+                activeWindowPkg = "com.savegaze",
+                ownPkg = "com.savegaze"
+            )
+        )
+        assertTrue(
+            ContentGuardRules.shouldSkipGuardWindow(
+                eventPkg = "com.android.chrome",
+                activeWindowPkg = "com.savegaze",
+                ownPkg = "com.savegaze"
+            )
+        )
+        assertTrue(
+            ContentGuardRules.shouldSkipGuardWindow(
+                eventPkg = "com.savegaze",
+                activeWindowPkg = "com.savegaze",
+                ownPkg = "com.savegaze"
+            )
+        )
+        // Real launcher uninstall screen still evaluates normally
+        assertFalse(
+            ContentGuardRules.shouldSkipGuardWindow(
+                eventPkg = "com.sec.android.app.launcher",
+                activeWindowPkg = "com.sec.android.app.launcher",
+                ownPkg = "com.savegaze"
+            )
+        )
+        assertEquals(
+            "com.sec.android.app.launcher",
+            ContentGuardRules.resolveEffectiveWindowPackage("com.android.settings", "com.sec.android.app.launcher")
+        )
+        assertEquals(
+            "com.android.settings",
+            ContentGuardRules.resolveEffectiveWindowPackage("com.android.settings", null)
+        )
+    }
 }
