@@ -1,8 +1,8 @@
 {
-  "versionCode": 50300,
-  "versionName": "5.3",
-  "publishedAt": "2026-12-17T18:57:25Z",
-  "releaseNotes": "• Fix: Moved Telegram pairing state to strongly consistent Cloudflare D1 so Check status succeeds immediately after tapping Start in @SaveGaze_Bot.\n• Improvement: Added 52 built-in severe nudity movies and series plus broader browser search database checks alongside the manual Blocked titles list.\n• UI: Grouped Settings and Guard into flat native sections, replaced mint chrome with monochrome buttons and a muted slate-blue selection accent, collapsed verified email display, removed duplicate stacked Telegram buttons, and tightened copy including Blur faces.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.3/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110422258
+  "versionCode": 50400,
+  "versionName": "5.4",
+  "publishedAt": "2026-12-18T06:37:13Z",
+  "releaseNotes": "• Fix: Prevented SaveGaze from closing itself when trailing launcher/background accessibility events arrived while SaveGaze was open.\n• Fix: Stopped false \"Explicit 2-Person Nude Scene\" exits on fitness and workout apps (like Dumbbell Workout at Home) and shirtless male scenes.\n• Fix: Improved two-tone studio 3D CGI animation rejection so workout animations are no longer falsely blurred.\n• Fix: Fixed shirtless living male misclassification under Female only while ensuring Male only and Both blur all male semi-nude and full-nude content accurately.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.4/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110430686
 }
