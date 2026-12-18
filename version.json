@@ -1,8 +1,8 @@
 {
-  "versionCode": 50900,
-  "versionName": "5.9",
-  "publishedAt": "2026-12-18T11:41:59Z",
-  "releaseNotes": "• Fix: Prevented middle men in crowded group photos from inheriting neighboring women's covered-chest boxes or flipping gender on cropped tiles, and anchored faces strictly to their own person cluster.\n• Fix: Added scan-generation abort and immediate clear on horizontal gallery/ViewPager swipes so in-flight scans from the previous photo never paint onto the next photo.\n• Fix: Capped leg-extension scan depth and horizontal widening on upper-body portraits so blur boxes stay cleanly inside the subject's frame.\n• Perf: Skipped redundant scene-classifier passes on settled static photos to make photo-gallery blurring faster.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.9/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110442258
+  "versionCode": 51000,
+  "versionName": "5.10",
+  "publishedAt": "2026-12-18T12:19:44Z",
+  "releaseNotes": "• Fix: Ignored small scrolling audio tickers/marquees and inline pills so photo-viewer zoom-crop scans on multi-portrait collages never get aborted mid-scan.\n• Fix: Prevented middle men in crowded group photos from inheriting neighboring women's covered-chest boxes or flipping gender on cropped tiles, and anchored faces strictly to their own person cluster.\n• Fix: Added scan-generation abort and immediate clear on horizontal gallery/ViewPager swipes and intra-app screen transitions so previous photo boxes never linger on the next screen.\n• Fix: Capped leg-extension scan depth and horizontal widening on upper-body portraits so blur boxes stay cleanly inside the subject's frame.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.10/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110442558
 }
