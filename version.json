@@ -1,8 +1,8 @@
 {
-  "versionCode": 50500,
-  "versionName": "5.5",
-  "publishedAt": "2026-12-18T06:59:06Z",
-  "releaseNotes": "• Fix: Prevented SaveGaze from closing itself when trailing launcher or background accessibility events arrived while SaveGaze was open.\n• Fix: Stopped false \"Explicit 2-Person Nude Scene\" exits on fitness/workout apps (Dumbbell Workout at Home) and shirtless male scenes.\n• Fix: Improved two-tone studio 3D CGI animation rejection so workout animations are no longer falsely blurred.\n• Fix: Merged split head-and-torso person clusters and expanded shoulder-span male filtering so shirtless living males are not blurred under Female only, while Male only and Both blur all male semi-nude and full-nude content accurately.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.5/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110432986
+  "versionCode": 50600,
+  "versionName": "5.6",
+  "publishedAt": "2026-12-18T07:28:40Z",
+  "releaseNotes": "• Fix: Prevented SaveGaze from closing itself when trailing launcher or background accessibility events arrived while SaveGaze was open.\n• Fix: Stopped false \"Explicit 2-Person Nude Scene\" exits on fitness/workout apps (Dumbbell Workout at Home) and shirtless male scenes.\n• Fix: Stopped false blur on tight-shirt and shirtless living males (including Level 2/3 workout headers) under Female only, while keeping Male only and Both accurate for all male semi-nude and full-nude content.\n• Fix: Improved 3D CGI workout animation detection so outstretched-arm movements (e.g. Jumping Jacks) no longer flicker with false blur.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.6/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110433410
 }
