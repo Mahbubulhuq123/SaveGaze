@@ -604,10 +604,10 @@ class HybridGenderFilterTest {
 
     @Test
     fun clearPordaMaleWithBiasedFemaleFaceStaysMaleAndClampsAdjacentWoman() {
-        // Exact Image 1 geometry: Center Man, Woman 4, Right Man (M 0.319 / opp 0.071 with biased FACE_FEMALE 0.582)
+        // Exact Image 1 geometry: Center Man, Woman 4, Right Man (M 0.319 / opp 0.071 / fromCroppedTile=true with biased FACE_FEMALE 0.582)
         val centerMan = PersonGenderBox(PersonGender.MALE, 0.708f, BoundingBox(400f, 826f, 699f, 1296f), 0.019f)
         val woman4 = PersonGenderBox(PersonGender.FEMALE, 0.925f, BoundingBox(655f, 842f, 897f, 1302f), 0.001f)
-        val rightMan = PersonGenderBox(PersonGender.MALE, 0.319f, BoundingBox(870f, 859f, 1062f, 1308f), 0.071f)
+        val rightMan = PersonGenderBox(PersonGender.MALE, 0.319f, BoundingBox(870f, 859f, 1062f, 1308f), 0.071f, fromCroppedTile = true)
 
         val dets = listOf(
             Detection(NudeLabel.FACE_FEMALE, 0.785f, BoundingBox(473f, 862f, 580f, 967f)),

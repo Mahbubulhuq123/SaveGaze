@@ -194,7 +194,7 @@ object BlurTrackerRules {
             val holdMs = if (isCleanWindowCapture) {
                 when {
                     didScroll || isSceneCut -> 0L
-                    isStaticScreen -> 700L
+                    isStaticScreen -> 350L
                     else -> 850L
                 }
             } else {
@@ -315,7 +315,7 @@ object BlurTrackerRules {
                         t.lastSeenMs = now
                         t.lastAnchorMs = now
                     }
-                } else if (now - t.lastSeenMs <= 1_800L) {
+                } else if (!isStaticScreen && now - t.lastSeenMs <= 1_800L) {
                     if (!refreshPersonAnchor(t, matchingPersons, screenW, screenH, now)) {
                         refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now, updateLastSeen = false)
                     }
@@ -330,7 +330,7 @@ object BlurTrackerRules {
                     trackedBoxes.clear()
                     trackedBoxes.addAll(kept)
                 }
-                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 700L }
+                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 350L }
                 else -> trackedBoxes.removeAll { t ->
                     val sinceSeen = now - t.lastSeenMs
                     val sinceAnchor = now - t.lastAnchorMs
@@ -574,6 +574,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var lastFullInferenceMs = 0L
     private var changedFrameCounter = 0
     private var settledTilePassDone = false
+    @Volatile private var staticCleanConfirmed = false
     private var consecutiveIntimateHits = 0
     private var consecutiveAudioHits = 0
     private var consecutiveSkipsOnSameVideo = 0
@@ -850,6 +851,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 trackedBoxes.clear()
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = null
+                staticCleanConfirmed = false
                 consecutiveIntimateHits = 0
                 resetIntimateVideoState()
                 overlayManager?.clearBlurRegionsNow()
@@ -906,6 +908,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     activeBlurBoxes = emptyList()
                     lastScreenSignature = null
                     settledTilePassDone = false
+                    staticCleanConfirmed = false
                     consecutiveIntimateHits = 0
                     consecutiveAudioHits = 0
                     consecutiveSkipsOnSameVideo = 0
@@ -939,6 +942,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     userJustScrolled = true
                     lastScrollTimestamp = now
                     settledTilePassDone = false
+                    staticCleanConfirmed = false
                     // Invalidate previous Reel/post CLIP & SwiftFormer scores immediately on manual scroll/swipe
                     resetIntimateVideoState()
                 }
@@ -2007,8 +2011,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val currentSignature = computeScreenSignature(bitmap, allExcluded)
             val screenChange = BlurTrackerRules.analyzeScreenChange(lastScreenSignature, currentSignature)
             lastScreenIsStatic = screenChange.isStatic
-            if (!screenChange.isStatic || screenChange.isSceneCut) {
+            if (!screenChange.isStatic || screenChange.isSceneCut || didScrollRecently) {
                 staticClipEvaluated = false
+                staticCleanConfirmed = false
                 if (screenChange.isSceneCut || (activeBlurBoxes.isEmpty() && trackedBoxes.isEmpty())) {
                     settledTilePassDone = false
                 }
@@ -2019,7 +2024,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 scanGen = clipGeneration.get()
             }
 
-            if (screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
+            if (staticCleanConfirmed && screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
                 publishHealth {
                     it.copy(
                         lastFrameAtMillis = now,
@@ -2037,9 +2042,12 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
             val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
-            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || (changedFrameCounter++ % 4 == 0))
+            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
             if (runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut) {
                 settledTilePassDone = true
+                if (screenChange.isStatic) {
+                    staticCleanConfirmed = true
+                }
             }
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
@@ -2841,6 +2849,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         trackedBoxes.clear()
         activeBlurBoxes = emptyList()
         lastScreenSignature = null
+        staticCleanConfirmed = false
         windowShotFallbackUntilByPkg.clear()
         windowShotFailStreakByPkg.clear()
         notificationShown = false

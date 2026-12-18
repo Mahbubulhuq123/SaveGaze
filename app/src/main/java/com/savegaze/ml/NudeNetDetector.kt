@@ -94,8 +94,11 @@ class NudeNetDetector(
                 if (bestPerson.gender == PersonGender.MALE) {
                     val contradictedByFemale =
                         (hasBareFemaleBreast && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.48f)) ||
-                            (hasFemaleFace && !hasMaleFace && (isCloseTie || bestPerson.fromCroppedTile ||
-                                (bestPerson.confidence < 0.45f && (bestPerson.oppositeConfidence >= 0.08f || hasBareFemaleBreast || hasStrongFemaleSwimwear || maxBreastCov >= 0.40f)))) ||
+                            (hasFemaleFace && !hasMaleFace && (
+                                isCloseTie ||
+                                    ((bestPerson.fromCroppedTile || bestPerson.confidence < 0.45f) &&
+                                        (bestPerson.oppositeConfidence >= 0.08f || hasBareFemaleBreast || hasStrongFemaleSwimwear || maxBreastCov >= 0.40f))
+                                )) ||
                             (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace)) ||
                             (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.70f || bestPerson.fromCroppedTile))
                     if (!contradictedByFemale) {
@@ -774,10 +777,11 @@ class NudeNetDetector(
                                 it.label == NudeLabel.BELLY_EXPOSED ||
                                 it.box.y2 > face.box.y2 + faceH * 2.6f
                         }
+                        val faceReachY = face.box.y2 + faceH * (if (hasLower) 6.6f else 5.0f)
                         val naturalBottomY = maxOf(
                             partMaxY + 25f,
                             pBox?.y2 ?: 0f,
-                            face.box.y2 + faceH * (if (hasLower) 6.6f else 5.0f)
+                            if (!hasLower && hasFullPersonWidth) minOf(faceReachY, pBox!!.y2 + pBox.height * 0.20f) else faceReachY
                         )
                         val containerBottom = bitmap?.findMediaContainerBottom(partMaxY, clusterBounds) ?: Float.MAX_VALUE
                         var finalLeft = left
@@ -789,8 +793,10 @@ class NudeNetDetector(
                             val legExtent = bitmap.findExposedLegExtent(prelimBox, legLimit)
                             if (legExtent != null) {
                                 bottomY = maxOf(bottomY, minOf(legExtent.bottom + 14f, containerBottom))
-                                finalLeft = minOf(finalLeft, (legExtent.left - 8f).coerceAtLeast(0f))
-                                finalRight = maxOf(finalRight, legExtent.right + 8f)
+                                if (hasLower) {
+                                    finalLeft = minOf(finalLeft, (legExtent.left - 8f).coerceAtLeast(0f))
+                                    finalRight = maxOf(finalRight, legExtent.right + 8f)
+                                }
                             }
                         }
                         BoundingBox(finalLeft, topY, finalRight, bottomY)

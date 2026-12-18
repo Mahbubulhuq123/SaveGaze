@@ -1249,5 +1249,25 @@ class IntimateGuardRulesTest {
         )
         assertEquals("Old Image 3 box must be dropped and only new Image 4 box kept", 1, afterSwipeWithNewPerson.size)
         assertTrue("Remaining box must be Image 4's box on right side", afterSwipeWithNewPerson[0].centerX > 650f)
+
+        // Clean settled static photo must drop unmatched stale boxes after 350ms even if matchingPersons overlaps old box
+        val staleTracked = mutableListOf(
+            BlurTrackerRules.TrackedBox(BoundingBox(220f, 1050f, 730f, 1690f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L)
+        )
+        val afterStaticClean = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = staleTracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_400L,
+            isStaticScreen = true,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true,
+            matchingPersons = listOf(BoundingBox(267f, 1325f, 496f, 1659f))
+        )
+        assertTrue("Clean settled static frame must drop unmatched stale box even with overlapping person", afterStaticClean.isEmpty())
     }
 }
