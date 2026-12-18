@@ -102,6 +102,7 @@ public sealed class MainForm : Form
     private AppConfig _config;
     private readonly OverlayManager _overlay;
     private readonly ContextExitController _exitController;
+    private readonly SevereNudityService _severeNudityService;
     private readonly WindowGuardService _guardService;
 
     private NudeNetOnnxDetector? _nudeDetector;
@@ -128,6 +129,7 @@ public sealed class MainForm : Form
     private Button _btnQuickFemale = null!;
     private Button _btnQuickMale = null!;
     private Button _btnQuickBoth = null!;
+    private Button _btnQuickNone = null!;
     private Label _lblHealthAi = null!;
     private Label _lblHealthOverlay = null!;
     private Label _lblHealthAudio = null!;
@@ -142,6 +144,7 @@ public sealed class MainForm : Form
     private RadioButton _rbGenderFemale = null!;
     private RadioButton _rbGenderMale = null!;
     private RadioButton _rbGenderBoth = null!;
+    private RadioButton _rbGenderNone = null!;
     private ToggleSwitch _tglBlurFaces = null!;
     private TrackBar _trkSensitivity = null!;
     private Label _lblSensitivityVal = null!;
@@ -177,16 +180,34 @@ public sealed class MainForm : Form
     private ToggleSwitch _tglTamperGuard = null!;
     private Label _lblTamperGuardSub = null!;
     private ToggleSwitch _tglHostsBlock = null!;
+    private ToggleSwitch _tglSevereNudity = null!;
     private Label _lblKwHeader = null!;
     private Label _lblSiteHeader = null!;
     private Label _lblAppHeader = null!;
+    private Label _lblSevereHeader = null!;
     private FlowLayoutPanel _flpKeywords = null!;
     private FlowLayoutPanel _flpSites = null!;
     private FlowLayoutPanel _flpApps = null!;
+    private FlowLayoutPanel _flpSevereTitles = null!;
 
     // Security & Updates controls
     private ToggleSwitch _tglSecurityTamper = null!;
     private Label _lblSecurityTamperSub = null!;
+    private RadioButton _rbUnlockPw = null!;
+    private RadioButton _rbUnlockEmail = null!;
+    private RadioButton _rbUnlockTelegram = null!;
+    private TextBox _txtOtpEmail = null!;
+    private Button _btnVerifyEmail = null!;
+    private Button _btnRemoveEmail = null!;
+    private Label _lblEmailStatus = null!;
+    private Button _btnConnectTelegram = null!;
+    private Button _btnCancelPair = null!;
+    private Button _btnDisconnectTelegram = null!;
+    private Label _lblTelegramStatus = null!;
+    private System.Windows.Forms.Timer? _pairPollTimer;
+    private string _activePairCode = "";
+    private long _pairDeadlineMs;
+    private bool _pairPollInFlight;
     private TextBox _txtCurPw = null!;
     private TextBox _txtNewPw = null!;
     private Button _btnClearPw = null!;
@@ -211,12 +232,15 @@ public sealed class MainForm : Form
         _overlay.SetStyleAndOpacity(_config.BlurStyle, _config.BlurOpacity);
 
         _exitController = new ContextExitController(() => _config, _overlay);
+        _severeNudityService = new SevereNudityService(OnSevereTitleAutoDiscovered);
+        _severeNudityService.SeedPersistedEntries(_config.SevereNudityTitles);
         _guardService = new WindowGuardService(
             this,
             () => _config,
             cfg => _config = cfg,
             _overlay,
-            _exitController);
+            _exitController,
+            _severeNudityService);
 
         InitializeUi();
         BindConfigToUi();
@@ -268,7 +292,25 @@ public sealed class MainForm : Form
         {
             return true;
         }
-        return VerificationDialogForm.VerifyProtectionChange(actionTitle, _config.PasswordHash, this);
+        return VerificationDialogForm.VerifyProtectionChange(actionTitle, _config, this);
+    }
+
+    private void OnSevereTitleAutoDiscovered(SevereTitleEntry entry)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (_config.AddSevereNudityTitle(entry))
+                {
+                    _config.Save();
+                    RefreshListCards();
+                    RefreshHealthLabels();
+                }
+            });
+        }
+        catch { }
     }
 
     private NotifyIcon BuildTrayIcon()
@@ -479,6 +521,11 @@ public sealed class MainForm : Form
         _btnQuickBoth.Click += (_, _) => SetQuickGender(GenderFilter.Both);
         hero.Controls.Add(_btnQuickBoth);
 
+        _btnQuickNone = MakeButton("Off (No Blur)", SubCardSlate, new Size(120, 30));
+        _btnQuickNone.Location = new Point(552, 71);
+        _btnQuickNone.Click += (_, _) => SetQuickGender(GenderFilter.None);
+        hero.Controls.Add(_btnQuickNone);
+
         tlp.Controls.Add(hero, 0, 0);
 
         // 2. Quick Block card
@@ -545,17 +592,19 @@ public sealed class MainForm : Form
     {
         var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(18), BackColor = BgSlate };
 
-        var cardGender = MakeCard(14, 14, 880, 138);
+        var cardGender = MakeCard(14, 14, 880, 166);
         cardGender.Controls.Add(MakeTitle("Gender Filter (PordaV4x3 + NudeNet Hybrid)", 14, 10));
         _rbGenderFemale = MakeRadio(cardGender, "Female Only — Blur female bodies (plus face if Face Blurring ON)", 16, 40);
         _rbGenderMale = MakeRadio(cardGender, "Male Only — Blur male bodies (plus face if Face Blurring ON)", 16, 68);
         _rbGenderBoth = MakeRadio(cardGender, "Both — Blur semi-nude/nude bodies for both genders", 16, 96);
+        _rbGenderNone = MakeRadio(cardGender, "Off (No Blur) — Disable body/face blurring while keeping Intimate & ContentGuard active", 16, 124);
         _rbGenderFemale.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderMale.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderBoth.CheckedChanged += (_, _) => SaveAiSettings();
+        _rbGenderNone.CheckedChanged += (_, _) => SaveAiSettings();
         panel.Controls.Add(cardGender);
 
-        var cardFace = MakeCard(14, 164, 880, 210);
+        var cardFace = MakeCard(14, 192, 880, 210);
         cardFace.Controls.Add(MakeTitle("Face Blurring & Detection Sensitivity", 14, 10));
         (_tglBlurFaces, _) = MakeSwitchRow(
             cardFace,
@@ -580,7 +629,7 @@ public sealed class MainForm : Form
         cardFace.Controls.Add(_trkInterval);
         panel.Controls.Add(cardFace);
 
-        var cardStyle = MakeCard(14, 386, 880, 185);
+        var cardStyle = MakeCard(14, 414, 880, 185);
         cardStyle.Controls.Add(MakeTitle("Overlay Blur Style & Opacity", 14, 10));
         _rbStyleBlack = MakeRadio(cardStyle, "Solid Black (HaramBlur style — pitch black opaque)", 16, 40);
         _rbStyleFrosted = MakeRadio(cardStyle, "Dark Frosted Glass (Deep translucent slate with subtle rim)", 16, 68);
@@ -705,12 +754,12 @@ public sealed class MainForm : Form
 
     private void BuildGuardTab(TabPage page)
     {
-        var tlp = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), RowCount = 2, ColumnCount = 1 };
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 248));
-        tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var tlp = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(14), RowCount = 2, ColumnCount = 1 };
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 298));
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 420));
 
         var togglesCard = new Panel { Dock = DockStyle.Fill, BackColor = CardSlate, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 10) };
-        togglesCard.Controls.Add(MakeTitle("Protection Modules & Uninstall Protection (Mobile v4.4 Parity)", 12, 6));
+        togglesCard.Controls.Add(MakeTitle("Protection Modules & Uninstall Protection (Mobile v5.3 Parity)", 12, 6));
 
         (_tglWebsiteBlocker, _) = MakeSwitchRow(togglesCard, "Website & Domain Blocker", "Blocks 60+ adult domains & custom sites via DNS/hosts + URL", 12, 34, 430, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
         (_tglKeywordBlocker, _) = MakeSwitchRow(togglesCard, "Keyword & Search Blocker", "Blocks adult & custom words in URLs, titles & search bars", 12, 84, 430, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
@@ -722,6 +771,13 @@ public sealed class MainForm : Form
             else InstallerEngine.RestoreIncognitoPolicies();
             SaveAndSync();
         });
+        (_tglSevereNudity, _) = MakeSwitchRow(
+            togglesCard,
+            "Severe / Extreme Nudity Blocker",
+            "Blocks 52+ IMDb Parents Guide Severe/Extreme titles + live api.tiffara.com checks",
+            12, 234, 880,
+            "Disable Severe Nudity Blocker",
+            v => { _config.SevereNudityBlockerEnabled = v; SaveAndSync(); });
 
         (_tglCrossBlock, _) = MakeSwitchRow(togglesCard, "5-in-10m Auto-Lockout", "Locks screen 5 min after 5 blocked attempts in 10 min", 462, 34, 430, "Disable Auto-Lockout", v => { _config.CrossBlockLockoutEnabled = v; SaveAndSync(); });
         (_tglSocialBlock, _) = MakeSwitchRow(togglesCard, "Block Social Media Sites", "Also blocks Instagram, Facebook, TikTok, Reddit, X, Telegram", 462, 84, 430, "Unblock Social Sites", v => { _config.BlockSocialDistractions = v; SaveAndSync(); });
@@ -737,13 +793,14 @@ public sealed class MainForm : Form
 
         tlp.Controls.Add(togglesCard, 0, 0);
 
-        var listsPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
-        listsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-        listsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-        listsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+        var listsPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
+        listsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        listsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        listsPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+        listsPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
 
         (_lblKwHeader, _flpKeywords) = BuildChipListCard(
-            listsPanel, 0, "Custom Blocked Keywords", "Add keyword (e.g. adult word)...",
+            listsPanel, 0, 0, "Custom Blocked Keywords", "Add keyword (e.g. adult word)...",
             kw =>
             {
                 string clean = kw.Trim().ToLowerInvariant();
@@ -761,7 +818,7 @@ public sealed class MainForm : Form
             });
 
         (_lblSiteHeader, _flpSites) = BuildChipListCard(
-            listsPanel, 1, "Custom Blocked Websites", "Add domain (e.g. example.com)...",
+            listsPanel, 1, 0, "Custom Blocked Websites", "Add domain (e.g. example.com)...",
             site =>
             {
                 string clean = ContentGuardRules.NormalizeHost(site);
@@ -779,7 +836,7 @@ public sealed class MainForm : Form
             });
 
         (_lblAppHeader, _flpApps) = BuildChipListCard(
-            listsPanel, 2, "Blocked Apps (.exe)", "Add app process (e.g. discord)...",
+            listsPanel, 0, 1, "Blocked Apps (.exe)", "Add app process (e.g. discord)...",
             app =>
             {
                 string clean = app.ToLowerInvariant().Replace(".exe", "").Trim();
@@ -796,6 +853,32 @@ public sealed class MainForm : Form
                 string raw = app.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
                 if (!RunGatedIfProtected($"Unblock App ({app})")) return;
                 _config.CustomApps.RemoveAll(x => string.Equals(x, raw, StringComparison.OrdinalIgnoreCase));
+                SaveAndSync();
+            });
+
+        (_lblSevereHeader, _flpSevereTitles) = BuildChipListCard(
+            listsPanel, 1, 1, "Severe Nudity Titles (+52 built-in)", "Add movie/series title or IMDb ID...",
+            title =>
+            {
+                string key = SevereNudityRules.NormalizeTitleKey(title);
+                if (string.IsNullOrWhiteSpace(key)) return;
+                string? imdb = SevereNudityRules.ExtractImdbId(title);
+                var entry = new SevereTitleEntry(key, title.Trim(), imdb, "severe");
+                if (_config.AddSevereNudityTitle(entry))
+                {
+                    _severeNudityService.SeedPersistedEntries([entry]);
+                    SaveAndSync();
+                }
+            },
+            title =>
+            {
+                var match = _config.SevereNudityTitles.FirstOrDefault(e =>
+                    string.Equals(e.Title, title, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Key, title, StringComparison.OrdinalIgnoreCase));
+                if (match == null) return;
+                if (!RunGatedIfProtected($"Remove Severe Title ({match.Title})")) return;
+                _config.RemoveSevereNudityTitle(match.Key);
+                _severeNudityService.RemoveCachedEntry(match.Key, match.ImdbId);
                 SaveAndSync();
             });
 
@@ -820,8 +903,59 @@ public sealed class MainForm : Form
             isUninstallProtectionToggle: true);
         panel.Controls.Add(cardTamper);
 
+        // Unlock Method & Zero-Setup Cloudflare OTP Card
+        var cardOtp = MakeCard(14, 128, 880, 260);
+        cardOtp.Controls.Add(MakeTitle("Unlock Method & Zero-Setup OTP Relay (Email / Telegram @SaveGaze_Bot)", 14, 10));
+
+        _rbUnlockPw = MakeRadio(cardOtp, "Password & phrase (Master password + 40s commitment sentence)", 16, 38);
+        _rbUnlockEmail = MakeRadio(cardOtp, "Email code (6-digit OTP to verified email — fail-closed offline)", 16, 64);
+        _rbUnlockTelegram = MakeRadio(cardOtp, "Telegram code (6-digit OTP via @SaveGaze_Bot — fail-closed offline)", 16, 90);
+        _rbUnlockPw.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.PasswordAndSentence);
+        _rbUnlockEmail.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.EmailOtp);
+        _rbUnlockTelegram.Click += (_, _) => OnSelectUnlockMethod(UnlockMethod.TelegramOtp);
+
+        cardOtp.Controls.Add(new Label { Text = "Verified Email:", Location = new Point(16, 126), Size = new Size(105, 22), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+        _txtOtpEmail = new TextBox { Location = new Point(126, 123), Size = new Size(280, 25), BackColor = BgSlate, ForeColor = Color.White, PlaceholderText = "name@example.com" };
+        cardOtp.Controls.Add(_txtOtpEmail);
+
+        _btnVerifyEmail = MakeButton("Verify & Save Email", Color.FromArgb(56, 189, 248), new Size(155, 28));
+        _btnVerifyEmail.ForeColor = Color.FromArgb(15, 23, 42);
+        _btnVerifyEmail.Location = new Point(416, 122);
+        _btnVerifyEmail.Click += (_, _) => VerifyAndSaveEmail();
+        cardOtp.Controls.Add(_btnVerifyEmail);
+
+        _btnRemoveEmail = MakeButton("Remove Email", Color.FromArgb(51, 65, 85), new Size(122, 28));
+        _btnRemoveEmail.Location = new Point(580, 122);
+        _btnRemoveEmail.Click += (_, _) => RemoveVerifiedEmail();
+        cardOtp.Controls.Add(_btnRemoveEmail);
+
+        _lblEmailStatus = new Label { Location = new Point(126, 152), Size = new Size(730, 20), Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(148, 163, 184) };
+        cardOtp.Controls.Add(_lblEmailStatus);
+
+        cardOtp.Controls.Add(new Label { Text = "Telegram Bot:", Location = new Point(16, 186), Size = new Size(105, 22), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+        _btnConnectTelegram = MakeButton("Connect @SaveGaze_Bot", AccentPurple, new Size(185, 30));
+        _btnConnectTelegram.Location = new Point(126, 182);
+        _btnConnectTelegram.Click += async (_, _) => await StartTelegramPairingAsync();
+        cardOtp.Controls.Add(_btnConnectTelegram);
+
+        _btnCancelPair = MakeButton("Cancel Pairing", Color.FromArgb(51, 65, 85), new Size(125, 30));
+        _btnCancelPair.Location = new Point(320, 182);
+        _btnCancelPair.Visible = false;
+        _btnCancelPair.Click += (_, _) => StopTelegramPairing("Telegram pairing cancelled.");
+        cardOtp.Controls.Add(_btnCancelPair);
+
+        _btnDisconnectTelegram = MakeButton("Disconnect Telegram", Color.FromArgb(51, 65, 85), new Size(160, 30));
+        _btnDisconnectTelegram.Location = new Point(320, 182);
+        _btnDisconnectTelegram.Visible = false;
+        _btnDisconnectTelegram.Click += (_, _) => DisconnectTelegram();
+        cardOtp.Controls.Add(_btnDisconnectTelegram);
+
+        _lblTelegramStatus = new Label { Location = new Point(126, 218), Size = new Size(730, 28), Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(148, 163, 184) };
+        cardOtp.Controls.Add(_lblTelegramStatus);
+        panel.Controls.Add(cardOtp);
+
         // Master Password Card
-        var cardPw = MakeCard(14, 128, 880, 168);
+        var cardPw = MakeCard(14, 400, 880, 168);
         cardPw.Controls.Add(MakeTitle("Master Password Protection", 14, 10));
         cardPw.Controls.Add(new Label { Text = "Current Password:", Location = new Point(16, 48), Size = new Size(135, 22) });
         _txtCurPw = new TextBox { PasswordChar = '*', Location = new Point(155, 45), Size = new Size(220, 25), BackColor = BgSlate, ForeColor = Color.White };
@@ -847,7 +981,7 @@ public sealed class MainForm : Form
         panel.Controls.Add(cardPw);
 
         // Browser Extension & Native Host Card
-        var cardExt = MakeCard(14, 308, 880, 136);
+        var cardExt = MakeCard(14, 580, 880, 136);
         cardExt.Controls.Add(MakeTitle("Chrome / Brave / Edge Extension Sync", 14, 10));
         cardExt.Controls.Add(new Label { Text = "Extension ID:", Location = new Point(16, 46), Size = new Size(110, 22) });
         _txtExtId = new TextBox { Location = new Point(130, 43), Size = new Size(340, 25), BackColor = BgSlate, ForeColor = Color.White };
@@ -881,7 +1015,7 @@ public sealed class MainForm : Form
         panel.Controls.Add(cardExt);
 
         // GitHub Release Auto-Updater + Uninstall Card
-        var cardUpd = MakeCard(14, 456, 880, 198);
+        var cardUpd = MakeCard(14, 728, 880, 198);
         cardUpd.Controls.Add(MakeTitle($"App Updates & Uninstall ({BrandConfig.DesktopDisplayName} v{BrandConfig.AppVersion})", 14, 10));
 
         (_tglAutoUpdates, _) = MakeSwitchRow(
@@ -932,6 +1066,11 @@ public sealed class MainForm : Form
 
     private void SetQuickGender(GenderFilter filter)
     {
+        if (filter == GenderFilter.None && _config.GenderFilter != GenderFilter.None &&
+            !RunGatedIfProtected("Disable Body Blurring"))
+        {
+            return;
+        }
         _config.GenderFilter = filter;
         SaveAndSync();
         BindConfigToUi();
@@ -978,6 +1117,7 @@ public sealed class MainForm : Form
             _rbGenderFemale.Checked = _config.GenderFilter == GenderFilter.FemaleOnly;
             _rbGenderMale.Checked = _config.GenderFilter == GenderFilter.MaleOnly;
             _rbGenderBoth.Checked = _config.GenderFilter == GenderFilter.Both;
+            _rbGenderNone.Checked = _config.GenderFilter == GenderFilter.None;
             UpdateGenderQuickChips();
 
             _tglBlurFaces.Checked = _config.BlurFaces;
@@ -1008,6 +1148,7 @@ public sealed class MainForm : Form
             _tglCrossBlock.Checked = _config.CrossBlockLockoutEnabled;
             _tglSocialBlock.Checked = _config.BlockSocialDistractions;
             _tglHostsBlock.Checked = _config.BlockHostsFile;
+            _tglSevereNudity.Checked = _config.SevereNudityBlockerEnabled;
 
             _tglTamperGuard.Checked = _config.TamperGuardEnabled;
             _tglSecurityTamper.Checked = _config.TamperGuardEnabled;
@@ -1021,6 +1162,7 @@ public sealed class MainForm : Form
                 ? Color.FromArgb(51, 65, 85)
                 : Color.FromArgb(225, 29, 72);
 
+            BindOtpUi();
             RefreshListCards();
             _txtExtId.Text = _config.ExtensionId;
             _btnClearPw.Visible = !string.IsNullOrWhiteSpace(_config.PasswordHash);
@@ -1033,11 +1175,52 @@ public sealed class MainForm : Form
         }
     }
 
+    private void BindOtpUi()
+    {
+        _rbUnlockPw.Checked = _config.UnlockMethod == UnlockMethod.PasswordAndSentence;
+        _rbUnlockEmail.Checked = _config.UnlockMethod == UnlockMethod.EmailOtp;
+        _rbUnlockTelegram.Checked = _config.UnlockMethod == UnlockMethod.TelegramOtp;
+
+        var emailCfg = _config.GetEmailOtpConfig();
+        _txtOtpEmail.Text = _config.OtpEmail;
+        _btnRemoveEmail.Visible = emailCfg.IsValid;
+        if (emailCfg.IsValid)
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(74, 222, 128);
+            _lblEmailStatus.Text = $"Verified: {emailCfg.MaskedRecipient()} (changing or removing always verifies current email first)";
+        }
+        else
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(148, 163, 184);
+            _lblEmailStatus.Text = "Not configured. Enter an email and verify a 6-digit code via SaveGaze OTP relay.";
+        }
+
+        var tgCfg = OtpDeliveryClient.GetTelegramConfig(_config);
+        bool pairingActive = _pairPollTimer != null;
+        _btnDisconnectTelegram.Visible = !pairingActive && tgCfg.IsValid;
+        _btnCancelPair.Visible = pairingActive;
+        _btnConnectTelegram.Enabled = !pairingActive;
+        if (!pairingActive)
+        {
+            if (tgCfg.IsValid)
+            {
+                _lblTelegramStatus.ForeColor = Color.FromArgb(74, 222, 128);
+                _lblTelegramStatus.Text = $"Connected to @SaveGaze_Bot: {tgCfg.DisplayLabel()} (partnerToken encrypted with Windows DPAPI)";
+            }
+            else
+            {
+                _lblTelegramStatus.ForeColor = Color.FromArgb(148, 163, 184);
+                _lblTelegramStatus.Text = "Not connected. Click 'Connect @SaveGaze_Bot' to open Telegram and pair in 1 click.";
+            }
+        }
+    }
+
     private void UpdateGenderQuickChips()
     {
         _btnQuickFemale.BackColor = _config.GenderFilter == GenderFilter.FemaleOnly ? AccentPurple : SubCardSlate;
         _btnQuickMale.BackColor = _config.GenderFilter == GenderFilter.MaleOnly ? AccentPurple : SubCardSlate;
         _btnQuickBoth.BackColor = _config.GenderFilter == GenderFilter.Both ? AccentPurple : SubCardSlate;
+        _btnQuickNone.BackColor = _config.GenderFilter == GenderFilter.None ? AccentPurple : SubCardSlate;
     }
 
     private void RefreshListCards()
@@ -1067,6 +1250,20 @@ public sealed class MainForm : Form
                 string raw = app.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
                 if (!RunGatedIfProtected($"Unblock App ({app})")) return;
                 _config.CustomApps.RemoveAll(x => string.Equals(x, raw, StringComparison.OrdinalIgnoreCase));
+                SaveAndSync();
+            });
+
+        _lblSevereHeader.Text = $"Severe Nudity Titles ({_config.SevereNudityTitles.Count} custom + 52 built-in)";
+        PopulateChips(_flpSevereTitles, _config.SevereNudityTitles.OrderBy(x => x.Title, StringComparer.OrdinalIgnoreCase).Select(x => x.Title),
+            title =>
+            {
+                var match = _config.SevereNudityTitles.FirstOrDefault(e =>
+                    string.Equals(e.Title, title, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Key, title, StringComparison.OrdinalIgnoreCase));
+                if (match == null) return;
+                if (!RunGatedIfProtected($"Remove Severe Title ({match.Title})")) return;
+                _config.RemoveSevereNudityTitle(match.Key);
+                _severeNudityService.RemoveCachedEntry(match.Key, match.ImdbId);
                 SaveAndSync();
             });
 
@@ -1258,7 +1455,7 @@ public sealed class MainForm : Form
             _lblHealthScan.Text = snap.LastFrameAtMs == 0 ? "Waiting..." : (ageMs < 2000 ? $"Just now ({snap.ActiveBlurBoxCount} active blur regions)" : $"{ageMs / 1000}s ago");
             _trayStatusItem.Text = _config.ProtectionEnabled ? $"Status: Active ({snap.ActiveBlurBoxCount} blurs)" : "Status: Paused";
         }
-        _lblHealthBlocks.Text = $"{_config.TotalBlockedCount} blocked | {_config.CustomKeywords.Count} keywords | {_config.CustomWebsites.Count} sites | {_config.CustomSkipEntries.Count} custom skips";
+        _lblHealthBlocks.Text = $"{_config.TotalBlockedCount} blocked | {_config.CustomKeywords.Count} keywords | {_config.CustomWebsites.Count} sites | {_config.CustomSkipEntries.Count} skips | {_config.SevereNudityTitles.Count + SevereNudityRules.DefaultSevereNudityTitles.Count} severe titles";
     }
 
     public void ReloadConfigFromDisk()
@@ -1299,8 +1496,16 @@ public sealed class MainForm : Form
     private void SaveAiSettings()
     {
         if (_isBindingUi) return;
-        _config.GenderFilter = _rbGenderFemale.Checked ? GenderFilter.FemaleOnly
+        var nextGender = _rbGenderNone.Checked ? GenderFilter.None
+            : _rbGenderFemale.Checked ? GenderFilter.FemaleOnly
             : _rbGenderMale.Checked ? GenderFilter.MaleOnly : GenderFilter.Both;
+        if (nextGender == GenderFilter.None && _config.GenderFilter != GenderFilter.None &&
+            !RunGatedIfProtected("Disable Body Blurring"))
+        {
+            BindConfigToUi();
+            return;
+        }
+        _config.GenderFilter = nextGender;
         _config.BlurStyle = _rbStyleFrosted.Checked ? BlurStyle.DarkFrosted
             : _rbStyleLight.Checked ? BlurStyle.LightCensor : BlurStyle.SolidBlack;
         _config.BlurOpacity = _trkOpacity.Value;
@@ -1495,7 +1700,7 @@ public sealed class MainForm : Form
 
     private void ClearMasterPassword()
     {
-        if (!VerificationDialogForm.VerifyProtectionChange("Remove Master Password", _config.PasswordHash, this))
+        if (!VerificationDialogForm.VerifyProtectionChange("Remove Master Password", _config, this))
         {
             return;
         }
@@ -1506,6 +1711,209 @@ public sealed class MainForm : Form
         _btnClearPw.Visible = false;
         _lblPwFeedback.ForeColor = Color.FromArgb(74, 222, 128);
         _lblPwFeedback.Text = "Master password removed.";
+    }
+
+    private void OnSelectUnlockMethod(UnlockMethod target)
+    {
+        if (_isBindingUi || target == _config.UnlockMethod) return;
+
+        if (target == UnlockMethod.EmailOtp && !_config.GetEmailOtpConfig().IsValid)
+        {
+            MessageBox.Show(this, "Verify an email address first before selecting Email OTP unlock.",
+                BrandConfig.DesktopDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            BindConfigToUi();
+            return;
+        }
+        if (target == UnlockMethod.TelegramOtp && !OtpDeliveryClient.GetTelegramConfig(_config).IsValid)
+        {
+            MessageBox.Show(this, "Connect @SaveGaze_Bot first before selecting Telegram OTP unlock.",
+                BrandConfig.DesktopDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            BindConfigToUi();
+            return;
+        }
+
+        // Switching away from an active OTP method or while Uninstall Protection is ON requires passing the current unlock method
+        bool requiresCurrentAuth = _config.TamperGuardEnabled || _config.UnlockMethod != UnlockMethod.PasswordAndSentence;
+        if (requiresCurrentAuth && !VerificationDialogForm.VerifyProtectionChange("Change Unlock Method", _config, this))
+        {
+            BindConfigToUi();
+            return;
+        }
+
+        _config.UnlockMethod = target;
+        _config.Save();
+        BindConfigToUi();
+    }
+
+    private void VerifyAndSaveEmail()
+    {
+        string nextEmail = _txtOtpEmail.Text.Trim();
+        if (!OtpRules.IsValidEmail(nextEmail))
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.Text = "Enter a valid email address first.";
+            return;
+        }
+
+        var current = _config.GetEmailOtpConfig();
+        if (current.IsValid && string.Equals(nextEmail, current.RecipientEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(74, 222, 128);
+            _lblEmailStatus.Text = $"Already verified: {current.MaskedRecipient()}";
+            return;
+        }
+
+        // Security rule: changing a verified email ALWAYS verifies the current verified email first (even when Uninstall Protection is OFF)
+        if (OtpRules.RequiresCurrentEmailVerification(current, nextEmail))
+        {
+            if (!OtpChallengeForm.VerifyEmailAddress(current.RecipientEmail, "Verify Current Email", isSetup: false, this))
+            {
+                _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblEmailStatus.Text = "Current email verification cancelled or failed. Email unchanged.";
+                return;
+            }
+        }
+
+        if (!OtpChallengeForm.VerifyEmailAddress(nextEmail, "Verify Email Address", isSetup: true, this))
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.Text = "New email verification cancelled or failed.";
+            return;
+        }
+
+        _config.OtpEmail = nextEmail;
+        _config.OtpEmailVerified = true;
+        _config.Save();
+        BindConfigToUi();
+    }
+
+    private void RemoveVerifiedEmail()
+    {
+        var current = _config.GetEmailOtpConfig();
+        if (!current.IsValid) return;
+
+        // Security rule: removing a verified email ALWAYS verifies the current verified email first (even when Uninstall Protection is OFF)
+        if (!OtpChallengeForm.VerifyEmailAddress(current.RecipientEmail, "Remove Verified Email", isSetup: false, this))
+        {
+            _lblEmailStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblEmailStatus.Text = "Current email verification cancelled or failed. Email kept.";
+            return;
+        }
+
+        _config.OtpEmail = "";
+        _config.OtpEmailVerified = false;
+        if (_config.UnlockMethod == UnlockMethod.EmailOtp)
+        {
+            _config.UnlockMethod = UnlockMethod.PasswordAndSentence;
+        }
+        _config.Save();
+        BindConfigToUi();
+    }
+
+    private async Task StartTelegramPairingAsync()
+    {
+        if (_pairPollTimer != null) return;
+        _btnConnectTelegram.Enabled = false;
+        _lblTelegramStatus.ForeColor = Color.FromArgb(250, 204, 21);
+        _lblTelegramStatus.Text = "Requesting pairing link from SaveGaze OTP relay...";
+
+        var (ok, data, err) = await OtpDeliveryClient.StartTelegramPairingAsync();
+        if (IsDisposed) return;
+
+        if (!ok || data == null)
+        {
+            _btnConnectTelegram.Enabled = true;
+            _lblTelegramStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblTelegramStatus.Text = err;
+            return;
+        }
+
+        _activePairCode = data.PairCode;
+        _pairDeadlineMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3L * 60_000L;
+        _btnCancelPair.Visible = true;
+        _btnDisconnectTelegram.Visible = false;
+        _lblTelegramStatus.ForeColor = Color.FromArgb(56, 189, 248);
+        _lblTelegramStatus.Text = $"Opened @{data.BotUsername} — tap Start in Telegram to finish pairing (waiting up to 3 min)...";
+
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = data.InviteUrl, UseShellExecute = true });
+        }
+        catch { }
+
+        _pairPollTimer = new System.Windows.Forms.Timer { Interval = 2500 };
+        _pairPollTimer.Tick += async (_, _) => await PollTelegramPairingTickAsync();
+        _pairPollTimer.Start();
+    }
+
+    private async Task PollTelegramPairingTickAsync()
+    {
+        if (_pairPollInFlight || string.IsNullOrWhiteSpace(_activePairCode)) return;
+        if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() > _pairDeadlineMs)
+        {
+            StopTelegramPairing("Telegram pairing timed out. Click 'Connect @SaveGaze_Bot' to try again.");
+            return;
+        }
+
+        _pairPollInFlight = true;
+        try
+        {
+            var (ok, status, _) = await OtpDeliveryClient.CheckTelegramPairStatusAsync(_activePairCode);
+            if (IsDisposed || _pairPollTimer == null) return;
+            if (ok && status is { Paired: true })
+            {
+                _config.TelegramChatId = status.ChatId;
+                _config.TelegramPartnerTokenEncrypted = DpapiCrypto.Encrypt(status.PartnerToken);
+                _config.TelegramDisplayName = status.DisplayName;
+                _config.TelegramUsername = status.Username;
+                _config.Save();
+                StopTelegramPairing(null);
+                BindConfigToUi();
+            }
+        }
+        finally
+        {
+            _pairPollInFlight = false;
+        }
+    }
+
+    private void StopTelegramPairing(string? statusMessage)
+    {
+        if (_pairPollTimer != null)
+        {
+            _pairPollTimer.Stop();
+            _pairPollTimer.Dispose();
+            _pairPollTimer = null;
+        }
+        _activePairCode = "";
+        _btnCancelPair.Visible = false;
+        _btnConnectTelegram.Enabled = true;
+        if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            _lblTelegramStatus.ForeColor = Color.FromArgb(250, 204, 21);
+            _lblTelegramStatus.Text = statusMessage;
+        }
+        BindOtpUi();
+    }
+
+    private void DisconnectTelegram()
+    {
+        if ((_config.TamperGuardEnabled || _config.UnlockMethod == UnlockMethod.TelegramOtp) &&
+            !VerificationDialogForm.VerifyProtectionChange("Disconnect Telegram OTP", _config, this))
+        {
+            return;
+        }
+
+        _config.TelegramChatId = "";
+        _config.TelegramPartnerTokenEncrypted = "";
+        _config.TelegramDisplayName = "";
+        _config.TelegramUsername = "";
+        if (_config.UnlockMethod == UnlockMethod.TelegramOtp)
+        {
+            _config.UnlockMethod = UnlockMethod.PasswordAndSentence;
+        }
+        _config.Save();
+        BindConfigToUi();
     }
 
     private async Task CheckUpdatesAsync(bool manual)
@@ -1553,7 +1961,7 @@ public sealed class MainForm : Form
             this,
             "Turning ON Uninstall Protection locks SaveGaze PC against uninstallation and tampering.\n\n" +
             "• SaveGaze PC cannot be uninstalled while Uninstall Protection is ON.\n" +
-            "• Turning OFF any protection toggle or removing custom timestamps, blocked keywords, websites, or apps will require your Master Password (if set) + the 40-second Commitment Challenge.\n" +
+            "• Turning OFF any protection toggle or removing custom timestamps, blocked keywords, websites, apps, or severe titles will require your active unlock method (Master Password + Commitment Challenge, Email OTP, or Telegram OTP).\n" +
             "• In-app and installer updates will still work normally.\n\n" +
             "Are you sure you want to enable Uninstall Protection?",
             "Are you sure?",
@@ -1619,6 +2027,12 @@ public sealed class MainForm : Form
 
         _uiRefreshTimer.Stop();
         _uiRefreshTimer.Dispose();
+        if (_pairPollTimer != null)
+        {
+            _pairPollTimer.Stop();
+            _pairPollTimer.Dispose();
+            _pairPollTimer = null;
+        }
         // Legit exits (update/uninstall/shutdown) release deny DACL and stop watchdog cleanly
         ProcessGuard.PrepareForGracefulExit();
         _guardService.Dispose();
@@ -1725,6 +2139,7 @@ public sealed class MainForm : Form
     private static (Label Header, FlowLayoutPanel Chips) BuildChipListCard(
         TableLayoutPanel parent,
         int col,
+        int row,
         string baseTitle,
         string placeholder,
         Action<string> onAdd,
@@ -1769,7 +2184,7 @@ public sealed class MainForm : Form
         card.Controls.Add(flp);
         card.Controls.Add(inputRow);
         card.Controls.Add(lblTitle);
-        parent.Controls.Add(card, col, 0);
+        parent.Controls.Add(card, col, row);
         return (lblTitle, flp);
     }
 

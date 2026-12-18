@@ -160,7 +160,7 @@ public static class NativeMessagingHost
 
             case "verify_challenge":
                 string actionName = data.TryGetProperty("actionName", out var an) ? (an.GetString() ?? "Protection Feature") : "Protection Feature";
-                bool passed = VerificationDialogForm.VerifyProtectionChange(actionName, cfg.PasswordHash, null, requireSentence: true);
+                bool passed = VerificationDialogForm.VerifyProtectionChange(actionName, cfg, null, requireSentence: true);
                 return JsonSerializer.Serialize(new { status = "ok", passed });
 
             case "disable_incognito":

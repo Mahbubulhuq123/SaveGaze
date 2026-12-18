@@ -117,23 +117,33 @@ public static class SkinAnalyzer
     private static bool IsRedOnionPixel(byte r, byte g, byte b) =>
         r is >= 110 and <= 220 && g is >= 20 and <= 85 && b is >= 20 and <= 95 && (r - g) > 65;
 
-    private static bool IsSkinPixel(byte r, byte g, byte b)
+    public static bool IsHumanSkinPixel(byte r, byte g, byte b)
     {
         if (IsRedOnionPixel(r, g, b)) return false;
         int maxC = Math.Max(r, Math.Max(g, b));
         int minC = Math.Min(r, Math.Min(g, b));
         int chroma = maxC - minC;
-        if (chroma < 12) return false;
+        // Reject neutral grays, white walls, silver furniture, and dark shadows
+        if (chroma < 8) return false;
 
         int cb = (int)(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f);
         int cr = (int)(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f);
 
+        // 1. Standard warm human skin cluster
         bool isWarmSkin = r > 32 && g > 20 && b > 14 &&
             chroma >= 14 &&
             r > g && r > b && (r - g) >= 6 &&
             cb is >= 74 and <= 132 &&
             cr is >= 131 and <= 178;
 
+        // 2. Deep melanin / low-light skin cluster (dim indoor lighting)
+        bool isDeepSkin = r is >= 24 and <= 75 && g is >= 14 and <= 55 && b is >= 10 and <= 45 &&
+            chroma >= 8 &&
+            r > g && r > b && (r - g) >= 4 && (r - b) >= 8 &&
+            cb is >= 78 and <= 134 &&
+            cr is >= 131 and <= 176;
+
+        // 3. Cool / neon / ambient lit human skin
         bool isCoolSkin = r > 32 && g > 20 && b > 20 &&
             chroma >= 14 &&
             cb is >= 82 and <= 156 &&
@@ -141,8 +151,10 @@ public static class SkinAnalyzer
             r >= g * 0.88f &&
             !(g > r + 8 && g > b + 8);
 
-        return isWarmSkin || isCoolSkin;
+        return isWarmSkin || isDeepSkin || isCoolSkin;
     }
+
+    private static bool IsSkinPixel(byte r, byte g, byte b) => IsHumanSkinPixel(r, g, b);
 
     public static float? ComputeMeanVisualLuma(this ISkinImageSampler frame)
     {
@@ -199,29 +211,260 @@ public static class SkinAnalyzer
         int checkYStart = Math.Clamp((int)(minBottomY + 12f), 0, Math.Max(0, bHeight - 1));
         if (checkYStart >= bHeight - 8) return bHeight;
 
-        int sampleLeft = Math.Clamp((int)(anchorBox.CenterX - Math.Max(anchorBox.Width * 0.8f, 40f)), 0, Math.Max(0, bWidth - 1));
-        int sampleRight = Math.Clamp((int)(anchorBox.CenterX + Math.Max(anchorBox.Width * 0.8f, 40f)), 0, Math.Max(0, bWidth - 1));
+        float halfSpan = Math.Max(Math.Max(anchorBox.Width * 0.8f, bWidth * 0.30f), 40f);
+        int sampleLeft = Math.Clamp((int)(anchorBox.CenterX - halfSpan), 0, Math.Max(0, bWidth - 1));
+        int sampleRight = Math.Clamp((int)(anchorBox.CenterX + halfSpan), 0, Math.Max(0, bWidth - 1));
         if (sampleRight <= sampleLeft) return bHeight;
-        int step = Math.Max(1, (sampleRight - sampleLeft) / 8);
+        int step = Math.Max(1, (sampleRight - sampleLeft) / 10);
+
+        int consecutiveUiRows = 0;
+        int firstBandY = -1;
 
         for (int y = checkYStart; y < bHeight - 4; y += 3)
         {
             int uiBgCount = 0;
+            int actionBtnCount = 0;
             int total = 0;
+            int minR = 255, maxR = 0;
+            int minG = 255, maxG = 0;
+            int minB = 255, maxB = 0;
+
             for (int x = sampleLeft; x <= sampleRight; x += step)
             {
                 var (r, g, b) = frame.GetRgb(x, y);
+                if (r < minR) minR = r; if (r > maxR) maxR = r;
+                if (g < minG) minG = g; if (g > maxG) maxG = g;
+                if (b < minB) minB = b; if (b > maxB) maxB = b;
+
+                bool isPureBlackBar = r <= 12 && g <= 12 && b <= 12;
                 bool isDarkUi = r is >= 20 and <= 52 && g is >= 20 and <= 52 && b is >= 20 and <= 56 &&
                     Math.Abs(r - g) <= 5 && Math.Abs(g - b) <= 5;
                 bool isLightUi = r >= 242 && g >= 242 && b >= 242;
-                if (isDarkUi || isLightUi) uiBgCount++;
+                bool isActionBtn = b > 190 && b > r + 38 && b > g + 20;
+
+                if (isPureBlackBar || isDarkUi || isLightUi) uiBgCount++;
+                if (isActionBtn) actionBtnCount++;
                 total++;
             }
-            if (total > 0 && uiBgCount >= (int)(total * 0.78f))
+
+            bool isUniformRow = (maxR - minR <= 8) && (maxG - minG <= 8) && (maxB - minB <= 8);
+            bool matchesBoundary = total > 0 &&
+                ((isUniformRow && (float)uiBgCount / total >= 0.80f) || (float)actionBtnCount / total >= 0.80f);
+            if (matchesBoundary)
             {
-                return y;
+                if (consecutiveUiRows == 0) firstBandY = y;
+                consecutiveUiRows++;
+                if (consecutiveUiRows >= 3) return firstBandY;
+            }
+            else
+            {
+                consecutiveUiRows = 0;
+                firstBandY = -1;
             }
         }
         return bHeight;
+    }
+
+    public static LegExtent? FindExposedLegExtent(
+        this ISkinImageSampler frame,
+        BoundingBox torsoBox,
+        float maxBottomY)
+    {
+        int bWidth = frame.Width;
+        int bHeight = frame.Height;
+        if (bWidth < 8 || bHeight < 16) return null;
+
+        int startY = Math.Clamp((int)torsoBox.Y2, 0, bHeight - 1);
+        int endY = Math.Clamp((int)maxBottomY, startY, bHeight);
+        if (endY - startY < 16) return null;
+
+        int scanLeft = Math.Clamp((int)(torsoBox.X1 - torsoBox.Width * 0.30f), 0, bWidth - 1);
+        int scanRight = Math.Clamp((int)(torsoBox.X2 + torsoBox.Width * 0.35f), scanLeft + 1, bWidth);
+        int scanW = scanRight - scanLeft;
+        if (scanW < 8) return null;
+
+        const int bandH = 24;
+        int stepX = Math.Max(1, scanW / 24);
+        const int stepY = 4;
+
+        int minSkinX = int.MaxValue;
+        int maxSkinX = int.MinValue;
+        int maxSkinY = -1;
+        bool foundAny = false;
+        int consecutiveMisses = 0;
+
+        for (int y = startY; y < endY; y += bandH)
+        {
+            int bandEnd = Math.Min(y + bandH, endY);
+            int skinCount = 0;
+            int total = 0;
+            int bandMinX = int.MaxValue;
+            int bandMaxX = int.MinValue;
+
+            for (int py = y; py < bandEnd; py += stepY)
+            {
+                for (int px = scanLeft; px < scanRight; px += stepX)
+                {
+                    var (r, g, b) = frame.GetRgb(px, py);
+                    if (IsHumanSkinPixel(r, g, b))
+                    {
+                        skinCount++;
+                        if (px < bandMinX) bandMinX = px;
+                        if (px > bandMaxX) bandMaxX = px;
+                    }
+                    total++;
+                }
+            }
+
+            float frac = total > 0 ? (float)skinCount / total : 0f;
+            if (skinCount >= 3 && frac >= 0.05f)
+            {
+                foundAny = true;
+                consecutiveMisses = 0;
+                if (bandMinX < minSkinX) minSkinX = bandMinX;
+                if (bandMaxX > maxSkinX) maxSkinX = bandMaxX;
+                maxSkinY = bandEnd;
+            }
+            else
+            {
+                consecutiveMisses++;
+                if (consecutiveMisses >= 2) break;
+            }
+        }
+
+        if (!foundAny || maxSkinY <= startY) return null;
+        return new LegExtent(
+            Left: Math.Max(0f, minSkinX),
+            Right: Math.Min(bWidth, maxSkinX),
+            Bottom: Math.Min(bHeight, maxSkinY));
+    }
+
+    public static bool IsLikelySyntheticOrAnimation(this ISkinImageSampler frame, BoundingBox box)
+    {
+        int bWidth = frame.Width;
+        int bHeight = frame.Height;
+        if (bWidth < 32 || bHeight < 32) return false;
+
+        int ix1 = Math.Clamp((int)box.X1, 0, bWidth - 2);
+        int iy1 = Math.Clamp((int)box.Y1, 0, bHeight - 2);
+        int ix2 = Math.Clamp((int)box.X2, ix1 + 2, bWidth);
+        int iy2 = Math.Clamp((int)box.Y2, iy1 + 2, bHeight);
+        int iw = ix2 - ix1;
+        int ih = iy2 - iy1;
+        if (iw < 12 || ih < 12) return false;
+
+        int stepX = Math.Max(1, iw / 16);
+        int stepY = Math.Max(1, ih / 16);
+        int flatPairs = 0;
+        int totalPairs = 0;
+        var quantizedColors = new HashSet<int>(64);
+
+        for (int y = iy1; y < iy2 - 1; y += stepY)
+        {
+            for (int x = ix1; x < ix2 - 1; x += stepX)
+            {
+                var (r, g, b) = frame.GetRgb(x, y);
+                if (Math.Max(r, Math.Max(g, b)) > 5)
+                {
+                    quantizedColors.Add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+                    var (rr, gr, br) = frame.GetRgb(x + 1, y);
+                    if (Math.Max(rr, Math.Max(gr, br)) > 5)
+                    {
+                        int diffH = Math.Abs(r - rr) + Math.Abs(g - gr) + Math.Abs(b - br);
+                        if (diffH <= 2) flatPairs++;
+                        totalPairs++;
+                    }
+                    var (rb, gb, bb) = frame.GetRgb(x, y + 1);
+                    if (Math.Max(rb, Math.Max(gb, bb)) > 5)
+                    {
+                        int diffV = Math.Abs(r - rb) + Math.Abs(g - gb) + Math.Abs(b - bb);
+                        if (diffV <= 2) flatPairs++;
+                        totalPairs++;
+                    }
+                }
+            }
+        }
+
+        float insideFlatRatio = totalPairs > 0 ? (float)flatPairs / totalPairs : 0f;
+        int uniqueColors = quantizedColors.Count;
+
+        int padX = Math.Max((int)(iw * 0.35f), 16);
+        int padY = Math.Max((int)(ih * 0.25f), 16);
+        int ox1 = Math.Clamp(ix1 - padX, 0, bWidth - 2);
+        int oy1 = Math.Clamp(iy1 - padY, 0, bHeight - 2);
+        int ox2 = Math.Clamp(ix2 + padX, ox1 + 2, bWidth);
+        int oy2 = Math.Clamp(iy2 + padY, oy1 + 2, bHeight);
+
+        (byte R, byte G, byte B)[] corners =
+        [
+            frame.GetRgb(ox1, oy1),
+            frame.GetRgb(ox2 - 1, oy1),
+            frame.GetRgb(ox1, oy2 - 1),
+            frame.GetRgb(ox2 - 1, oy2 - 1)
+        ];
+        var refPixel = corners[0];
+        foreach (var c in corners)
+        {
+            if (Math.Max(c.R, Math.Max(c.G, c.B)) > 5)
+            {
+                refPixel = c;
+                break;
+            }
+        }
+
+        int oStepX = Math.Max(1, (ox2 - ox1) / 22);
+        int oStepY = Math.Max(1, (oy2 - oy1) / 22);
+        int zeroDiffCount = 0;
+        int zeroDiffTotal = 0;
+        int domBgCount = 0;
+        int domBgTotal = 0;
+
+        for (int oy = oy1; oy < oy2; oy += oStepY)
+        {
+            for (int ox = ox1; ox < ox2 - 1; ox += oStepX)
+            {
+                var (r, g, b) = frame.GetRgb(ox, oy);
+                if (Math.Max(r, Math.Max(g, b)) > 5)
+                {
+                    domBgTotal++;
+                    if (Math.Abs(r - refPixel.R) <= 10 && Math.Abs(g - refPixel.G) <= 10 && Math.Abs(b - refPixel.B) <= 10)
+                    {
+                        domBgCount++;
+                    }
+                    var (r2, g2, b2) = frame.GetRgb(ox + 1, oy);
+                    if (Math.Max(r2, Math.Max(g2, b2)) > 5)
+                    {
+                        zeroDiffTotal++;
+                        if (r == r2 && g == g2 && b == b2)
+                        {
+                            zeroDiffCount++;
+                        }
+                    }
+                }
+            }
+        }
+
+        float outerZeroDiffRatio = zeroDiffTotal > 0 ? (float)zeroDiffCount / zeroDiffTotal : 0f;
+        float outerDominantBgRatio = domBgTotal > 0 ? (float)domBgCount / domBgTotal : 0f;
+
+        return SyntheticImageRules.IsLikelySynthetic(
+            insideFlatRatio,
+            uniqueColors,
+            outerZeroDiffRatio,
+            outerDominantBgRatio);
+    }
+}
+
+public static class SyntheticImageRules
+{
+    public static bool IsLikelySynthetic(
+        float insideFlatRatio,
+        int insideUniqueColors,
+        float outerZeroDiffRatio,
+        float outerDominantBgRatio)
+    {
+        if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true;
+        if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true;
+        return false;
     }
 }

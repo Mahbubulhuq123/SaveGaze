@@ -33,7 +33,7 @@ internal static class Program
             int idx = Array.FindIndex(args, a => a.Equals("--verify", StringComparison.OrdinalIgnoreCase));
             string action = idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : "Protection Feature";
             var cfg = AppConfig.Load();
-            bool passed = VerificationDialogForm.VerifyProtectionChange(action, cfg.PasswordHash, null, requireSentence: true);
+            bool passed = VerificationDialogForm.VerifyProtectionChange(action, cfg, null, requireSentence: true);
             return passed ? 0 : 1;
         }
 

@@ -36,6 +36,17 @@ public sealed class AppConfig
     public bool BlockSocialDistractions { get; set; } = false;
     public bool TamperGuardEnabled { get; set; } = false;
     public bool BlockHostsFile { get; set; } = false;
+    public bool SevereNudityBlockerEnabled { get; set; } = false;
+    public List<SevereTitleEntry> SevereNudityTitles { get; set; } = [];
+
+    // Unlock Method & Zero-Setup Cloudflare OTP Relay
+    public UnlockMethod UnlockMethod { get; set; } = UnlockMethod.PasswordAndSentence;
+    public string OtpEmail { get; set; } = "";
+    public bool OtpEmailVerified { get; set; } = false;
+    public string TelegramChatId { get; set; } = "";
+    public string TelegramPartnerTokenEncrypted { get; set; } = "";
+    public string TelegramDisplayName { get; set; } = "";
+    public string TelegramUsername { get; set; } = "";
 
     // Updates
     public bool AutoCheckUpdates { get; set; } = true;
@@ -118,6 +129,37 @@ public sealed class AppConfig
         CustomWebsites = CustomWebsites.Select(ContentGuardRules.NormalizeHost).Where(w => w.Length > 0).Distinct().ToList();
         CustomApps = CustomApps.Select(a => a.Trim().ToLowerInvariant().Replace(".exe", "")).Where(a => a.Length > 0).Distinct().ToList();
         CustomSkipEntries ??= [];
+        SevereNudityTitles ??= [];
+        OtpEmail = (OtpEmail ?? "").Trim();
+        TelegramChatId = (TelegramChatId ?? "").Trim();
+        TelegramPartnerTokenEncrypted = (TelegramPartnerTokenEncrypted ?? "").Trim();
+        TelegramDisplayName = (TelegramDisplayName ?? "").Trim();
+        TelegramUsername = (TelegramUsername ?? "").Trim();
+    }
+
+    public EmailOtpConfig GetEmailOtpConfig() => new(OtpEmail, OtpEmailVerified);
+
+    public bool AddSevereNudityTitle(SevereTitleEntry entry)
+    {
+        string key = string.IsNullOrWhiteSpace(entry.Key)
+            ? SevereNudityRules.NormalizeTitleKey(entry.Title)
+            : entry.Key.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        var clean = entry with { Key = key, Title = string.IsNullOrWhiteSpace(entry.Title) ? key : entry.Title.Trim() };
+        SevereNudityTitles = SevereNudityTitles
+            .Where(e => !string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase))
+            .Append(clean)
+            .ToList();
+        return true;
+    }
+
+    public bool RemoveSevereNudityTitle(string key)
+    {
+        int before = SevereNudityTitles.Count;
+        SevereNudityTitles = SevereNudityTitles
+            .Where(e => !string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return SevereNudityTitles.Count != before;
     }
 
     public bool SaveCustomSkipEntry(string rawTitle, IReadOnlyList<SkipSegment> segments)

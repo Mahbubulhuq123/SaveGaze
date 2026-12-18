@@ -121,7 +121,7 @@ public static class GenderPersonDecoder
     public static List<PersonGenderBox> ApplyNms(IReadOnlyList<PersonGenderBox> detections, float iouThreshold = 0.45f)
     {
         if (detections.Count == 0) return [];
-        var sorted = detections.OrderByDescending(d => d.Confidence).ToList();
+        var sorted = detections.OrderByDescending(d => d.FromCroppedTile ? d.Confidence * 0.75f : d.Confidence).ToList();
         var kept = new List<PersonGenderBox>();
 
         foreach (var cand in sorted)

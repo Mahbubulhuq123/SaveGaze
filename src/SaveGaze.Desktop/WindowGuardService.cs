@@ -19,6 +19,7 @@ public sealed class WindowGuardService : IDisposable
     private readonly Action<AppConfig> _updateConfig;
     private readonly OverlayManager _overlay;
     private readonly ContextExitController _exitController;
+    private readonly SevereNudityService? _severeNudityService;
     private readonly Action<string, string>? _onBlockedEvent;
 
     private readonly System.Windows.Forms.Timer _tickTimer;
@@ -33,6 +34,7 @@ public sealed class WindowGuardService : IDisposable
         Action<AppConfig> updateConfig,
         OverlayManager overlay,
         ContextExitController exitController,
+        SevereNudityService? severeNudityService = null,
         Action<string, string>? onBlockedEvent = null)
     {
         _uiInvoker = uiInvoker;
@@ -40,6 +42,7 @@ public sealed class WindowGuardService : IDisposable
         _updateConfig = updateConfig;
         _overlay = overlay;
         _exitController = exitController;
+        _severeNudityService = severeNudityService;
         _onBlockedEvent = onBlockedEvent;
 
         _tickTimer = new System.Windows.Forms.Timer { Interval = 350 };
@@ -58,7 +61,7 @@ public sealed class WindowGuardService : IDisposable
         // 1. Sync 5-min Auto-Lockout overlay
         _overlay.SyncLockout(
             cfg.LockoutUntilMs,
-            cfg.PasswordHash,
+            cfg,
             onUnlockedEarly: () =>
             {
                 var c = _getConfig();
@@ -226,6 +229,62 @@ public sealed class WindowGuardService : IDisposable
             }
         }
 
+        // 9b. Severe / Extreme Nudity Blocker (52 built-in IMDb titles + live api.tiffara.com Parents Guide)
+        bool isStreamingProc = SevereNudityRules.IsStreamingOrVideoProcess(procName);
+        if (cfg.SevereNudityBlockerEnabled && (isBrowser || isStreamingProc || procName is "telegram" or "discord"))
+        {
+            string focusedForSevere = isBrowser ? ContextExitController.TryReadFocusedInputText() : "";
+            string combined = $"{title} {urlText} {focusedForSevere}";
+            bool isMediaContext = isStreamingProc ||
+                SevereNudityRules.HasMediaIntent(combined) ||
+                IntimateExitRules.ClassifyDesktopContext(procName, title, urlText, false) == MediaAppContext.MovieSeriesPlayer;
+
+            if (SevereNudityRules.DetectSevereNudityInUiText(title))
+            {
+                InterceptSevereNudityViolation(hwnd, procName, isBrowser, new SevereTitleEntry("severe", title, null, "severe"));
+                return;
+            }
+
+            var activeSevere = SevereNudityRules.BuildActiveSevereTitles(cfg.SevereNudityTitles);
+            var severeHit = SevereNudityRules.MatchesBlockedSevereTitle(combined, activeSevere, isMediaContext);
+            if (severeHit != null)
+            {
+                InterceptSevereNudityViolation(hwnd, procName, isBrowser, severeHit);
+                return;
+            }
+
+            if (_severeNudityService != null)
+            {
+                var urls = string.IsNullOrWhiteSpace(urlText) ? Array.Empty<string>() : [urlText];
+                var searches = string.IsNullOrWhiteSpace(focusedForSevere) ? Array.Empty<string>() : [focusedForSevere];
+                var candidates = SevereNudityRules.ExtractMediaTitleCandidates(procName, urls, searches, [title]);
+                foreach (string cand in candidates)
+                {
+                    var state = _severeNudityService.CheckNonBlocking(cand, confirmed =>
+                    {
+                        if (_uiInvoker.IsDisposed) return;
+                        try
+                        {
+                            _uiInvoker.BeginInvoke(() =>
+                            {
+                                var (curHwnd, curProc, curTitle, _) = ContextExitController.CaptureForegroundWindowInfo();
+                                if (curHwnd == hwnd && string.Equals(curProc, procName, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    InterceptSevereNudityViolation(curHwnd, curProc, isBrowser, confirmed);
+                                }
+                            });
+                        }
+                        catch { }
+                    });
+                    if (state is SevereCheckState.Blocked blockedState)
+                    {
+                        InterceptSevereNudityViolation(hwnd, procName, isBrowser, blockedState.Entry);
+                        return;
+                    }
+                }
+            }
+        }
+
         // 10. Subtitle / Caption Intimate Guard ([moaning], (kissing), etc.)
         if (cfg.ProtectionEnabled && cfg.IntimateGuardEnabled && !_exitController.IsActionInProgress &&
             (nowMs - _lastCaptionTriggerMs >= 2500) &&
@@ -288,6 +347,30 @@ public sealed class WindowGuardService : IDisposable
 
         CloseActiveTab(hwnd);
         RecordBlockAndLockout(reason, detail);
+    }
+
+    private void InterceptSevereNudityViolation(IntPtr hwnd, string procName, bool isBrowser, SevereTitleEntry entry)
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (now - _lastBlockMs < 1400) return;
+        _lastBlockMs = now;
+
+        string detail = $"{entry.Title} (IMDb Nudity: {entry.Severity})";
+        if (isBrowser)
+        {
+            CloseActiveTab(hwnd);
+        }
+        else
+        {
+            try
+            {
+                NativeMethods.SendKey(NativeMethods.VK_MEDIA_PLAY_PAUSE, extended: true);
+                NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+                Process.GetProcessById((int)pid).Kill();
+            }
+            catch { }
+        }
+        RecordBlockAndLockout("Severe Nudity Blocked", detail);
     }
 
     public void RecordBlockAndLockout(string reason, string detail)

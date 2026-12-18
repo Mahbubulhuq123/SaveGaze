@@ -62,12 +62,14 @@ public sealed class ContextExitController
 
         var cfg = _getConfig();
         var mediaContext = IntimateExitRules.ClassifyDesktopContext(procName, title, knownUrl, isFullscreen, hasActiveBrowserMedia);
-        var action = IntimateExitRules.ChooseAction(mediaContext, cfg.IntimateActionMode, ConsecutiveSkipsOnSameVideo);
+        int skipsBefore = ConsecutiveSkipsOnSameVideo;
+        var action = IntimateExitRules.ChooseAction(mediaContext, cfg.IntimateActionMode, skipsBefore);
+        int skipSeconds = IntimateExitRules.ChooseSkipSeconds(skipsBefore, signals.IsTwoPersonFullyNudeIntimate);
 
         string actionDetail = action switch
         {
             ExitActionType.NextReelSwipe => "Blurring first & scrolling to next reel...",
-            ExitActionType.SkipSceneForward => "Blurring first & skipping scene forward...",
+            ExitActionType.SkipSceneForward => $"Blurring first & skipping scene forward (+{skipSeconds}s)...",
             _ => "Blurring first & closing / pausing media..."
         };
 
@@ -76,7 +78,7 @@ public sealed class ContextExitController
         _overlay.UpdateBlurRegions(
             [new BoundingBox(vs.Left, vs.Top, vs.Right, vs.Bottom)],
             []);
-        _onAuditLog?.Invoke(signals.Reason, $"{action} in {procName}");
+        _onAuditLog?.Invoke(signals.Reason, action == ExitActionType.SkipSceneForward ? $"{action} (+{skipSeconds}s) in {procName}" : $"{action} in {procName}");
 
         Task.Run(async () =>
         {
@@ -96,7 +98,7 @@ public sealed class ContextExitController
 
                     case ExitActionType.SkipSceneForward:
                         Interlocked.Increment(ref _consecutiveSkipsOnSameVideo);
-                        DispatchForwardSeek(procName, title);
+                        await DispatchForwardSeekAsync(procName, title, skipSeconds);
                         await Task.Delay(950);
                         break;
 
@@ -160,7 +162,7 @@ public sealed class ContextExitController
                 {
                     if (hwnd != IntPtr.Zero) NativeMethods.SetForegroundWindow(hwnd);
                     await Task.Delay(60);
-                    DispatchForwardSeek(procName, windowTitle);
+                    await DispatchForwardSeekAsync(procName, windowTitle, skipSeconds: 10);
                     await Task.Delay(950);
                 }
             }
@@ -179,20 +181,50 @@ public sealed class ContextExitController
         return true;
     }
 
-    private static void DispatchForwardSeek(string procName, string title)
+    private static async Task DispatchForwardSeekAsync(string procName, string title, int skipSeconds = 10)
     {
         if (procName.Equals("vlc", StringComparison.OrdinalIgnoreCase))
         {
-            // VLC's built-in short forward jump (+10s) hotkey works even when toolbar widgets hold focus
-            NativeMethods.SendKeyCombo(NativeMethods.VK_MENU, NativeMethods.VK_RIGHT, extendedKey: true);
+            // VLC Alt+Right jumps +10s per press even when toolbar widgets hold focus
+            int steps = Math.Clamp(skipSeconds / 10, 1, 3);
+            for (int i = 0; i < steps; i++)
+            {
+                NativeMethods.SendKeyCombo(NativeMethods.VK_MENU, NativeMethods.VK_RIGHT, extendedKey: true);
+                if (i + 1 < steps) await Task.Delay(65);
+            }
             return;
         }
-        NativeMethods.SendKey(NativeMethods.VK_RIGHT, extended: true);
+
         if (ContentGuardLists.DesktopBrowserProcesses.Contains(procName) &&
             title.Contains("youtube", StringComparison.OrdinalIgnoreCase))
         {
-            Thread.Sleep(60);
-            NativeMethods.SendKey(NativeMethods.VK_L);
+            // YouTube L hotkey jumps +10s per press
+            int steps = Math.Clamp(skipSeconds / 10, 1, 3);
+            for (int i = 0; i < steps; i++)
+            {
+                NativeMethods.SendKey(NativeMethods.VK_L);
+                if (i + 1 < steps) await Task.Delay(65);
+            }
+            return;
+        }
+
+        // Try direct relative MediaSession seek first for HTML5/UWP/SMTC-enabled players
+        var snap = await WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(procName, title);
+        if (snap is { FromMediaSession: true, MatchesProcess: true, PositionMs: >= 0 })
+        {
+            long targetMs = snap.PositionMs + skipSeconds * 1000L;
+            if (await WindowsMediaSessionBridge.SeekActivePlaybackAsync(procName, targetMs))
+            {
+                return;
+            }
+        }
+
+        // Fallback: Right Arrow (+5s typical in HTML5/Stremio/Nuvio/MPV players)
+        int arrowSteps = Math.Clamp(skipSeconds / 5, 2, 6);
+        for (int i = 0; i < arrowSteps; i++)
+        {
+            NativeMethods.SendKey(NativeMethods.VK_RIGHT, extended: true);
+            if (i + 1 < arrowSteps) await Task.Delay(55);
         }
     }
 

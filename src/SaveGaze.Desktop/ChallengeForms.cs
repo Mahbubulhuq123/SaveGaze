@@ -419,6 +419,15 @@ public sealed class VerificationDialogForm : Form
         Close();
     }
 
+    public static bool VerifyProtectionChange(string actionTitle, AppConfig config, IWin32Window? owner = null, bool requireSentence = true)
+    {
+        if (config.UnlockMethod is UnlockMethod.EmailOtp or UnlockMethod.TelegramOtp)
+        {
+            return OtpChallengeForm.VerifyApproval(actionTitle, config.UnlockMethod, config, owner);
+        }
+        return VerifyProtectionChange(actionTitle, config.PasswordHash, owner, requireSentence);
+    }
+
     public static bool VerifyProtectionChange(string actionTitle, string storedPasswordHash, IWin32Window? owner = null, bool requireSentence = true)
     {
         // Fast path: if no password is set and sentence challenge is required, go straight to sentence challenge
@@ -431,20 +440,356 @@ public sealed class VerificationDialogForm : Form
     }
 }
 
+/// <summary>
+/// 6-digit OTP verification dialog backed by SaveGaze's Cloudflare Worker OTP relay.
+/// Strictly fail-closed when offline, unconfigured, or relay returns an error.
+/// </summary>
+public sealed class OtpChallengeForm : Form
+{
+    private readonly string _actionTitle;
+    private readonly Func<string, Task<(bool Ok, string Error)>> _sendCodeFunc;
+    private readonly TextBox _txtCode;
+    private readonly Label _lblStatus;
+    private readonly Label _lblMeta;
+    private readonly Button _btnVerify;
+    private readonly Button _btnResend;
+    private readonly System.Windows.Forms.Timer _uiTimer;
+
+    private OtpSession? _session;
+    private bool _sending;
+    public bool VerificationPassed { get; private set; }
+
+    private OtpChallengeForm(
+        string actionTitle,
+        string subtitle,
+        Func<string, Task<(bool Ok, string Error)>> sendCodeFunc)
+    {
+        _actionTitle = actionTitle;
+        _sendCodeFunc = sendCodeFunc;
+
+        Text = $"{BrandConfig.AppName} — {actionTitle} (OTP)";
+        Size = new Size(490, 330);
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        TopMost = true;
+        BackColor = Color.FromArgb(15, 23, 42);
+        ForeColor = Color.White;
+        Font = new Font("Segoe UI", 9.5f);
+
+        Controls.Add(new Label
+        {
+            Text = $"OTP Verification: {actionTitle}",
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(56, 189, 248),
+            Location = new Point(22, 16),
+            Size = new Size(440, 26)
+        });
+
+        Controls.Add(new Label
+        {
+            Text = subtitle,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(203, 213, 225),
+            Location = new Point(24, 46),
+            Size = new Size(430, 42)
+        });
+
+        Controls.Add(new Label
+        {
+            Text = "Enter 6-digit verification code:",
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Location = new Point(24, 96),
+            Size = new Size(260, 20)
+        });
+
+        _txtCode = new TextBox
+        {
+            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
+            MaxLength = OtpRules.OtpLength,
+            TextAlign = HorizontalAlignment.Center,
+            BackColor = Color.FromArgb(30, 41, 59),
+            ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(24, 120),
+            Size = new Size(220, 36),
+            Enabled = false
+        };
+        Controls.Add(_txtCode);
+
+        _btnResend = new Button
+        {
+            Text = "Sending...",
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Location = new Point(260, 120),
+            Size = new Size(192, 36),
+            Enabled = false
+        };
+        _btnResend.FlatAppearance.BorderSize = 0;
+        _btnResend.Click += async (_, _) => await SendNewCodeAsync();
+        Controls.Add(_btnResend);
+
+        _lblMeta = new Label
+        {
+            Text = "Contacting SaveGaze OTP relay...",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(148, 163, 184),
+            Location = new Point(24, 164),
+            Size = new Size(430, 22)
+        };
+        Controls.Add(_lblMeta);
+
+        _lblStatus = new Label
+        {
+            Text = "",
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(244, 63, 94),
+            Location = new Point(24, 188),
+            Size = new Size(430, 42)
+        };
+        Controls.Add(_lblStatus);
+
+        var btnCancel = new Button
+        {
+            Text = "Cancel",
+            Font = new Font("Segoe UI", 9.5f),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Location = new Point(214, 240),
+            Size = new Size(96, 36)
+        };
+        btnCancel.FlatAppearance.BorderSize = 0;
+        btnCancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+        Controls.Add(btnCancel);
+
+        _btnVerify = new Button
+        {
+            Text = "Verify Code",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            BackColor = Color.FromArgb(124, 58, 237),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Location = new Point(320, 240),
+            Size = new Size(132, 36),
+            Enabled = false
+        };
+        _btnVerify.FlatAppearance.BorderSize = 0;
+        _btnVerify.Click += (_, _) => OnVerifyClick();
+        Controls.Add(_btnVerify);
+
+        _txtCode.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && _btnVerify.Enabled)
+            {
+                e.SuppressKeyPress = true;
+                OnVerifyClick();
+            }
+        };
+
+        _uiTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _uiTimer.Tick += (_, _) => RefreshCountdownUi();
+        _uiTimer.Start();
+
+        Shown += async (_, _) => await SendNewCodeAsync();
+    }
+
+    private async Task SendNewCodeAsync()
+    {
+        if (_sending) return;
+        if (_session != null && !OtpRules.CanResend(_session)) return;
+
+        _sending = true;
+        _btnResend.Enabled = false;
+        _btnResend.Text = "Sending...";
+        _lblStatus.ForeColor = Color.FromArgb(250, 204, 21);
+        _lblStatus.Text = "Sending 6-digit verification code...";
+
+        string code = OtpRules.GenerateOtpCode();
+        var (ok, err) = await _sendCodeFunc(code);
+        _sending = false;
+        if (IsDisposed) return;
+
+        if (ok)
+        {
+            _session = OtpRules.CreateSession(code);
+            _txtCode.Enabled = true;
+            _txtCode.Clear();
+            _txtCode.Focus();
+            _btnVerify.Enabled = true;
+            _lblStatus.ForeColor = Color.FromArgb(74, 222, 128);
+            _lblStatus.Text = "Code sent! Check your inbox / Telegram and enter the 6-digit code.";
+        }
+        else
+        {
+            // Fail-closed: never allow bypass when relay/network is unreachable
+            _session = null;
+            _txtCode.Enabled = false;
+            _btnVerify.Enabled = false;
+            _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblStatus.Text = $"{err} (Fail-closed: cannot proceed without verified code.)";
+            _btnResend.Text = "Retry Send";
+            _btnResend.Enabled = true;
+        }
+        RefreshCountdownUi();
+    }
+
+    private void RefreshCountdownUi()
+    {
+        if (_sending) return;
+        if (_session == null)
+        {
+            _lblMeta.Text = "No active code. Click 'Retry Send' when online.";
+            return;
+        }
+
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long remMs = _session.ExpiresAtMs - now;
+        if (remMs <= 0)
+        {
+            _lblMeta.Text = "Code expired. Request a new code.";
+            _btnVerify.Enabled = false;
+        }
+        else
+        {
+            int sec = (int)(remMs / 1000);
+            int leftAttempts = Math.Max(0, OtpRules.MaxAttempts - _session.Attempts);
+            _lblMeta.Text = $"Expires in {sec / 60:D2}:{sec % 60:D2}  |  Attempts remaining: {leftAttempts}";
+        }
+
+        int cooldown = OtpRules.ResendCooldownRemainingSec(_session, now);
+        if (cooldown > 0)
+        {
+            _btnResend.Enabled = false;
+            _btnResend.Text = $"Resend ({cooldown}s)";
+        }
+        else
+        {
+            _btnResend.Enabled = true;
+            _btnResend.Text = "Resend Code";
+        }
+    }
+
+    private void OnVerifyClick()
+    {
+        var (res, updated) = OtpRules.Verify(_txtCode.Text, _session);
+        _session = updated;
+
+        switch (res)
+        {
+            case OtpVerifyResult.Valid:
+                VerificationPassed = true;
+                DialogResult = DialogResult.OK;
+                Close();
+                break;
+
+            case OtpVerifyResult.Invalid:
+                int left = Math.Max(0, OtpRules.MaxAttempts - (_session?.Attempts ?? 0));
+                _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblStatus.Text = $"Invalid 6-digit code. {left} attempt(s) left.";
+                _txtCode.SelectAll();
+                _txtCode.Focus();
+                RefreshCountdownUi();
+                break;
+
+            case OtpVerifyResult.Expired:
+                _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblStatus.Text = "Code expired (5-minute limit). Request a new code.";
+                _btnVerify.Enabled = false;
+                RefreshCountdownUi();
+                break;
+
+            case OtpVerifyResult.TooManyAttempts:
+                _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblStatus.Text = "Too many failed attempts (max 5). Wait for resend cooldown to request a new code.";
+                _btnVerify.Enabled = false;
+                RefreshCountdownUi();
+                break;
+
+            default:
+                _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+                _lblStatus.Text = "No verification code has been delivered yet.";
+                break;
+        }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        _uiTimer.Stop();
+        _uiTimer.Dispose();
+        base.OnFormClosing(e);
+    }
+
+    public static bool VerifyApproval(string actionTitle, UnlockMethod method, AppConfig cfg, IWin32Window? owner = null)
+    {
+        if (method == UnlockMethod.EmailOtp)
+        {
+            var emailCfg = cfg.GetEmailOtpConfig();
+            if (!emailCfg.IsValid)
+            {
+                MessageBox.Show(owner,
+                    "Email OTP unlock is active, but no verified email is configured. Action blocked (fail-closed).",
+                    BrandConfig.DesktopDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            using var form = new OtpChallengeForm(
+                actionTitle,
+                $"Sending a 6-digit approval code to {emailCfg.MaskedRecipient()} via SaveGaze OTP relay.",
+                code => OtpDeliveryClient.SendEmailOtpAsync(emailCfg.RecipientEmail, code, actionTitle, isSetup: false));
+            return (owner != null ? form.ShowDialog(owner) : form.ShowDialog()) == DialogResult.OK && form.VerificationPassed;
+        }
+
+        if (method == UnlockMethod.TelegramOtp)
+        {
+            var tgCfg = OtpDeliveryClient.GetTelegramConfig(cfg);
+            if (!tgCfg.IsValid)
+            {
+                MessageBox.Show(owner,
+                    "Telegram OTP unlock is active, but @SaveGaze_Bot is not paired. Action blocked (fail-closed).",
+                    BrandConfig.DesktopDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            using var form = new OtpChallengeForm(
+                actionTitle,
+                $"Sending a 6-digit approval code to Telegram ({tgCfg.DisplayLabel()}) via @SaveGaze_Bot.",
+                code => OtpDeliveryClient.SendTelegramOtpAsync(tgCfg, code, actionTitle, isSetup: false));
+            return (owner != null ? form.ShowDialog(owner) : form.ShowDialog()) == DialogResult.OK && form.VerificationPassed;
+        }
+
+        return false;
+    }
+
+    public static bool VerifyEmailAddress(string targetEmail, string actionTitle, bool isSetup, IWin32Window? owner = null)
+    {
+        string clean = (targetEmail ?? "").Trim();
+        if (!OtpRules.IsValidEmail(clean)) return false;
+
+        using var form = new OtpChallengeForm(
+            actionTitle,
+            $"Enter the 6-digit verification code sent to {OtpRules.MaskEmail(clean)}.",
+            code => OtpDeliveryClient.SendEmailOtpAsync(clean, code, actionTitle, isSetup: isSetup));
+        return (owner != null ? form.ShowDialog(owner) : form.ShowDialog()) == DialogResult.OK && form.VerificationPassed;
+    }
+}
+
 public sealed class LockoutOverlayForm : Form
 {
     private long _untilMs;
-    private readonly string _storedPasswordHash;
+    private readonly AppConfig _config;
     private readonly Action _onUnlockedEarly;
     private readonly Action _onExpired;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Label _lblTimer;
     private bool _allowClose;
 
-    public LockoutOverlayForm(long untilMs, string storedPasswordHash, Action onUnlockedEarly, Action onExpired)
+    public LockoutOverlayForm(long untilMs, AppConfig config, Action onUnlockedEarly, Action onExpired)
     {
         _untilMs = untilMs;
-        _storedPasswordHash = storedPasswordHash;
+        _config = config;
         _onUnlockedEarly = onUnlockedEarly;
         _onExpired = onExpired;
 
@@ -500,11 +845,17 @@ public sealed class LockoutOverlayForm : Form
         };
         panel.Controls.Add(_lblTimer, 0, 3);
 
-        if (!string.IsNullOrWhiteSpace(_storedPasswordHash))
+        if (!string.IsNullOrWhiteSpace(_config.PasswordHash) || _config.UnlockMethod != UnlockMethod.PasswordAndSentence)
         {
+            string unlockLabel = _config.UnlockMethod switch
+            {
+                UnlockMethod.EmailOtp => "Unlock Early with Email OTP",
+                UnlockMethod.TelegramOtp => "Unlock Early with Telegram OTP",
+                _ => "Unlock Early with Master Password"
+            };
             var btnUnlock = new Button
             {
-                Text = "Unlock Early with Master Password",
+                Text = unlockLabel,
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 BackColor = Color.FromArgb(225, 29, 72),
                 ForeColor = Color.White,
@@ -515,7 +866,7 @@ public sealed class LockoutOverlayForm : Form
             btnUnlock.FlatAppearance.BorderSize = 0;
             btnUnlock.Click += (_, _) =>
             {
-                if (VerificationDialogForm.VerifyProtectionChange("Unlock Auto-Lockout", _storedPasswordHash, this, requireSentence: true))
+                if (VerificationDialogForm.VerifyProtectionChange("Unlock Auto-Lockout", _config, this, requireSentence: true))
                 {
                     _allowClose = true;
                     _onUnlockedEarly();

@@ -400,9 +400,16 @@ public sealed class GenderPersonOnnxDetector : IDisposable
                 int rightW = Math.Max(1, bitmap.Width - rightX);
 
                 using (var leftTile = bitmap.Clone(new Rectangle(0, 0, halfW, bitmap.Height), PixelFormat.Format32bppArgb))
-                    all.AddRange(RunInference(leftTile, 0f, 0f, fullW, fullH));
+                {
+                    float tileRight = halfW;
+                    all.AddRange(RunInference(leftTile, 0f, 0f, fullW, fullH).Select(pb =>
+                        pb.Box.X2 >= tileRight - 16f ? pb with { FromCroppedTile = true } : pb));
+                }
                 using (var rightTile = bitmap.Clone(new Rectangle(rightX, 0, rightW, bitmap.Height), PixelFormat.Format32bppArgb))
-                    all.AddRange(RunInference(rightTile, rightX, 0f, fullW, fullH));
+                {
+                    all.AddRange(RunInference(rightTile, rightX, 0f, fullW, fullH).Select(pb =>
+                        pb.Box.X1 <= rightX + 16f ? pb with { FromCroppedTile = true } : pb));
+                }
             }
             else if (includeTiles && (fullH / fullW) > 1.35f && fullH > 600f)
             {
@@ -413,7 +420,13 @@ public sealed class GenderPersonOnnxDetector : IDisposable
                     int safeH = Math.Min(stripH, bitmap.Height - yOff);
                     if (safeH <= 32) continue;
                     using var tile = bitmap.Clone(new Rectangle(0, yOff, bitmap.Width, safeH), PixelFormat.Format32bppArgb);
-                    all.AddRange(RunInference(tile, 0f, yOff, fullW, fullH));
+                    float tileBottom = yOff + safeH;
+                    all.AddRange(RunInference(tile, 0f, yOff, fullW, fullH).Select(pb =>
+                    {
+                        bool touchesCutSeam = (yOff == 0 && pb.Box.Y2 >= tileBottom - 16f) ||
+                                              (yOff > 0 && pb.Box.Y1 <= yOff + 16f);
+                        return touchesCutSeam ? pb with { FromCroppedTile = true } : pb;
+                    }));
                 }
             }
 

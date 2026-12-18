@@ -72,8 +72,11 @@ public static class MobileClipIntimateRules
         }
         double total = sumPosExp + sumNegExp;
         float prob = total > 0.0 ? (float)(sumPosExp / total) : 0f;
+        // Prompt indices 3 and 5 correspond to explicit naked couple intimacy in clip_intimate_prompts.json
+        float nakedCoupleSim = positiveCount >= 6 ? MathF.Max(sims[3], sims[5]) : 0f;
+        float nakedCoupleMargin = positiveCount >= 6 ? (nakedCoupleSim - maxNeg) : -1f;
 
-        return new ClipIntimateScore(prob, maxPos - maxNeg, maxPos, maxNeg);
+        return new ClipIntimateScore(prob, maxPos - maxNeg, maxPos, maxNeg, nakedCoupleSim, nakedCoupleMargin);
     }
 }
 
@@ -177,6 +180,66 @@ public static partial class IntimateSceneRules
                (clipKissProb >= 0.48f && clipMargin >= -0.015f);
     }
 
+    public static bool IsTwoPersonFullyNudeIntimate(
+        IReadOnlyList<Detection> faces,
+        IReadOnlyList<Detection> bodyDetections,
+        IReadOnlyList<PersonGenderBox> personBoxes,
+        float nsfwProb,
+        bool kissOrBedCue,
+        float explicitThresh,
+        float clipKissProb,
+        float clipNakedCoupleMargin)
+    {
+        var explicitDets = bodyDetections
+            .Where(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= explicitThresh)
+            .ToList();
+        bool hasExplicit = explicitDets.Count > 0;
+        bool hasHighNsfwWithNudeCue = nsfwProb >= 0.78f &&
+            (hasExplicit || bodyDetections.Any(d => d.Label == NudeLabel.MaleBreastExposed));
+        if (!hasExplicit && !hasHighNsfwWithNudeCue) return false;
+
+        // 1. MobileCLIP explicitly prefers naked-couple sex/bed prompts alongside explicit nudity / high NSFW
+        if (clipNakedCoupleMargin >= 0.025f && clipKissProb >= 0.78f && (hasExplicit || nsfwProb >= 0.58f))
+        {
+            return true;
+        }
+
+        // 2. Mixed-gender explicit nudity
+        bool hasMaleExposed = bodyDetections.Any(d =>
+            d.Label is NudeLabel.MaleGenitaliaExposed or NudeLabel.MaleBreastExposed &&
+            d.Confidence >= explicitThresh);
+        bool hasFemaleExplicit = explicitDets.Any(d =>
+            d.Label is NudeLabel.FemaleBreastExposed or NudeLabel.FemaleGenitaliaExposed or NudeLabel.ButtocksExposed);
+        if (hasMaleExposed && hasFemaleExplicit)
+        {
+            return true;
+        }
+
+        // 3. Two or more people present with explicit nudity + intimacy/overlap/high NSFW cues
+        bool twoOrMorePeople = faces.Count >= 2 || personBoxes.Count >= 2;
+        if (twoOrMorePeople && hasExplicit)
+        {
+            bool overlappingPersons = false;
+            for (int i = 0; i < personBoxes.Count && !overlappingPersons; i++)
+            {
+                for (int j = i + 1; j < personBoxes.Count; j++)
+                {
+                    if (personBoxes[i].Box.Iou(personBoxes[j].Box) >= 0.15f)
+                    {
+                        overlappingPersons = true;
+                        break;
+                    }
+                }
+            }
+            if (kissOrBedCue || explicitDets.Count >= 2 || overlappingPersons || clipKissProb >= 0.72f || nsfwProb >= 0.65f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static IntimateSignals Evaluate(
         IReadOnlyList<Detection> detections,
         IReadOnlyList<PersonGenderBox> personBoxes,
@@ -190,83 +253,127 @@ public static partial class IntimateSceneRules
         float clipMargin = 0f,
         bool allowDarkClipFallback = false,
         bool continuingIntimateScene = false,
-        bool? hasFreshVisualOverride = null)
+        bool? hasFreshVisualOverride = null,
+        bool isSocialReel = false,
+        float clipNakedCoupleSim = 0f,
+        float clipNakedCoupleMargin = -1f)
     {
         bool hasFreshVisual = hasFreshVisualOverride ?? (sceneSafety != null || clipKissProb > 0f || clipMargin != 0f);
         float explicitThresh = Math.Clamp(sensitivity, 0.26f, 0.45f);
-        bool hasExplicit = detections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= explicitThresh);
-        bool highExplicit = detections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= 0.62f);
-        bool hasSemiNude = detections.Any(d => SemiNudeLabels.Contains(d.Label) && d.Confidence >= sensitivity);
         var faces = detections.Where(d => d.Label.IsFace()).ToList();
+        var bodyDetections = detections.Where(det =>
+            !det.Label.IsFace() && faces.All(f => det.Box.Iou(f.Box) <= 0.35f)).ToList();
+        bool hasExplicit = bodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= explicitThresh);
+        bool highExplicit = bodyDetections.Any(d => ExplicitNudityLabels.Contains(d.Label) && d.Confidence >= 0.62f);
+        bool hasSemiNude = bodyDetections.Any(d => SemiNudeLabels.Contains(d.Label) && d.Confidence >= sensitivity);
 
         float nsfwProb = sceneSafety?.Nsfw ?? 0f;
         bool kissOrBedCue = HasCloseUpKissingOrEmbrace(faces, personBoxes, screenW, screenH);
+        bool twoPersonFullyNude = IsTwoPersonFullyNudeIntimate(
+            faces, bodyDetections, personBoxes, nsfwProb, kissOrBedCue, explicitThresh, clipKissProb, clipNakedCoupleMargin);
 
         // 1. Explicit visual nudity confirmed by scene classifier or high NudeNet confidence
         float explicitNsfwFloor = continuingIntimateScene ? 0.35f : 0.42f;
-        if (hasExplicit && (nsfwProb >= explicitNsfwFloor || highExplicit))
+        bool rule1Triggered = isSocialReel
+            ? hasExplicit && (nsfwProb >= 0.50f || (highExplicit && nsfwProb >= 0.35f))
+            : hasExplicit && (nsfwProb >= explicitNsfwFloor || highExplicit);
+        if (rule1Triggered)
         {
+            bool isInstantExplicit = isSocialReel
+                ? highExplicit && nsfwProb >= 0.65f
+                : continuingIntimateScene || twoPersonFullyNude || (highExplicit && nsfwProb >= 0.45f);
             return new IntimateSignals(
                 Triggered: true,
-                Instant: continuingIntimateScene || (highExplicit && nsfwProb >= 0.45f),
-                Reason: "Explicit Scene Detected",
+                Instant: isInstantExplicit,
+                Reason: twoPersonFullyNude ? "Explicit 2-Person Nude Scene" : "Explicit Scene Detected",
                 Confidence: Math.Max(nsfwProb, 0.78f),
-                IsKissOrBedCue: kissOrBedCue);
+                IsKissOrBedCue: kissOrBedCue,
+                IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
         }
 
-        // 2. Strong overall NSFW/suggestive frame (bed scenes, lingerie/partial nudity)
+        // 2. Strong overall NSFW/suggestive frame
         float nsfwSceneFloor = continuingIntimateScene ? 0.65f : 0.82f;
-        if (nsfwProb >= nsfwSceneFloor)
+        bool rule2Triggered = isSocialReel
+            ? nsfwProb >= 0.90f && (hasExplicit || (kissOrBedCue && clipKissProb >= 0.80f && clipMargin >= 0.035f))
+            : nsfwProb >= nsfwSceneFloor;
+        if (rule2Triggered)
         {
             return new IntimateSignals(
                 Triggered: true,
-                Instant: continuingIntimateScene || nsfwProb >= 0.93f,
-                Reason: "Intimate / NSFW Scene",
+                Instant: !isSocialReel && (continuingIntimateScene || twoPersonFullyNude || nsfwProb >= 0.93f),
+                Reason: twoPersonFullyNude ? "Explicit 2-Person Nude Scene" : "Intimate / NSFW Scene",
                 Confidence: nsfwProb,
-                IsKissOrBedCue: kissOrBedCue);
+                IsKissOrBedCue: kissOrBedCue,
+                IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
         }
 
         // 3. MobileCLIP2-S0 clothed kissing / bed / romantic embrace detector
         bool hasHumanCue = faces.Count > 0 || personBoxes.Count > 0 || hasSemiNude || nsfwProb >= 0.16f;
-        bool closePairClip = kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f;
-        bool humanBackedClip = hasHumanCue && clipKissProb >= 0.75f && clipMargin >= 0.025f;
-        bool darkMovieBedClip = allowDarkClipFallback && clipKissProb >= 0.82f && clipMargin >= 0.027f;
-        bool continueMovieClip = continuingIntimateScene && allowDarkClipFallback &&
-            ((kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f) ||
-             (clipKissProb >= 0.80f && clipMargin >= 0.026f));
-
-        if (closePairClip || humanBackedClip || darkMovieBedClip || continueMovieClip)
+        if (isSocialReel)
         {
-            bool isInstantKiss = continueMovieClip || (allowDarkClipFallback
-                ? (closePairClip && clipKissProb >= 0.78f && clipMargin >= 0.028f) ||
-                  (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f) ||
-                  (darkMovieBedClip && clipKissProb >= 0.87f && clipMargin >= 0.038f)
-                : closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f);
+            bool twoOrMorePeople = faces.Count >= 2 || personBoxes.Count >= 2;
+            bool reelClosePairClip = kissOrBedCue && clipKissProb >= 0.82f && clipMargin >= 0.035f;
+            bool reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.86f && clipMargin >= 0.042f;
+            bool reelMergedPairKiss = !twoOrMorePeople && faces.Count > 0 && personBoxes.Count > 0 &&
+                nsfwProb >= 0.30f && clipKissProb >= 0.90f && clipMargin >= 0.050f;
+            if (reelClosePairClip || reelTwoPersonClip || reelMergedPairKiss)
+            {
+                return new IntimateSignals(
+                    Triggered: true,
+                    Instant: false,
+                    Reason: "Intimate Scene / Kissing (CLIP)",
+                    Confidence: clipKissProb,
+                    IsKissOrBedCue: true,
+                    IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
+            }
+        }
+        else
+        {
+            bool closePairClip = kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f;
+            bool humanBackedClip = hasHumanCue && clipKissProb >= 0.75f && clipMargin >= 0.025f;
+            bool darkMovieBedClip = allowDarkClipFallback && clipKissProb >= 0.82f && clipMargin >= 0.027f;
+            bool continueMovieClip = continuingIntimateScene && allowDarkClipFallback &&
+                ((kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.023f) ||
+                 (clipKissProb >= 0.80f && clipMargin >= 0.026f));
 
-            return new IntimateSignals(
-                Triggered: true,
-                Instant: isInstantKiss,
-                Reason: "Intimate Scene / Kissing (CLIP)",
-                Confidence: clipKissProb,
-                IsKissOrBedCue: true);
+            if (closePairClip || humanBackedClip || darkMovieBedClip || continueMovieClip)
+            {
+                bool isInstantKiss = continueMovieClip || twoPersonFullyNude || (allowDarkClipFallback
+                    ? (closePairClip && clipKissProb >= 0.78f && clipMargin >= 0.028f) ||
+                      (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f) ||
+                      (darkMovieBedClip && clipKissProb >= 0.87f && clipMargin >= 0.038f)
+                    : (closePairClip && clipKissProb >= 0.80f && clipMargin >= 0.032f) ||
+                      (humanBackedClip && clipKissProb >= 0.86f && clipMargin >= 0.038f));
+
+                return new IntimateSignals(
+                    Triggered: true,
+                    Instant: isInstantKiss,
+                    Reason: twoPersonFullyNude ? "Explicit 2-Person Nude Scene (CLIP)" : "Intimate Scene / Kissing (CLIP)",
+                    Confidence: clipKissProb,
+                    IsKissOrBedCue: true,
+                    IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
+            }
         }
 
-        // 4. Kissing / bed pose must have real NSFW, semi-nude, or intimate audio support;
-        // never let noisy low SwiftFormer scores override a fresh safe CLIP score (prevents post-skip loops)
+        // 4. Kissing / bed pose must have real NSFW, semi-nude, or intimate audio support
         bool hasFreshClipScore = hasFreshVisual && (clipKissProb > 0f || clipMargin != 0f);
         bool clipClearlySafe = hasFreshClipScore && (clipKissProb < 0.74f || clipMargin < 0.023f);
-        bool poseTriggered = clipClearlySafe
-            ? (nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.42f))
-            : (nsfwProb >= 0.36f || (nsfwProb >= 0.24f && (hasSemiNude || audioScore >= 0.35f)));
+        bool poseTriggered = isSocialReel
+            ? (hasFreshClipScore && clipKissProb >= 0.78f && clipMargin >= 0.030f &&
+               (nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.78f)))
+            : clipClearlySafe
+                ? (nsfwProb >= 0.65f || (hasSemiNude && nsfwProb >= 0.42f))
+                : (nsfwProb >= 0.36f || (nsfwProb >= 0.24f && (hasSemiNude || audioScore >= 0.35f)));
 
         if (kissOrBedCue && poseTriggered)
         {
             return new IntimateSignals(
                 Triggered: true,
-                Instant: nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f),
+                Instant: !isSocialReel && (twoPersonFullyNude || nsfwProb >= 0.65f || (hasSemiNude && audioScore >= 0.35f)),
                 Reason: "Intimate Kissing / Bed Scene",
                 Confidence: Math.Max(nsfwProb, 0.58f),
-                IsKissOrBedCue: true);
+                IsKissOrBedCue: true,
+                IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
         }
 
         // 5. Visual-first policy: audio triggers only when visual frame is unclear or borderline
@@ -278,10 +385,11 @@ public static partial class IntimateSceneRules
         {
             return new IntimateSignals(
                 Triggered: true,
-                Instant: continuingIntimateScene,
+                Instant: continuingIntimateScene || twoPersonFullyNude,
                 Reason: $"Intimate Audio ({audioLabel})",
                 Confidence: Math.Max(audioScore, nsfwProb),
-                IsKissOrBedCue: kissOrBedCue);
+                IsKissOrBedCue: kissOrBedCue,
+                IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
         }
 
         return new IntimateSignals(
@@ -289,7 +397,8 @@ public static partial class IntimateSceneRules
             Instant: false,
             Reason: "",
             Confidence: Math.Max(nsfwProb, audioScore),
-            IsKissOrBedCue: kissOrBedCue);
+            IsKissOrBedCue: kissOrBedCue,
+            IsTwoPersonFullyNudeIntimate: twoPersonFullyNude);
     }
 }
 
@@ -480,6 +589,14 @@ public static class IntimateExitRules
             MediaAppContext.MovieSeriesPlayer => ExitActionType.SkipSceneForward,
             _ => ExitActionType.PauseAndBack
         };
+    }
+
+    public static int ChooseSkipSeconds(
+        int consecutiveSkipsBeforeAction,
+        bool isTwoPersonFullyNudeIntimate)
+    {
+        if (isTwoPersonFullyNudeIntimate) return 30;
+        return consecutiveSkipsBeforeAction >= 2 ? 20 : 10;
     }
 
     public static bool IsSocialFeedBrowse(string processName, string windowTitle, string? urlText, bool isFullscreenWindow)

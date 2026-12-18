@@ -210,7 +210,7 @@ public sealed class ScreenScannerService : IDisposable
         }
 
         bool postSkipWindow = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
-            now - _exitController.LastActionMs <= 5500;
+            now - _exitController.LastActionMs <= 7500;
         int requiredAudioHits = postSkipWindow ? 2 : 3;
 
         if (result.Score >= 0.55f && !string.IsNullOrWhiteSpace(result.TopLabel))
@@ -337,7 +337,7 @@ public sealed class ScreenScannerService : IDisposable
 
                 long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 bool verifyingPostSkip = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
-                    nowMs - _exitController.LastActionMs <= 5500;
+                    nowMs - _exitController.LastActionMs <= 7500;
                 int delayMs = verifyingPostSkip
                     ? 140
                     : _hasTimestampMatchActive
@@ -503,7 +503,7 @@ public sealed class ScreenScannerService : IDisposable
         }
 
         bool verifyingPostSkip = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
-            now - _exitController.LastActionMs <= 5500;
+            now - _exitController.LastActionMs <= 7500;
         int tileCadence = Environment.ProcessorCount <= 4 ? 5 : 3;
         bool runTiles = !verifyingPostSkip && (isSceneCut || (_changedFrameCounter++ % tileCadence == 0));
         bool recentAudioActive = (now - _lastAudioScoredMs < 2000) && _lastAudioResult.Score >= 0.25f;
@@ -557,7 +557,7 @@ public sealed class ScreenScannerService : IDisposable
                             {
                                 DiagLog.Write($"MobileCLIP prob={score.IntimateProb:F3} margin={score.Margin:F4} pos={score.MaxPosSim:F3} neg={score.MaxNegSim:F3} bias={clipBias:F2} proc={fgProc}");
                             }
-                            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, capW, capH, sceneSafetyFromPass: null);
+                            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, activeContext == MediaAppContext.ReelsShort, capW, capH, sceneSafetyFromPass: null);
                         }
                     }
                     catch (Exception ex)
@@ -660,7 +660,7 @@ public sealed class ScreenScannerService : IDisposable
 
         if (cfg.IntimateGuardEnabled && !IsSelfOrIgnoredProcess(fgProc) && !_exitController.IsActionInProgress)
         {
-            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, bmp.Width, bmp.Height, sceneSafety);
+            EvaluateAndTrigger(cfg, fgProc, isStatic, isActiveVideoPlayback, isSocialFeedBrowse, activeContext == MediaAppContext.ReelsShort, bmp.Width, bmp.Height, sceneSafety);
         }
 
         PublishHealth(_activeBlurBoxes.Count);
@@ -672,6 +672,7 @@ public sealed class ScreenScannerService : IDisposable
         bool isStatic,
         bool isActiveVideoPlayback,
         bool isSocialFeedBrowse,
+        bool isSocialReel,
         int screenW,
         int screenH,
         SceneSafetyScores? sceneSafetyFromPass)
@@ -694,7 +695,7 @@ public sealed class ScreenScannerService : IDisposable
             bool hasFreshVisual = evalSafety != null || freshClip != null;
             bool continuingIntimateScene = isActiveVideoPlayback &&
                 _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
-                (evalNow - _exitController.LastActionMs <= 5500);
+                (evalNow - _exitController.LastActionMs <= 7500);
 
             var rawSignals = IntimateSceneRules.Evaluate(
                 detections: _lastDetections,
@@ -709,7 +710,10 @@ public sealed class ScreenScannerService : IDisposable
                 clipMargin: freshClip?.Margin ?? 0f,
                 allowDarkClipFallback: isActiveVideoPlayback,
                 continuingIntimateScene: continuingIntimateScene,
-                hasFreshVisualOverride: hasFreshVisual);
+                hasFreshVisualOverride: hasFreshVisual,
+                isSocialReel: isSocialReel,
+                clipNakedCoupleSim: freshClip?.NakedCoupleSim ?? 0f,
+                clipNakedCoupleMargin: freshClip?.NakedCoupleMargin ?? -1f);
 
             var signals = isSocialFeedBrowse && rawSignals.Triggered &&
                 !rawSignals.Reason.Contains("Explicit", StringComparison.OrdinalIgnoreCase)
@@ -746,7 +750,7 @@ public sealed class ScreenScannerService : IDisposable
                     _cleanFramesSinceSkip++;
                 }
                 if ((_cleanFramesSinceSkip >= 2 && evalNow - _exitController.LastActionMs >= 1800) ||
-                    evalNow - _exitController.LastActionMs >= 6000)
+                    evalNow - _exitController.LastActionMs >= 8000)
                 {
                     _exitController.ResetVideoSkipStreak();
                     _cleanFramesSinceSkip = 0;

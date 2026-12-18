@@ -95,7 +95,8 @@ public sealed class OnnxModelSmokeTests
         });
         staThread.SetApartmentState(ApartmentState.STA);
         staThread.Start();
-        staThread.Join(5000);
+        bool joined = staThread.Join(15_000);
+        Assert.True(joined, "Expected overlay smoke STA thread to finish within 15s");
 
         Assert.Null(uiError);
         Assert.True(overlayActive, "Expected WDA_EXCLUDEFROMCAPTURE to succeed on Windows 10/11");

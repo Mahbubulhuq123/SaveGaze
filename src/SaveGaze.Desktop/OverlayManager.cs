@@ -138,7 +138,7 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
-    public void SyncLockout(long lockoutUntilMs, string storedPasswordHash, Action onUnlockedEarly, Action onExpired)
+    public void SyncLockout(long lockoutUntilMs, AppConfig config, Action onUnlockedEarly, Action onExpired)
     {
         OnUi(() =>
         {
@@ -147,7 +147,7 @@ public sealed class OverlayManager : IDisposable
             {
                 if (_lockoutForm == null || _lockoutForm.IsDisposed)
                 {
-                    _lockoutForm = new LockoutOverlayForm(lockoutUntilMs, storedPasswordHash, onUnlockedEarly, onExpired);
+                    _lockoutForm = new LockoutOverlayForm(lockoutUntilMs, config, onUnlockedEarly, onExpired);
                     _lockoutForm.Show();
                 }
                 else

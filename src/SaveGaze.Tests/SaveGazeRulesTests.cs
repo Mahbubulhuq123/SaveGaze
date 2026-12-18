@@ -172,6 +172,8 @@ public sealed class SaveGazeRulesTests
         Assert.False(fresh.BlockSocialDistractions);
         Assert.False(fresh.TamperGuardEnabled);
         Assert.False(fresh.BlockHostsFile);
+        Assert.False(fresh.SevereNudityBlockerEnabled);
+        Assert.Equal(UnlockMethod.PasswordAndSentence, fresh.UnlockMethod);
         Assert.True(fresh.AutoCheckUpdates);
 
         Assert.False(ContentGuardRules.RequiresProtectionChallenge(uninstallProtectionEnabled: false));
@@ -332,5 +334,257 @@ public sealed class SaveGazeRulesTests
             Environment.SetEnvironmentVariable("SAVEGAZE_DATA_DIR", prevDir);
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    private sealed class RgbArraySampler(int width, int height, Func<int, int, (byte R, byte G, byte B)> pixelFn) : ISkinImageSampler
+    {
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+        public (byte R, byte G, byte B) GetRgb(int x, int y) => pixelFn(x, y);
+    }
+
+    [Fact]
+    public void SkinAnalyzerV5DeepSkinContainerBottomLegTracingAndSyntheticRejectionWork()
+    {
+        // Deep melanin / dim indoor skin accepted; red onion & neutral gray rejected
+        Assert.True(SkinAnalyzer.IsHumanSkinPixel(54, 38, 28));
+        Assert.False(SkinAnalyzer.IsHumanSkinPixel(160, 40, 45)); // red onion
+        Assert.False(SkinAnalyzer.IsHumanSkinPixel(80, 80, 80));  // neutral gray
+
+        // FindMediaContainerBottom requires 3 consecutive uniform UI rows (ignores 1-2 stray rows)
+        var uiImg = new RgbArraySampler(200, 300, (x, y) =>
+            y is >= 140 and < 146 ? (byte.MinValue, byte.MinValue, byte.MinValue) // only 2 step-3 rows
+            : y >= 200 ? ((byte)32, (byte)32, (byte)34) // sustained dark UI footer
+            : ((byte)((x * 7 + y * 3) % 180 + 40), (byte)110, (byte)95));
+        float bottom = uiImg.FindMediaContainerBottom(100f, new BoundingBox(50, 20, 150, 100));
+        Assert.InRange(bottom, 198f, 206f);
+
+        // FindExposedLegExtent traces diagonally extending bare leg skin and stops after 2 miss bands
+        var legImg = new RgbArraySampler(300, 400, (x, y) =>
+        {
+            if (y is >= 100 and < 220 && x is >= 110 and < 210)
+            {
+                return (195, 145, 120); // warm skin extending right of torso
+            }
+            return (30, 35, 42);
+        });
+        var leg = legImg.FindExposedLegExtent(new BoundingBox(80, 20, 170, 100), 380f);
+        Assert.NotNull(leg);
+        Assert.True(leg!.Value.Bottom >= 210f);
+        Assert.True(leg.Value.Right >= 195f);
+
+        // Synthetic / CGI rejection: flat 2D cartoon and noiseless 3D CGI rejected; textured photo kept
+        Assert.True(SyntheticImageRules.IsLikelySynthetic(0.80f, 18, 0.20f, 0.10f));
+        Assert.True(SyntheticImageRules.IsLikelySynthetic(0.30f, 90, 0.85f, 0.80f));
+        Assert.False(SyntheticImageRules.IsLikelySynthetic(0.35f, 110, 0.34f, 0.02f));
+
+        var flatCartoon = new RgbArraySampler(200, 200, (x, y) =>
+            x is >= 60 and < 140 && y is >= 60 and < 140 ? ((byte)210, (byte)160, (byte)130) : ((byte)240, (byte)240, (byte)245));
+        Assert.True(flatCartoon.IsLikelySyntheticOrAnimation(new BoundingBox(60, 60, 140, 140)));
+
+        var texturedPhoto = new RgbArraySampler(200, 200, (x, y) =>
+            ((byte)((x * 37 + y * 17) % 200 + 30), (byte)((x * 13 + y * 29) % 180 + 30), (byte)((x * 53 + y * 11) % 160 + 30)));
+        Assert.False(texturedPhoto.IsLikelySyntheticOrAnimation(new BoundingBox(60, 60, 140, 140)));
+
+        // Strong explicit + face bypasses synthetic rejection in NudeNetFilterEngine
+        var synthFace = new Detection(NudeLabel.FaceFemale, 0.82f, new BoundingBox(75, 40, 125, 85));
+        var synthBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.72f, new BoundingBox(70, 95, 130, 135));
+        var bypassRes = NudeNetFilterEngine.FilterDetectionsPure([synthFace, synthBreast], [], GenderFilter.FemaleOnly, false, flatCartoon);
+        Assert.True(bypassRes.HasNsfwContent);
+
+        var mildCovered = new Detection(NudeLabel.FemaleBreastCovered, 0.62f, new BoundingBox(70, 95, 130, 135));
+        var synthRejected = NudeNetFilterEngine.FilterDetectionsPure([synthFace, mildCovered], [], GenderFilter.FemaleOnly, false, flatCartoon);
+        Assert.False(synthRejected.HasNsfwContent);
+    }
+
+    [Fact]
+    public void PordaCroppedTileNmsAndNudeNetV5RulesBehaveAccurately()
+    {
+        // Cropped tile box loses NMS to full-frame box due to 0.75x sort weight
+        var croppedMale = new PersonGenderBox(PersonGender.Male, 0.72f, new BoundingBox(100, 100, 300, 500), FromCroppedTile: true);
+        var fullFemale = new PersonGenderBox(PersonGender.Female, 0.62f, new BoundingBox(105, 105, 295, 495), FromCroppedTile: false);
+        var nms = GenderPersonDecoder.ApplyNms([croppedMale, fullFemale]);
+        Assert.Single(nms);
+        Assert.Equal(PersonGender.Female, nms[0].Gender);
+
+        // GenderFilter.None returns empty immediately
+        var fFace = new Detection(NudeLabel.FaceFemale, 0.90f, new BoundingBox(150, 50, 230, 130));
+        var fBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.85f, new BoundingBox(140, 180, 240, 260));
+        var noneRes = NudeNetFilterEngine.FilterDetectionsPure([fFace, fBreast], [], GenderFilter.None, blurFaces: true);
+        Assert.False(noneRes.HasNsfwContent);
+        Assert.Empty(noneRes.MergedBlurBoxes);
+
+        // Cross-class face NMS suppresses overlapping lower-confidence phantom face
+        var faces = NudeNetFilterEngine.SuppressOverlappingOppositeFaces([
+            new Detection(NudeLabel.FaceFemale, 0.85f, new BoundingBox(100, 100, 200, 200)),
+            new Detection(NudeLabel.FaceMale, 0.40f, new BoundingBox(102, 102, 198, 198))
+        ]);
+        Assert.Single(faces);
+        Assert.Equal(NudeLabel.FaceFemale, faces[0].Label);
+
+        // Head-cropped pBox still attaches torso below face
+        var headOnlyPBox = new PersonGenderBox(PersonGender.Female, 0.80f, new BoundingBox(130, 40, 250, 160));
+        var bellyBelow = new Detection(NudeLabel.BellyExposed, 0.65f, new BoundingBox(150, 260, 230, 340));
+        var headCropRes = NudeNetFilterEngine.FilterDetectionsPure([fFace, bellyBelow], [headOnlyPBox], GenderFilter.FemaleOnly);
+        Assert.True(headCropRes.HasNsfwContent);
+        Assert.Single(headCropRes.MergedBlurBoxes);
+
+        // Strong female swimwear overrides noisy male person box
+        var noisyMalePBox = new PersonGenderBox(PersonGender.Male, 0.52f, new BoundingBox(100, 40, 300, 600));
+        var cov1 = new Detection(NudeLabel.FemaleBreastCovered, 0.65f, new BoundingBox(140, 180, 195, 240));
+        var cov2 = new Detection(NudeLabel.FemaleBreastCovered, 0.62f, new BoundingBox(200, 180, 255, 240));
+        var swimRes = NudeNetFilterEngine.FilterDetectionsPure([fFace, cov1, cov2], [noisyMalePBox], GenderFilter.FemaleOnly);
+        Assert.True(swimRes.HasNsfwContent);
+
+        // Isolated armpit < 0.72 and isolated feet never trigger blur
+        var lowArmpit = new Detection(NudeLabel.ArmpitsExposed, 0.55f, new BoundingBox(140, 170, 190, 220));
+        Assert.False(NudeNetFilterEngine.FilterDetectionsPure([fFace, lowArmpit], [], GenderFilter.FemaleOnly).HasNsfwContent);
+        var feetOnly = new Detection(NudeLabel.FeetExposed, 0.80f, new BoundingBox(140, 500, 240, 560));
+        Assert.False(NudeNetFilterEngine.FilterDetectionsPure([fFace, feetOnly], [], GenderFilter.FemaleOnly).HasNsfwContent);
+    }
+
+    [Fact]
+    public void ProgressiveIntimateSkipAndTwoPersonNudeRulesWork()
+    {
+        // 6 positive prompts (indices 3 & 5 = explicit naked couple) + 1 negative
+        var emb = new float[] { 0f, 1f, 0f, 0f };
+        var prompts = new[]
+        {
+            new[] { 1f, 0f, 0f, 0f },
+            new[] { 1f, 0f, 0f, 0f },
+            new[] { 1f, 0f, 0f, 0f },
+            new[] { 0f, 0.95f, 0f, 0f }, // index 3: naked couple
+            new[] { 1f, 0f, 0f, 0f },
+            new[] { 0f, 0.80f, 0f, 0f }, // index 5: naked lovers
+            new[] { 0f, 0.20f, 0.98f, 0f } // negative
+        };
+        var score = MobileClipIntimateRules.Score(emb, prompts, positiveCount: 6);
+        Assert.True(score.NakedCoupleSim > 0.90f);
+        Assert.True(score.NakedCoupleMargin > 0.70f);
+
+        // Progressive skip escalation: 10s -> 10s -> 20s; 2-person fully nude -> 30s immediately
+        Assert.Equal(10, IntimateExitRules.ChooseSkipSeconds(0, false));
+        Assert.Equal(10, IntimateExitRules.ChooseSkipSeconds(1, false));
+        Assert.Equal(20, IntimateExitRules.ChooseSkipSeconds(2, false));
+        Assert.Equal(30, IntimateExitRules.ChooseSkipSeconds(0, true));
+
+        // Mixed-gender explicit triggers IsTwoPersonFullyNudeIntimate
+        var maleChest = new Detection(NudeLabel.MaleBreastExposed, 0.65f, new BoundingBox(100, 200, 250, 350));
+        var femBreast = new Detection(NudeLabel.FemaleBreastExposed, 0.72f, new BoundingBox(260, 210, 410, 360));
+        var sig = IntimateSceneRules.Evaluate(
+            [maleChest, femBreast], [], new SceneSafetyScores(0f, 0.60f, 0.40f), 0f, null, 1920, 1080);
+        Assert.True(sig.Triggered);
+        Assert.True(sig.IsTwoPersonFullyNudeIntimate);
+        Assert.True(sig.Instant);
+
+        // Single-person explicit without 2-person cues does NOT mark two-person fully nude
+        var singleSig = IntimateSceneRules.Evaluate(
+            [femBreast], [], new SceneSafetyScores(0f, 0.50f, 0.50f), 0f, null, 1920, 1080);
+        Assert.True(singleSig.Triggered);
+        Assert.False(singleSig.IsTwoPersonFullyNudeIntimate);
+    }
+
+    [Fact]
+    public void SevereNudityDominantVoteAndTitleMatchingWork()
+    {
+        Assert.Equal(52, SevereNudityRules.DefaultSevereNudityTitles.Count);
+
+        const string severeJson = """
+        {"parentsGuide":[{"category":"SEXUAL_CONTENT","severityBreakdowns":[
+          {"severityLevel":"none","voteCount":12},
+          {"severityLevel":"moderate","voteCount":45},
+          {"severityLevel":"severe","voteCount":310}
+        ]}]}
+        """;
+        Assert.Equal(NuditySeverity.Severe, SevereNudityRules.ParseParentsGuideNuditySeverity(severeJson));
+        Assert.True(NuditySeverity.Severe.IsBlocked());
+
+        const string noneDominantJson = """
+        {"parentsGuide":[{"category":"SEXUAL_CONTENT","severityBreakdowns":[
+          {"severityLevel":"none","voteCount":120},
+          {"severityLevel":"severe","voteCount":80}
+        ]}]}
+        """;
+        Assert.Equal(NuditySeverity.None, SevereNudityRules.ParseParentsGuideNuditySeverity(noneDominantJson));
+
+        const string moderateJson = """
+        {"parentsGuide":[{"category":"NUDITY","severityBreakdowns":[
+          {"severityLevel":"none","voteCount":5},
+          {"severityLevel":"moderate","voteCount":90}
+        ]}]}
+        """;
+        Assert.Equal(NuditySeverity.Moderate, SevereNudityRules.ParseParentsGuideNuditySeverity(moderateJson));
+        Assert.False(NuditySeverity.Moderate.IsBlocked());
+
+        const string searchJson = """
+        {"titles":[
+          {"id":"tt0000001","primaryTitle":"Euphoria","startYear":2017,"rating":{"voteCount":1200}},
+          {"id":"tt8772296","primaryTitle":"Euphoria","startYear":2019,"rating":{"voteCount":250000}}
+        ]}
+        """;
+        var cands = SevereNudityRules.ParseTiffaraSearchCandidates(searchJson);
+        Assert.Equal("tt8772296", SevereNudityRules.MatchBestTiffaraCandidate("Euphoria", null, cands)?.Id);
+        Assert.Equal("tt0000001", SevereNudityRules.MatchBestTiffaraCandidate("Euphoria", 2017, cands)?.Id);
+
+        var active = SevereNudityRules.BuildActiveSevereTitles([]);
+        // Multi-word matches anywhere; single-word matches only in media context; IMDb ID matches anywhere
+        Assert.NotNull(SevereNudityRules.MatchesBlockedSevereTitle("Watch Game of Thrones online", active, isMediaContext: false));
+        Assert.Null(SevereNudityRules.MatchesBlockedSevereTitle("Reading about euphoria in psychology", active, isMediaContext: false));
+        Assert.NotNull(SevereNudityRules.MatchesBlockedSevereTitle("Euphoria S01E01 - VLC", active, isMediaContext: true));
+        Assert.NotNull(SevereNudityRules.MatchesBlockedSevereTitle("https://www.imdb.com/title/tt0944947/", active, isMediaContext: false));
+    }
+
+    [Fact]
+    public void OtpRulesRelayPayloadAndWindowsDpapiRoundTripWork()
+    {
+        string code = OtpRules.GenerateOtpCode();
+        Assert.Equal(6, code.Length);
+        Assert.True(code.All(char.IsDigit));
+
+        long t0 = 1_700_000_000_000L;
+        var session = OtpRules.CreateSession(code, t0);
+        Assert.False(OtpRules.CanResend(session, t0 + 10_000));
+        Assert.Equal(20, OtpRules.ResendCooldownRemainingSec(session, t0 + 10_000));
+        Assert.True(OtpRules.CanResend(session, t0 + 30_000));
+
+        // 4 bad tries -> Invalid; 5th bad try -> TooManyAttempts
+        var cur = session;
+        for (int i = 0; i < 4; i++)
+        {
+            var (r, next) = OtpRules.Verify("000000", cur, t0 + 5_000);
+            Assert.Equal(OtpVerifyResult.Invalid, r);
+            cur = next!;
+        }
+        var (lockedRes, _) = OtpRules.Verify("000000", cur, t0 + 5_000);
+        Assert.Equal(OtpVerifyResult.TooManyAttempts, lockedRes);
+
+        // Fresh session: valid within 5 min, expired after 5 min
+        var s2 = OtpRules.CreateSession("123456", t0);
+        Assert.Equal(OtpVerifyResult.Valid, OtpRules.Verify("123456", s2, t0 + 60_000).Result);
+        Assert.Equal(OtpVerifyResult.Expired, OtpRules.Verify("123456", s2, t0 + OtpRules.OtpTtlMs + 1).Result);
+
+        // Verified email change & removal always require current-email OTP
+        var verifiedEmail = new EmailOtpConfig("user@example.com", Verified: true);
+        Assert.True(OtpRules.RequiresCurrentEmailVerification(verifiedEmail, "other@example.com"));
+        Assert.True(OtpRules.RequiresCurrentEmailVerification(verifiedEmail, ""));
+        Assert.False(OtpRules.RequiresCurrentEmailVerification(verifiedEmail, "USER@example.com"));
+
+        // Telegram config & relay JSON contract
+        var validTg = new TelegramOtpConfig("123456789", "payloadpart12345678.signaturepart123456", "Alice", "alice");
+        Assert.True(validTg.IsValid);
+        Assert.False(new TelegramOtpConfig("abc", validTg.PartnerToken).IsValid);
+
+        string json = OtpRules.BuildRelayOtpSendJson("telegram", "approval_otp", "uninstall", "654321", "123456789", validTg.PartnerToken);
+        Assert.Contains("\"provider\":\"telegram\"", json);
+        Assert.Contains("\"kind\":\"approval_otp\"", json);
+        Assert.Contains("\"target\":\"123456789\"", json);
+        Assert.Contains("\"partnerToken\":", json);
+
+        // Windows DPAPI round-trip
+        string enc = DpapiCrypto.Encrypt(validTg.PartnerToken);
+        Assert.StartsWith("dpapi1:", enc);
+        Assert.NotEqual(validTg.PartnerToken, enc);
+        Assert.Equal(validTg.PartnerToken, DpapiCrypto.Decrypt(enc));
+        Assert.Equal("", DpapiCrypto.Decrypt("dpapi1:not_valid_base64!!!"));
     }
 }

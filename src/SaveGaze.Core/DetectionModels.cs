@@ -55,6 +55,7 @@ public enum PersonGender
 
 public enum GenderFilter
 {
+    None,
     MaleOnly,
     FemaleOnly,
     Both
@@ -119,11 +120,14 @@ public readonly record struct BoundingBox(float X1, float Y1, float X2, float Y2
         new(X1 * scaleX, Y1 * scaleY, X2 * scaleX, Y2 * scaleY);
 }
 
+public readonly record struct LegExtent(float Left, float Right, float Bottom);
+
 public sealed record PersonGenderBox(
     PersonGender Gender,
     float Confidence,
     BoundingBox Box,
-    float OppositeConfidence = 0f
+    float OppositeConfidence = 0f,
+    bool FromCroppedTile = false
 );
 
 public sealed record Detection(
@@ -147,7 +151,9 @@ public sealed record ClipIntimateScore(
     float IntimateProb,
     float Margin,
     float MaxPosSim,
-    float MaxNegSim
+    float MaxNegSim,
+    float NakedCoupleSim = 0f,
+    float NakedCoupleMargin = -1f
 );
 
 public sealed record IntimateSignals(
@@ -155,7 +161,8 @@ public sealed record IntimateSignals(
     bool Instant,
     string Reason,
     float Confidence,
-    bool IsKissOrBedCue
+    bool IsKissOrBedCue,
+    bool IsTwoPersonFullyNudeIntimate = false
 );
 
 public sealed record AudioIntimateResult(
