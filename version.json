@@ -1,8 +1,8 @@
 {
-  "versionCode": 50700,
-  "versionName": "5.7",
-  "publishedAt": "2026-12-18T08:41:35Z",
-  "releaseNotes": "• Fix: Prevented female blur boxes from bleeding onto neighboring or middle men in group photos and stopped boxes from merging across opposite-gender people.\n• Fix: Replaced permanent display-capture fallback on SurfaceView apps (like Facebook) with a short 3.5s cooldown to eliminate blur box blinking.\n• Fix: Improved scene-cut detection on letterboxed photo galleries so swiping to the next photo clears previous blur boxes immediately.\n• Fix: Added targeted zoom-crop scanning for small collage/grid portraits so small semi-nude subjects are not missed.\n• Fix: Hardened 3D animation backdrop filter to ignore dark app UI chrome.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.7/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110440086
+  "versionCode": 50800,
+  "versionName": "5.8",
+  "publishedAt": "2026-12-18T11:08:19Z",
+  "releaseNotes": "• Fix: Prevented female blur boxes from bleeding onto neighboring or middle men in group photos (including edge-cropped male tiles and golden text below waist-up portraits) and stopped boxes from merging across opposite-gender people.\n• Fix: Replaced permanent display-capture fallback on SurfaceView apps (like Facebook) with a short 3.5s cooldown to eliminate blur box blinking.\n• Fix: Improved scene-cut detection and immediate settled tile scanning on letterboxed photo galleries so swiping to the next photo clears previous blur boxes right away.\n• Fix: Added targeted zoom-crop scanning for small collage/grid portraits and capped portrait box bottom reach so small semi-nude subjects are covered cleanly inside their frame.\n• Fix: Hardened 3D animation backdrop filter to ignore dark app UI chrome.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.8/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110440238
 }
