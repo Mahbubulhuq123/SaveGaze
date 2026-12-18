@@ -1209,4 +1209,45 @@ class IntimateGuardRulesTest {
             )
         )
     }
+
+    @Test
+    fun letterboxedGallerySwipeTriggersSceneCutAndDropsStaleBoxesImmediately() {
+        // Simulate Facebook photo viewer: 45% dark letterbox/footer (identical across photos), 55% center photo changes
+        val img3Sig = IntArray(196) { idx ->
+            if (idx < 44 || idx >= 152) 0x0A0A0A else 0xC05030
+        }
+        val img4Sig = IntArray(196) { idx ->
+            if (idx < 44 || idx >= 152) 0x0A0A0A else 0x3080D0
+        }
+        val swipeChange = BlurTrackerRules.analyzeScreenChange(img3Sig, img4Sig)
+        assertFalse("Swiping gallery photo must not be static", swipeChange.isStatic)
+        assertTrue("Swiping letterboxed gallery photo must trigger scene cut", swipeChange.isSceneCut)
+
+        // Same letterboxed photo stays static
+        val samePhoto = BlurTrackerRules.analyzeScreenChange(img3Sig, img3Sig.copyOf())
+        assertTrue(samePhoto.isStatic)
+        assertFalse(samePhoto.isSceneCut)
+
+        // Old Image 3 blur box must vanish immediately on Image 4 even when Image 4 has matchingPersons or a different box
+        val tracked = mutableListOf(
+            BlurTrackerRules.TrackedBox(BoundingBox(150f, 950f, 440f, 1650f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L)
+        )
+        val img4WomanBox = BoundingBox(590f, 1331f, 836f, 1666f)
+        val afterSwipeWithNewPerson = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = listOf(img4WomanBox),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_400L,
+            isStaticScreen = false,
+            isSceneCut = true,
+            didScroll = false,
+            isCleanWindowCapture = true,
+            matchingPersons = listOf(BoundingBox(267f, 1325f, 496f, 1659f), img4WomanBox)
+        )
+        assertEquals("Old Image 3 box must be dropped and only new Image 4 box kept", 1, afterSwipeWithNewPerson.size)
+        assertTrue("Remaining box must be Image 4's box on right side", afterSwipeWithNewPerson[0].centerX > 650f)
+    }
 }

@@ -94,7 +94,8 @@ class NudeNetDetector(
                 if (bestPerson.gender == PersonGender.MALE) {
                     val contradictedByFemale =
                         (hasBareFemaleBreast && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.48f)) ||
-                            (hasFemaleFace && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.45f || bestPerson.fromCroppedTile)) ||
+                            (hasFemaleFace && !hasMaleFace && (isCloseTie || bestPerson.fromCroppedTile ||
+                                (bestPerson.confidence < 0.45f && (bestPerson.oppositeConfidence >= 0.08f || hasBareFemaleBreast || hasStrongFemaleSwimwear || maxBreastCov >= 0.40f)))) ||
                             (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace)) ||
                             (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.70f || bestPerson.fromCroppedTile))
                     if (!contradictedByFemale) {
@@ -745,7 +746,12 @@ class NudeNetDetector(
                         val faceW = face.box.width
                         val faceH = face.box.height
                         val personCenterX = if (pBox != null) pBox.centerX else (face.box.centerX + (partMinX + partMaxX) / 2f) / 2f
-                        val halfW = maxOf(faceW * 1.50f, (pBox?.width ?: clusterBounds.width) * 0.54f, (partMaxX - partMinX) * 0.62f)
+                        val hasFullPersonWidth = pBox != null && (pBox.height > pBox.width * 1.15f || pBox.width >= faceW * 1.35f)
+                        val halfW = if (hasFullPersonWidth) {
+                            maxOf(pBox!!.width * 0.52f, minOf(faceW * 1.50f, pBox.width * 0.60f), (partMaxX - partMinX) * 0.56f)
+                        } else {
+                            maxOf(faceW * 1.50f, (pBox?.width ?: clusterBounds.width) * 0.54f, (partMaxX - partMinX) * 0.62f)
+                        }
                         val left = minOf((personCenterX - halfW).coerceAtLeast(0f), partMinX - 10f).coerceAtLeast(0f)
                         val right = maxOf(personCenterX + halfW, partMaxX + 10f)
 
@@ -870,8 +876,14 @@ class NudeNetDetector(
                 emptyList()
             }
 
-            // Combine whole-body semi-nude boxes + always-on target face boxes
-            val allCandidateBlurBoxes = mergeAdjacentBoxes(bodyBoxes + faceBlurBoxes)
+            // Combine whole-body semi-nude boxes + always-on target face boxes without merging across opposite-gender people
+            val oppositeBounds = oppositeGenderClusters.map { BoundingBox(it.minX, it.minY, it.maxX, it.maxY) } +
+                when (genderFilter) {
+                    GenderFilter.FEMALE_ONLY -> updatedMaleFaces.map { it.box }
+                    GenderFilter.MALE_ONLY -> updatedFemaleFaces.map { it.box }
+                    else -> emptyList()
+                }
+            val allCandidateBlurBoxes = mergeAdjacentBoxes(bodyBoxes + faceBlurBoxes, oppositeBounds)
 
             return FilteredDetections(
                 toBlur = filteredParts,
@@ -894,18 +906,29 @@ class NudeNetDetector(
             if (oppositeClusters.isEmpty() && oppositeFaces.isEmpty()) return box
             var x1 = box.x1
             var x2 = box.x2
-            val oppCenters = oppositeClusters.filter { oc ->
-                oc.maxY >= box.y1 && oc.minY <= box.y2 && abs(oc.centerX - subjectCenterX) > 25f
-            }.map { it.centerX } + oppositeFaces.filter { of ->
-                of.box.y2 + of.box.height * 5f >= box.y1 && of.box.y1 <= box.y2 && abs(of.box.centerX - subjectCenterX) > 25f
-            }.map { it.box.centerX }
+            val oppBarriers = mutableListOf<Triple<Float, Float, Float>>()
+            for (oc in oppositeClusters) {
+                if (oc.maxY >= box.y1 && oc.minY <= box.y2 && abs(oc.centerX - subjectCenterX) > 25f) {
+                    val oppFace = oc.faces.minByOrNull { it.box.y1 }?.box
+                    val leftHardStop = minOf(oppFace?.x1?.minus(4f) ?: Float.MAX_VALUE, oc.centerX - maxOf(oc.width * 0.18f, 16f))
+                    val rightHardStop = maxOf(oppFace?.x2?.plus(4f) ?: 0f, oc.centerX + maxOf(oc.width * 0.18f, 16f))
+                    oppBarriers.add(Triple(oc.centerX, leftHardStop, rightHardStop))
+                }
+            }
+            for (of in oppositeFaces) {
+                if (of.box.y2 + of.box.height * 5f >= box.y1 && of.box.y1 <= box.y2 && abs(of.box.centerX - subjectCenterX) > 25f) {
+                    oppBarriers.add(Triple(of.box.centerX, of.box.x1 - 4f, of.box.x2 + 4f))
+                }
+            }
 
-            for (oppCx in oppCenters) {
+            for ((oppCx, leftHardStop, rightHardStop) in oppBarriers) {
                 val midpoint = (subjectCenterX + oppCx) / 2f
-                if (oppCx < subjectCenterX && midpoint < protectedMinX) {
-                    x1 = maxOf(x1, midpoint + 2f)
-                } else if (oppCx > subjectCenterX && midpoint > protectedMaxX) {
-                    x2 = minOf(x2, midpoint - 2f)
+                if (oppCx < subjectCenterX) {
+                    val clampLeft = minOf(midpoint + 2f, maxOf(protectedMinX, rightHardStop))
+                    x1 = maxOf(x1, clampLeft)
+                } else if (oppCx > subjectCenterX) {
+                    val clampRight = maxOf(midpoint - 2f, minOf(protectedMaxX, leftHardStop))
+                    x2 = minOf(x2, clampRight)
                 }
             }
             return BoundingBox(x1, box.y1, maxOf(x2, x1 + 8f), box.y2)
@@ -962,7 +985,10 @@ class NudeNetDetector(
             return kept
         }
 
-        fun mergeAdjacentBoxes(boxes: List<BoundingBox>): List<BoundingBox> {
+        fun mergeAdjacentBoxes(
+            boxes: List<BoundingBox>,
+            oppositeBounds: List<BoundingBox> = emptyList()
+        ): List<BoundingBox> {
             if (boxes.size <= 1) return boxes
             val remaining = boxes.toMutableList()
             val merged = mutableListOf<BoundingBox>()
@@ -981,14 +1007,27 @@ class NudeNetDetector(
                         val shouldMerge = (ox > -12f && oy > -16f) &&
                             (iou > 0.08f || (ox > minOf(curr.width, cand.width) * 0.35f && oy > -16f))
                         if (shouldMerge) {
-                            curr = BoundingBox(
+                            val mergedBox = BoundingBox(
                                 minOf(curr.x1, cand.x1),
                                 minOf(curr.y1, cand.y1),
                                 maxOf(curr.x2, cand.x2),
                                 maxOf(curr.y2, cand.y2)
                             )
-                            remaining.removeAt(i)
-                            changed = true
+                            val crossesOpposite = oppositeBounds.any { opp ->
+                                opp.y2 >= mergedBox.y1 && opp.y1 <= mergedBox.y2 && (
+                                    opp.centerX in minOf(curr.centerX, cand.centerX)..maxOf(curr.centerX, cand.centerX) ||
+                                        (opp.centerX in mergedBox.x1..mergedBox.x2 &&
+                                            opp.centerX !in curr.x1..curr.x2 &&
+                                            opp.centerX !in cand.x1..cand.x2)
+                                    )
+                            }
+                            if (crossesOpposite) {
+                                i++
+                            } else {
+                                curr = mergedBox
+                                remaining.removeAt(i)
+                                changed = true
+                            }
                         } else {
                             i++
                         }
@@ -1067,33 +1106,72 @@ class NudeNetDetector(
                 }
             }
 
-            val consolidated = nms(allDetections)
-            val allFaces = consolidated.filter { it.label.isFace }
+            consolidateAndSkinFilter(bitmap, allDetections)
+        }
+    }
 
-            consolidated.filter { det ->
-                if (det.label.isFace) {
-                    true
+    suspend fun detectInRegions(
+        bitmap: Bitmap,
+        regions: List<BoundingBox>,
+        existingDetections: List<Detection> = emptyList(),
+        minCoveredConfidence: Float = 0.48f
+    ): List<Detection> = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            if (isClosed || regions.isEmpty()) return@withContext existingDetections
+            val extraDetections = mutableListOf<Detection>()
+            for (region in regions) {
+                val left = region.x1.toInt().coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
+                val top = region.y1.toInt().coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+                val right = region.x2.toInt().coerceIn(left, bitmap.width)
+                val bottom = region.y2.toInt().coerceIn(top, bitmap.height)
+                val w = right - left
+                val h = bottom - top
+                if (w < 64 || h < 64) continue
+                try {
+                    val crop = Bitmap.createBitmap(bitmap, left, top, w, h)
+                    val hits = runInference(crop, left.toFloat(), top.toFloat())
+                    crop.recycle()
+                    for (det in hits) {
+                        if (det.label.isFace || det.label.isExposed || det.confidence >= minCoveredConfidence) {
+                            extraDetections.add(det)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Person crop skipped at ($left,$top,${w}x$h)", e)
+                }
+            }
+            if (extraDetections.isEmpty()) return@withContext existingDetections
+            consolidateAndSkinFilter(bitmap, existingDetections + extraDetections)
+        }
+    }
+
+    private fun consolidateAndSkinFilter(bitmap: Bitmap, rawDetections: List<Detection>): List<Detection> {
+        val consolidated = nms(rawDetections)
+        val allFaces = consolidated.filter { it.label.isFace }
+
+        return consolidated.filter { det ->
+            if (det.label.isFace) {
+                true
+            } else {
+                val hasNearFace = allFaces.any { f ->
+                    abs(f.box.centerX - det.box.centerX) < maxOf(f.box.width * 2.5f, det.box.width * 1.5f) &&
+                        det.box.y1 >= f.box.y1 - 10f && det.box.y1 <= f.box.y2 + f.box.height * 6.0f
+                }
+                if (det.label.isExposed) {
+                    bitmap.hasHumanSkin(
+                        det.box,
+                        minFraction = if (hasNearFace) 0.05f else 0.14f,
+                        hasNearFace = hasNearFace
+                    )
                 } else {
-                    val hasNearFace = allFaces.any { f ->
-                        abs(f.box.centerX - det.box.centerX) < maxOf(f.box.width * 2.5f, det.box.width * 1.5f) &&
-                            det.box.y1 >= f.box.y1 - 10f && det.box.y1 <= f.box.y2 + f.box.height * 6.0f
-                    }
-                    if (det.label.isExposed) {
-                        bitmap.hasHumanSkin(
-                            det.box,
-                            minFraction = if (hasNearFace) 0.05f else 0.14f,
-                            hasNearFace = hasNearFace
-                        )
-                    } else {
-                        // Also enforce skin check on COVERED boxes (via 15% padded context ring so dark swimwear with nearby thighs/belly passes while non-living objects fail)
-                        val contextRing = BoundingBox(
-                            (det.box.x1 - det.box.width * 0.15f).coerceAtLeast(0f),
-                            (det.box.y1 - det.box.height * 0.15f).coerceAtLeast(0f),
-                            det.box.x2 + det.box.width * 0.15f,
-                            det.box.y2 + det.box.height * 0.15f
-                        )
-                        bitmap.hasHumanSkin(contextRing, minFraction = 0.05f, hasNearFace = hasNearFace)
-                    }
+                    // Also enforce skin check on COVERED boxes (via 15% padded context ring so dark swimwear with nearby thighs/belly passes while non-living objects fail)
+                    val contextRing = BoundingBox(
+                        (det.box.x1 - det.box.width * 0.15f).coerceAtLeast(0f),
+                        (det.box.y1 - det.box.height * 0.15f).coerceAtLeast(0f),
+                        det.box.x2 + det.box.width * 0.15f,
+                        det.box.y2 + det.box.height * 0.15f
+                    )
+                    bitmap.hasHumanSkin(contextRing, minFraction = 0.05f, hasNearFace = hasNearFace)
                 }
             }
         }

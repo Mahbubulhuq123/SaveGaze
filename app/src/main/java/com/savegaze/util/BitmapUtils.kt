@@ -724,14 +724,22 @@ fun Bitmap.isLikelySyntheticOrAnimation(
         leftStart: Int,
         leftEnd: Int,
         rightStart: Int,
-        rightEnd: Int
+        rightEnd: Int,
+        requireBothSides: Boolean = false
     ): Triple<Float, Float, Int>? {
         val bins = HashMap<Int, Int>(32)
-        var samples = 0
+        var leftSamples = 0
+        var rightSamples = 0
         var zCount = 0
         var zTotal = 0
 
-        fun sampleStrip(stripStart: Int, stripEnd: Int) {
+        fun isDarkUiChrome(r: Int, g: Int, b: Int): Boolean {
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            return maxC <= 54 && (maxC - minC) <= 8
+        }
+
+        fun sampleStrip(stripStart: Int, stripEnd: Int, isLeft: Boolean) {
             val stripW = stripEnd - stripStart
             if (stripW < 8) return
             val stripStepX = maxOf(1, stripW / 14)
@@ -743,15 +751,15 @@ fun Bitmap.isLikelySyntheticOrAnimation(
                     val r = (p shr 16) and 0xFF
                     val g = (p shr 8) and 0xFF
                     val b = p and 0xFF
-                    if (maxOf(r, g, b) > 5) {
-                        samples++
+                    if (!isDarkUiChrome(r, g, b)) {
+                        if (isLeft) leftSamples++ else rightSamples++
                         val q = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
                         bins[q] = (bins[q] ?: 0) + 1
                         val p2 = this.getPixel(sx + 1, sy)
                         val r2 = (p2 shr 16) and 0xFF
                         val g2 = (p2 shr 8) and 0xFF
                         val b2 = p2 and 0xFF
-                        if (maxOf(r2, g2, b2) > 5) {
+                        if (!isDarkUiChrome(r2, g2, b2)) {
                             zTotal++
                             if (r == r2 && g == g2 && b == b2) {
                                 zCount++
@@ -764,9 +772,11 @@ fun Bitmap.isLikelySyntheticOrAnimation(
             }
         }
 
-        sampleStrip(leftStart, leftEnd)
-        sampleStrip(rightStart, rightEnd)
+        sampleStrip(leftStart, leftEnd, isLeft = true)
+        sampleStrip(rightStart, rightEnd, isLeft = false)
+        val samples = leftSamples + rightSamples
         if (samples < 24 || zTotal < 16) return null
+        if (requireBothSides && (leftSamples < 12 || rightSamples < 12)) return null
         val zRatio = zCount.toFloat() / zTotal.toFloat()
         val top2Ratio = bins.values.sortedDescending().take(2).sum().toFloat() / samples.toFloat()
         return Triple(zRatio, top2Ratio, bins.size)
@@ -779,7 +789,8 @@ fun Bitmap.isLikelySyntheticOrAnimation(
             leftStart = (ix1 - farReach).coerceAtLeast(0),
             leftEnd = (ix1 - armSkip).coerceAtLeast(0),
             rightStart = (ix2 + armSkip).coerceAtMost(bWidth),
-            rightEnd = (ix2 + farReach).coerceAtMost(bWidth)
+            rightEnd = (ix2 + farReach).coerceAtMost(bWidth),
+            requireBothSides = true
         )
     } else {
         null

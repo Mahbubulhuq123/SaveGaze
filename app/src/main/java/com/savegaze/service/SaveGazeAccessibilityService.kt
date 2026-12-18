@@ -111,19 +111,34 @@ object BlurTrackerRules {
         }
         var totalValid = 0
         var totalMatches = 0
+        var activeValid = 0
+        var activeMatches = 0
         for (i in sig1.indices) {
             val c1 = sig1[i]
             val c2 = sig2[i]
             if (c1 == -1 || c2 == -1) continue
+            val r1 = (c1 shr 16) and 0xFF
+            val g1 = (c1 shr 8) and 0xFF
+            val b1 = c1 and 0xFF
+            val r2 = (c2 shr 16) and 0xFF
+            val g2 = (c2 shr 8) and 0xFF
+            val b2 = c2 and 0xFF
+            val matched = abs(r1 - r2) + abs(g1 - g2) + abs(b1 - b2) < 18
             totalValid++
-            val diff = abs(((c1 shr 16) and 0xFF) - ((c2 shr 16) and 0xFF)) +
-                abs(((c1 shr 8) and 0xFF) - ((c2 shr 8) and 0xFF)) +
-                abs((c1 and 0xFF) - (c2 and 0xFF))
-            if (diff < 18) totalMatches++
+            if (matched) totalMatches++
+            // Exclude dark letterbox / gallery chrome pixels that are near-black in both frames
+            if (maxOf(r1, g1, b1) > 26 || maxOf(r2, g2, b2) > 26) {
+                activeValid++
+                if (matched) activeMatches++
+            }
         }
         if (totalValid < 8) return ScreenChangeResult(isStatic = true, isSceneCut = false)
-        val rate = totalMatches.toFloat() / totalValid.toFloat()
-        return ScreenChangeResult(isStatic = rate >= 0.92f, isSceneCut = rate < 0.22f)
+        val rate = if (activeValid >= 12) {
+            activeMatches.toFloat() / activeValid.toFloat()
+        } else {
+            totalMatches.toFloat() / totalValid.toFloat()
+        }
+        return ScreenChangeResult(isStatic = rate >= 0.92f, isSceneCut = rate < 0.28f)
     }
 
     fun updateTrackedBoxes(
@@ -179,7 +194,7 @@ object BlurTrackerRules {
             val holdMs = if (isCleanWindowCapture) {
                 when {
                     didScroll || isSceneCut -> 0L
-                    isStaticScreen -> 3000L
+                    isStaticScreen -> 700L
                     else -> 850L
                 }
             } else {
@@ -310,8 +325,12 @@ object BlurTrackerRules {
 
         if (isCleanWindowCapture) {
             when {
-                didScroll || isSceneCut -> trackedBoxes.removeAll { now - it.lastSeenMs > 0L }
-                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 3000L }
+                didScroll || isSceneCut -> {
+                    val kept = trackedBoxes.filterIndexed { idx, _ -> idx in matched }
+                    trackedBoxes.clear()
+                    trackedBoxes.addAll(kept)
+                }
+                isStaticScreen -> trackedBoxes.removeAll { now - it.lastSeenMs > 700L }
                 else -> trackedBoxes.removeAll { t ->
                     val sinceSeen = now - t.lastSeenMs
                     val sinceAnchor = now - t.lastAnchorMs
@@ -500,7 +519,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var screenDensity: Int = 480
     private var lastFrameTime = 0L
     private var lastNativeShotMs = 0L
-    private val windowShotFallbackPackages = mutableSetOf<String>()
+    private val windowShotFallbackUntilByPkg = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val windowShotFailStreakByPkg = mutableMapOf<String, Int>()
     @Volatile private var lastWindowClassName = ""
     private var currentSensitivity: Float = 0.25f
@@ -882,6 +901,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 val switchedApp = lastForegroundPackage != null
                 lastForegroundPackage = pkg
                 if (switchedApp) {
+                    windowShotFallbackUntilByPkg.remove(pkg)
                     trackedBoxes.clear()
                     activeBlurBoxes = emptyList()
                     lastScreenSignature = null
@@ -915,6 +935,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     event.scrollDeltaX == 0 && event.scrollDeltaY == 0 &&
                     event.fromIndex < 0 && event.toIndex < 0
                 if (!isProgressWidget && !hasZeroScrollDelta) {
+                    if (pkg.isNotBlank()) windowShotFallbackUntilByPkg.remove(pkg)
                     userJustScrolled = true
                     lastScrollTimestamp = now
                     settledTilePassDone = false
@@ -1586,7 +1607,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         // so AI tracking, gender classification, and MobileCLIP never suffer self-occlusion flicker.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             activePkg.isNotBlank() &&
-            activePkg !in windowShotFallbackPackages
+            (windowShotFallbackUntilByPkg[activePkg] ?: 0L) <= System.currentTimeMillis()
         ) {
             val targetWin = findActiveAppWindow()
             if (targetWin != null) {
@@ -1611,8 +1632,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                                     val fails = (windowShotFailStreakByPkg[activePkg] ?: 0) + 1
                                     if (fails >= 3) {
                                         windowShotFailStreakByPkg.remove(activePkg)
-                                        windowShotFallbackPackages.add(activePkg)
-                                        Log.w(TAG, "takeScreenshotOfWindow failed $fails times (code=$errorCode) for $activePkg; falling back to display capture")
+                                        windowShotFallbackUntilByPkg[activePkg] = System.currentTimeMillis() + 15_000L
+                                        Log.w(TAG, "takeScreenshotOfWindow failed $fails times (code=$errorCode) for $activePkg; using display capture for 15s")
                                     } else {
                                         windowShotFailStreakByPkg[activePkg] = fails
                                     }
@@ -1661,6 +1682,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             var bestId = -1
             var bestBounds: Rect? = null
             var bestPriority = -1
+            var bestLayer = Int.MIN_VALUE
             for (w in allWindows) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = try { w.root } catch (_: Exception) { null }
@@ -1672,10 +1694,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 w.getBoundsInScreen(bounds)
                 if (bounds.width() < 100 || bounds.height() < 100) continue
                 val priority = (if (w.isActive) 4 else 0) + (if (w.isFocused) 2 else 0)
-                if (priority > bestPriority || (priority == bestPriority &&
-                        (bestBounds == null || bounds.width().toLong() * bounds.height() > bestBounds.width().toLong() * bestBounds.height()))
-                ) {
+                val layer = w.layer
+                val area = bounds.width().toLong() * bounds.height()
+                val bestArea = bestBounds?.let { it.width().toLong() * it.height() } ?: -1L
+                val isBetter = priority > bestPriority ||
+                    (priority == bestPriority && layer > bestLayer) ||
+                    (priority == bestPriority && layer == bestLayer && area > bestArea)
+                if (isBetter) {
                     bestPriority = priority
+                    bestLayer = layer
                     bestId = w.id
                     bestBounds = bounds
                 }
@@ -1722,6 +1749,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         capturePkg: String
     ) {
         serviceScope.launch {
+            var handedOffToDisplay = false
             try {
                 val hwBuffer = screenshot.hardwareBuffer
                 val colorSpace = screenshot.colorSpace
@@ -1734,8 +1762,14 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         if (isCleanWindowCapture && hasTransparentCenterHole(softBitmap)) {
                             softBitmap.recycle()
                             if (capturePkg.isNotBlank()) {
-                                windowShotFallbackPackages.add(capturePkg)
-                                Log.w(TAG, "SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; falling back to display capture")
+                                windowShotFallbackUntilByPkg[capturePkg] = System.currentTimeMillis() + 3_500L
+                                Log.w(TAG, "SurfaceView hole detected in takeScreenshotOfWindow for $capturePkg; using display capture for 3.5s")
+                            }
+                            handedOffToDisplay = true
+                            try {
+                                mainExecutor.execute { performDisplayScreenshot() }
+                            } catch (_: Exception) {
+                                handedOffToDisplay = false
                             }
                             return@launch
                         }
@@ -1753,7 +1787,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing screenshot", e)
             } finally {
-                scanning.set(false)
+                if (!handedOffToDisplay) {
+                    scanning.set(false)
+                }
             }
         }
     }
@@ -1973,7 +2009,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             lastScreenIsStatic = screenChange.isStatic
             if (!screenChange.isStatic || screenChange.isSceneCut) {
                 staticClipEvaluated = false
-                if (screenChange.isSceneCut) settledTilePassDone = false
+                if (screenChange.isSceneCut || (activeBlurBoxes.isEmpty() && trackedBoxes.isEmpty())) {
+                    settledTilePassDone = false
+                }
             }
             var scanGen = clipGeneration.get()
             if (screenChange.isSceneCut && activeContext == MediaAppContext.REELS_SHORT) {
@@ -2007,7 +2045,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
             // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
             val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || activeBlurBoxes.isNotEmpty() || recentAudioActive)
-            val (detections: List<Detection>, personBoxes: List<PersonGenderBox>, sceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
+            val (baseDetections: List<Detection>, personBoxes: List<PersonGenderBox>, sceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
                 val nudeJob = async { currentDetector.detect(bitmap, includeQuadrants = runQuadrantTiles) }
                 val genderJob = async { genderPersonDetector?.detect(bitmap, includeTiles = !isFullScreenReel) ?: emptyList() }
                 val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
@@ -2024,6 +2062,54 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 overlayManager?.clearBlurRegions()
             }
             lastGenderFilter = genderFilter
+
+            // Zoom-scan small collage/grid target-gender portraits that fall below NudeNet's 320px full-frame floor
+            val detections = if (runQuadrantTiles && !didScrollRecently && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
+                val cropBoxes = personBoxes
+                    .asSequence()
+                    .filter { pb ->
+                        val matchesGender = when (genderFilter) {
+                            GenderFilter.FEMALE_ONLY -> pb.gender == PersonGender.FEMALE
+                            GenderFilter.MALE_ONLY -> pb.gender == PersonGender.MALE
+                            GenderFilter.BOTH -> true
+                            GenderFilter.NONE -> false
+                        }
+                        matchesGender &&
+                            pb.confidence >= 0.38f &&
+                            pb.box.width in 70f..(bWidth * 0.38f) &&
+                            pb.box.height in 90f..(bHeight * 0.28f) &&
+                            baseDetections.none { d ->
+                                !d.label.isFace &&
+                                    d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                    d.box.centerY in pb.box.y1..pb.box.y2
+                            }
+                    }
+                    .sortedByDescending { it.confidence }
+                    .take(4)
+                    .map { pb ->
+                        val padX = pb.box.width * 0.12f
+                        val padY = pb.box.height * 0.12f
+                        BoundingBox(
+                            (pb.box.x1 - padX).coerceIn(0f, bWidth),
+                            (pb.box.y1 - padY).coerceIn(0f, bHeight),
+                            (pb.box.x2 + padX).coerceIn(0f, bWidth),
+                            (pb.box.y2 + padY).coerceIn(0f, bHeight)
+                        )
+                    }
+                    .toList()
+                if (cropBoxes.isNotEmpty()) {
+                    currentDetector.detectInRegions(
+                        bitmap = bitmap,
+                        regions = cropBoxes,
+                        existingDetections = baseDetections,
+                        minCoveredConfidence = 0.48f
+                    )
+                } else {
+                    baseDetections
+                }
+            } else {
+                baseDetections
+            }
 
             val shouldBlurFaces = preferencesManager?.getBlurFaces() ?: false
             val filtered = currentDetector.filterDetections(
@@ -2755,7 +2841,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         trackedBoxes.clear()
         activeBlurBoxes = emptyList()
         lastScreenSignature = null
-        windowShotFallbackPackages.clear()
+        windowShotFallbackUntilByPkg.clear()
         windowShotFailStreakByPkg.clear()
         notificationShown = false
 
