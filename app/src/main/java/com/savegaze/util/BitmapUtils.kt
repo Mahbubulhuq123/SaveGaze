@@ -716,57 +716,78 @@ fun Bitmap.isLikelySyntheticOrAnimation(
     val outerZeroDiffRatio = if (zeroDiffTotal > 0) zeroDiffCount.toFloat() / zeroDiffTotal.toFloat() else 0f
     val outerDominantBgRatio = if (domBgTotal > 0) domBgCount.toFloat() / domBgTotal.toFloat() else 0f
 
-    // Sample left and right outer side strips strictly at subject height [iy1..iy2) (excludes UI chrome above/below)
-    val sideBinCounts = HashMap<Int, Int>(32)
-    var sideSampleCount = 0
-    var sideZeroDiffCount = 0
-    var sideZeroDiffTotal = 0
+    // Sample left and right outer side strips strictly at subject height [iy1..iy2) (excludes UI chrome above/below).
+    // For narrow/centered subjects (e.g. 3D workout animations with outstretched arms), sample far studio strips past the arm zone first.
     val sideStepY = maxOf(1, ih / 22)
 
-    fun sampleSideStrip(stripStart: Int, stripEnd: Int) {
-        val stripW = stripEnd - stripStart
-        if (stripW < 8) return
-        val stripStepX = maxOf(1, stripW / 14)
-        var sy = iy1
-        while (sy < iy2) {
-            var sx = stripStart
-            while (sx < stripEnd - 1) {
-                val p = this.getPixel(sx, sy)
-                val r = (p shr 16) and 0xFF
-                val g = (p shr 8) and 0xFF
-                val b = p and 0xFF
-                if (maxOf(r, g, b) > 5) {
-                    sideSampleCount++
-                    val q = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-                    sideBinCounts[q] = (sideBinCounts[q] ?: 0) + 1
-                    val p2 = this.getPixel(sx + 1, sy)
-                    val r2 = (p2 shr 16) and 0xFF
-                    val g2 = (p2 shr 8) and 0xFF
-                    val b2 = p2 and 0xFF
-                    if (maxOf(r2, g2, b2) > 5) {
-                        sideZeroDiffTotal++
-                        if (r == r2 && g == g2 && b == b2) {
-                            sideZeroDiffCount++
+    fun evaluateSideStrips(
+        leftStart: Int,
+        leftEnd: Int,
+        rightStart: Int,
+        rightEnd: Int
+    ): Triple<Float, Float, Int>? {
+        val bins = HashMap<Int, Int>(32)
+        var samples = 0
+        var zCount = 0
+        var zTotal = 0
+
+        fun sampleStrip(stripStart: Int, stripEnd: Int) {
+            val stripW = stripEnd - stripStart
+            if (stripW < 8) return
+            val stripStepX = maxOf(1, stripW / 14)
+            var sy = iy1
+            while (sy < iy2) {
+                var sx = stripStart
+                while (sx < stripEnd - 1) {
+                    val p = this.getPixel(sx, sy)
+                    val r = (p shr 16) and 0xFF
+                    val g = (p shr 8) and 0xFF
+                    val b = p and 0xFF
+                    if (maxOf(r, g, b) > 5) {
+                        samples++
+                        val q = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
+                        bins[q] = (bins[q] ?: 0) + 1
+                        val p2 = this.getPixel(sx + 1, sy)
+                        val r2 = (p2 shr 16) and 0xFF
+                        val g2 = (p2 shr 8) and 0xFF
+                        val b2 = p2 and 0xFF
+                        if (maxOf(r2, g2, b2) > 5) {
+                            zTotal++
+                            if (r == r2 && g == g2 && b == b2) {
+                                zCount++
+                            }
                         }
                     }
+                    sx += stripStepX
                 }
-                sx += stripStepX
+                sy += sideStepY
             }
-            sy += sideStepY
         }
+
+        sampleStrip(leftStart, leftEnd)
+        sampleStrip(rightStart, rightEnd)
+        if (samples < 24 || zTotal < 16) return null
+        val zRatio = zCount.toFloat() / zTotal.toFloat()
+        val top2Ratio = bins.values.sortedDescending().take(2).sum().toFloat() / samples.toFloat()
+        return Triple(zRatio, top2Ratio, bins.size)
     }
 
-    sampleSideStrip(ox1, ix1)
-    sampleSideStrip(ix2, ox2)
-
-    val hasValidSides = sideSampleCount >= 24 && sideZeroDiffTotal >= 16
-    val sideZeroDiffRatio = if (hasValidSides) sideZeroDiffCount.toFloat() / sideZeroDiffTotal.toFloat() else 0f
-    val sideUniqueColors = if (hasValidSides) sideBinCounts.size else Int.MAX_VALUE
-    val sideTop2BinRatio = if (hasValidSides) {
-        sideBinCounts.values.sortedDescending().take(2).sum().toFloat() / sideSampleCount.toFloat()
+    val farSideMetrics = if (iw < (bWidth * 0.45f).toInt()) {
+        val armSkip = maxOf((iw * 0.50f).toInt(), 60)
+        val farReach = maxOf((iw * 1.80f).toInt(), 220)
+        evaluateSideStrips(
+            leftStart = (ix1 - farReach).coerceAtLeast(0),
+            leftEnd = (ix1 - armSkip).coerceAtLeast(0),
+            rightStart = (ix2 + armSkip).coerceAtMost(bWidth),
+            rightEnd = (ix2 + farReach).coerceAtMost(bWidth)
+        )
     } else {
-        0f
+        null
     }
+    val sideMetrics = farSideMetrics ?: evaluateSideStrips(ox1, ix1, ix2, ox2)
+    val sideZeroDiffRatio = sideMetrics?.first ?: 0f
+    val sideTop2BinRatio = sideMetrics?.second ?: 0f
+    val sideUniqueColors = sideMetrics?.third ?: Int.MAX_VALUE
 
     return SyntheticImageRules.isLikelySynthetic(
         insideFlatRatio = insideFlatRatio,

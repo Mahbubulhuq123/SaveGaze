@@ -532,4 +532,35 @@ class HybridGenderFilterTest {
         )
         assertTrue("MALE_ONLY must blur wide-chest shirtless male", maleOnlyWide.hasNsfwContent)
     }
+
+    @Test
+    fun level2ConfidentMaleInTightShirtWithDualBreastCoveredHallucinationsIsNotBlurred() {
+        // Exact live BLUR_DIAG from Dumbbell Workout Level 2 (1080x2340):
+        // Porda MALE 0.90 / opp=0.06 / crop=false full body, BELLY_COVERED 0.40 (clothed tight shirt),
+        // NudeNet hallucinated FACE_FEMALE 0.50 and two FEMALE_BREAST_COVERED 0.72
+        val fullMale = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.90f,
+            box = BoundingBox(601f, 17f, 1051f, 765f),
+            oppositeConfidence = 0.06f,
+            fromCroppedTile = false
+        )
+        val dets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.50f, BoundingBox(717f, 123f, 873f, 277f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.72f, BoundingBox(776f, 336f, 1062f, 607f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.72f, BoundingBox(598f, 367f, 869f, 611f)),
+            Detection(NudeLabel.BELLY_COVERED, 0.40f, BoundingBox(651f, 589f, 993f, 811f))
+        )
+
+        val femaleOnly = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.FEMALE_ONLY, false)
+        assertFalse("FEMALE_ONLY must NOT blur confident male in tight shirt", femaleOnly.hasNsfwContent)
+        assertTrue(femaleOnly.mergedBlurBoxes.isEmpty())
+        assertTrue("Male face must be corrected to FACE_MALE", femaleOnly.faces.any { it.label == NudeLabel.FACE_MALE })
+
+        val maleOnly = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.MALE_ONLY, false)
+        assertFalse("MALE_ONLY must NOT blur clothed tight-shirt male", maleOnly.hasNsfwContent)
+
+        val both = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.BOTH, false)
+        assertFalse("BOTH must NOT blur clothed tight-shirt male", both.hasNsfwContent)
+    }
 }

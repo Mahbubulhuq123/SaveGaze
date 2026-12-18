@@ -74,11 +74,13 @@ class NudeNetDetector(
             val maxBelly = intimateDetections
                 .filter { it.label == NudeLabel.BELLY_EXPOSED }
                 .maxOfOrNull { it.confidence } ?: 0f
+            val hasBikiniLowerOrBelly = maxBelly >= 0.40f || maxGenCov >= 0.45f
             val hasStrongFemaleSwimwear = !hasMaleAnatomy && (
-                (femaleBreastCovered.size >= 2 && maxBreastCov >= 0.55f) ||
-                    (maxBreastCov >= 0.60f && (maxBelly >= 0.40f || maxGenCov >= 0.45f)) ||
-                    (maxGenCov >= 0.55f && maxBreastCov >= 0.40f)
+                (maxBreastCov >= 0.60f && hasBikiniLowerOrBelly) ||
+                    (maxGenCov >= 0.55f && maxBreastCov >= 0.40f) ||
+                    (femaleBreastCovered.size >= 2 && maxBreastCov >= 0.55f && hasBikiniLowerOrBelly)
                 )
+            val hasDualCoveredBreasts = !hasMaleAnatomy && femaleBreastCovered.size >= 2 && maxBreastCov >= 0.55f
 
             // 1. Confirmed male chest / genitalia takes strict precedence (unless explicit female genitalia)
             if (hasMaleAnatomy && !hasStrongFemaleGen) return ClusterGender.MALE
@@ -93,7 +95,8 @@ class NudeNetDetector(
                     val contradictedByFemale =
                         (hasBareFemaleBreast && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.48f)) ||
                             (hasFemaleFace && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.45f || bestPerson.fromCroppedTile)) ||
-                            (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace))
+                            (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace)) ||
+                            (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.70f || bestPerson.fromCroppedTile))
                     if (!contradictedByFemale) {
                         return ClusterGender.MALE
                     }
