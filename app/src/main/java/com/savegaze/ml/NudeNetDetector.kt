@@ -98,10 +98,19 @@ class NudeNetDetector(
                         return ClusterGender.MALE
                     }
                 } else {
-                    // Override Porda FEMALE when FACE_MALE clearly contradicts without female genitalia/swimwear cues
-                    if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && !hasStrongFemaleSwimwear &&
-                        (isCloseTie || bestPerson.confidence < 0.62f || bestPerson.fromCroppedTile ||
-                            (maxMaleFaceConf >= 0.45f && bestPerson.confidence < 0.78f))
+                    // Override Porda FEMALE when FACE_MALE clearly contradicts without female genitalia cues
+                    val hasAnyClearMalePerson = personBoxes.any {
+                        it.gender == PersonGender.MALE && it.confidence >= 0.28f && it.oppositeConfidence < 0.08f
+                    }
+                    if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && (
+                        hasAnyClearMalePerson ||
+                            (!hasStrongFemaleSwimwear && (
+                                isCloseTie ||
+                                    bestPerson.confidence < 0.72f ||
+                                    bestPerson.fromCroppedTile ||
+                                    (maxMaleFaceConf >= 0.28f && bestPerson.confidence < 0.85f)
+                                ))
+                        )
                     ) {
                         return ClusterGender.MALE
                     }
@@ -292,6 +301,37 @@ class NudeNetDetector(
                 } else {
                     clusters.add(PersonCluster().apply { faces.add(face) })
                 }
+            }
+
+            // 2.5 Merge head-only clusters (with face) into a headless torso person box sitting directly below the chin
+            val mergedHeads = mutableSetOf<PersonCluster>()
+            for (head in clusters) {
+                if (head in mergedHeads || head.faces.isEmpty()) continue
+                val isHeadOnly = head.personBoxes.isEmpty() ||
+                    head.personBoxes.all { it.box.height <= it.box.width * 1.55f }
+                if (!isHeadOnly) continue
+                val face = head.faces.minByOrNull { it.box.y1 } ?: continue
+                val targetBody = clusters
+                    .filter { body ->
+                        body !== head &&
+                            body !in mergedHeads &&
+                            body.faces.isEmpty() &&
+                            body.personBoxes.isNotEmpty()
+                    }
+                    .filter { body ->
+                        val horizAligned = face.box.centerX in (body.minX - body.width * 0.15f)..(body.maxX + body.width * 0.15f)
+                        val vertGap = body.minY - face.box.y2
+                        horizAligned && vertGap in (-face.box.height * 0.60f)..(face.box.height * 0.90f)
+                    }
+                    .minByOrNull { body -> abs(face.box.centerX - body.centerX) + abs(body.minY - face.box.y2) }
+                if (targetBody != null) {
+                    targetBody.personBoxes.addAll(head.personBoxes)
+                    targetBody.faces.addAll(head.faces)
+                    mergedHeads.add(head)
+                }
+            }
+            if (mergedHeads.isNotEmpty()) {
+                clusters.removeAll(mergedHeads)
             }
 
             // 3. Assign semi-nude/nude body parts to nearest matching person/face cluster without cross-card stealing
@@ -547,21 +587,43 @@ class NudeNetDetector(
                     }
                     GenderFilter.FEMALE_ONLY -> {
                         if (g == ClusterGender.MALE || (hasMaleFace && !hasFemaleFace)) return@filter false
+                        val hasFemaleGenExposed = c.intimateDetections.any {
+                            it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED && it.confidence >= 0.38f
+                        }
                         if (g == ClusterGender.FEMALE || hasFemaleFace) {
+                            if (c.faces.isEmpty() && !hasFemaleGenExposed) {
+                                val directlyUnderMaleFace = updatedMaleFaces.any { mf ->
+                                    val horizAligned = mf.box.centerX in (c.minX - c.width * 0.15f)..(c.maxX + c.width * 0.15f)
+                                    val vertGap = c.minY - mf.box.y2
+                                    val closerFemale = updatedFemaleFaces.any { ff ->
+                                        hypot(ff.box.centerX - c.centerX, ff.box.y2 - c.minY) <
+                                            hypot(mf.box.centerX - c.centerX, mf.box.y2 - c.minY)
+                                    }
+                                    !closerFemale && horizAligned && vertGap in (-mf.box.height * 0.60f)..(mf.box.height * 1.40f)
+                                }
+                                if (directlyUnderMaleFace) return@filter false
+                            }
                             return@filter c.intimateDetections.any {
                                 it.label != NudeLabel.MALE_BREAST_EXPOSED &&
                                     it.label != NudeLabel.MALE_GENITALIA_EXPOSED
                             }
                         }
                         // Unknown cluster (no Porda person & no face): strictly block non-living hallucinations & headless males
-                        val hasFemaleGenExposed = c.intimateDetections.any {
-                            it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED && it.confidence >= 0.38f
+                        val nearFemaleCluster = clusters.any { fc ->
+                            clusterGenderMap[fc] == ClusterGender.FEMALE &&
+                                c.centerX in (fc.minX - fc.width * 0.25f)..(fc.maxX + fc.width * 0.25f) &&
+                                c.minY in (fc.minY - 20f)..(fc.maxY + 120f)
                         }
-                        val underOrInsideMaleCluster = !hasFemaleGenExposed && clusters.any { mc ->
-                            clusterGenderMap[mc] == ClusterGender.MALE &&
-                                c.centerX in (mc.minX - mc.width * 0.35f)..(mc.maxX + mc.width * 0.35f) &&
+                        val underOrInsideMaleCluster = !hasFemaleGenExposed && !nearFemaleCluster && clusters.any { mc ->
+                            if (clusterGenderMap[mc] != ClusterGender.MALE) return@any false
+                            val headW = mc.faces.maxOfOrNull { it.box.width } ?: mc.width
+                            val isHeadOnly = mc.faces.isNotEmpty() &&
+                                mc.width <= headW * 1.80f &&
+                                mc.height <= headW * 2.00f
+                            val padX = if (isHeadOnly) headW * 1.35f else minOf(mc.width * 0.25f, headW * 0.85f)
+                            c.centerX in (mc.minX - padX)..(mc.maxX + padX) &&
                                 c.minY >= mc.minY - 20f &&
-                                c.minY <= mc.maxY + maxOf(mc.height * 3.5f, 380f)
+                                c.minY <= mc.maxY + maxOf(mc.height * 3.5f, headW * 5.0f, 380f)
                         }
                         if (underOrInsideMaleCluster) return@filter false
 

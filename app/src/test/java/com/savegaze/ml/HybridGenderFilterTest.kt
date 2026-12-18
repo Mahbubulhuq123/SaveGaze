@@ -478,4 +478,58 @@ class HybridGenderFilterTest {
             assertTrue("FEMALE_ONLY must blur female alongside ${malePart.label}", femaleOnly.mergedBlurBoxes.any { it.centerX > 520f })
         }
     }
+
+    @Test
+    fun level2SplitHeadAndHeadlessFemaleTorsoOrWidePecOrphanRespectsAllGenderFilters() {
+        // Exact Level 2 (1080x2340) scenario 1: Porda head MALE (0.34, opp=0.004) + FACE_MALE (0.338)
+        // directly above a separate headless Porda FEMALE torso box (0.72) with BELLY_EXPOSED + FEMALE_BREAST_COVERED
+        val headMale = PersonGenderBox(PersonGender.MALE, 0.34f, BoundingBox(700f, 33f, 889f, 250f), 0.004f)
+        val faceMale = Detection(NudeLabel.FACE_MALE, 0.338f, BoundingBox(721f, 106f, 872f, 241f))
+        val splitTorsoFemale = PersonGenderBox(PersonGender.FEMALE, 0.72f, BoundingBox(540f, 258f, 1078f, 860f), 0.05f)
+        val belly = Detection(NudeLabel.BELLY_EXPOSED, 0.65f, BoundingBox(660f, 520f, 960f, 760f))
+        val coveredChest = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.68f, BoundingBox(600f, 290f, 980f, 490f))
+
+        val femaleOnlySplit = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceMale, belly, coveredChest),
+            personDetections = listOf(headMale, splitTorsoFemale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("FEMALE_ONLY must NOT blur Level 2 split head+torso male", femaleOnlySplit.hasNsfwContent)
+        assertTrue(femaleOnlySplit.mergedBlurBoxes.isEmpty())
+
+        val maleOnlySplit = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceMale, belly, coveredChest),
+            personDetections = listOf(headMale, splitTorsoFemale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("MALE_ONLY must blur Level 2 shirtless male", maleOnlySplit.hasNsfwContent)
+
+        val bothSplit = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceMale, belly, coveredChest),
+            personDetections = listOf(headMale, splitTorsoFemale),
+            genderFilter = GenderFilter.BOTH,
+            blurFaces = false
+        )
+        assertTrue("BOTH must blur Level 2 shirtless male", bothSplit.hasNsfwContent)
+
+        // Scenario 2: Off-center wide muscular pec orphan under head-only MALE cluster
+        val widePec = Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.45f, BoundingBox(860f, 300f, 1060f, 470f))
+        val femaleOnlyWide = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceMale, widePec),
+            personDetections = listOf(headMale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("FEMALE_ONLY must NOT blur off-center pec under head-only male", femaleOnlyWide.hasNsfwContent)
+
+        val maleOnlyWide = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(faceMale, widePec, belly),
+            personDetections = listOf(headMale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("MALE_ONLY must blur wide-chest shirtless male", maleOnlyWide.hasNsfwContent)
+    }
 }
