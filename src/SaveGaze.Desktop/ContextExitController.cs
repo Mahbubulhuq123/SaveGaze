@@ -73,9 +73,9 @@ public sealed class ContextExitController
 
         string actionDetail = action switch
         {
-            ExitActionType.NextReelSwipe => "Blurring first & scrolling to next reel...",
-            ExitActionType.SkipSceneForward => $"Blurring first & skipping scene forward (+{skipSeconds}s)...",
-            _ => "Blurring first & closing / pausing media..."
+            ExitActionType.NextReelSwipe => "Blurring first and scrolling to next reel...",
+            ExitActionType.SkipSceneForward => $"Blurring first and skipping scene forward (+{skipSeconds}s)...",
+            _ => "Blurring first and closing / pausing media..."
         };
 
         var vs = SystemInformation.VirtualScreen;

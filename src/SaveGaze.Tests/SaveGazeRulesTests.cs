@@ -836,6 +836,35 @@ public sealed class SaveGazeRulesTests
         Assert.False(BlurTrackerRules.ShouldIgnoreInlineScroll("ViewPager2", sourceHeightPx: 1000, screenHeightPx: 1080, scrollDeltaX: 400, scrollDeltaY: 0, fromIndex: 0, toIndex: 1));
     }
 
+    [Fact]
+    public void ProcessGuardDaclAddAndRemoveRoundTripPreservesAllowedAces()
+    {
+        var userSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        var origDacl = new RawAcl(2, 1);
+        origDacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, 0x001FFFFF, userSid, false, null));
+        var origSd = new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, null, null, null, origDacl);
+        var origBytes = new byte[origSd.BinaryLength];
+        origSd.GetBinaryForm(origBytes, 0);
+
+        byte[] deniedBytes = ProcessGuard.BuildTerminateDenyDacl(origBytes);
+        var deniedSd = new RawSecurityDescriptor(deniedBytes, 0);
+        Assert.NotNull(deniedSd.DiscretionaryAcl);
+        Assert.Equal(2, deniedSd.DiscretionaryAcl!.Count);
+        var firstAce = Assert.IsType<CommonAce>(deniedSd.DiscretionaryAcl[0]);
+        Assert.Equal(AceQualifier.AccessDenied, firstAce.AceQualifier);
+        Assert.Equal(0x0001, firstAce.AccessMask);
+        Assert.Equal(worldSid, firstAce.SecurityIdentifier);
+
+        byte[] restoredBytes = ProcessGuard.RemoveTerminateDenyDacl(deniedBytes);
+        var restoredSd = new RawSecurityDescriptor(restoredBytes, 0);
+        Assert.NotNull(restoredSd.DiscretionaryAcl);
+        Assert.Single(restoredSd.DiscretionaryAcl!);
+        var remaining = Assert.IsType<CommonAce>(restoredSd.DiscretionaryAcl[0]);
+        Assert.Equal(AceQualifier.AccessAllowed, remaining.AceQualifier);
+        Assert.Equal(userSid, remaining.SecurityIdentifier);
+    }
+
     private sealed class SyntheticStudioSampler(int width, int height) : ISkinImageSampler
     {
         public int Width => width;

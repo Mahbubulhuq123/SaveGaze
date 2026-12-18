@@ -27,6 +27,9 @@ public static class ProcessGuard
     private static bool _denyApplied;
     private static Mutex? _watchdogMutexHeld;
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetKernelObjectSecurity(IntPtr h, uint info, byte[]? sd, uint len, out uint needed);
 
@@ -71,6 +74,7 @@ public static class ProcessGuard
     /// <summary>Idempotent: call on UI startup/refresh tick to keep DACL and companion watchdog synced.</summary>
     public static void Apply(bool tamperEnabled)
     {
+        if (tamperEnabled && File.Exists(ExitMarkerPath)) return;
         SetTerminateDeny(tamperEnabled);
         if (tamperEnabled) EnsureWatchdogRunning();
     }
@@ -88,20 +92,41 @@ public static class ProcessGuard
         return target;
     }
 
+    /// <summary>Pure helper (unit-tested): strips WorldSid AccessDenied PROCESS_TERMINATE ACEs while preserving all other ACEs.</summary>
+    public static byte[] RemoveTerminateDenyDacl(byte[] daclBytes)
+    {
+        var sd = new RawSecurityDescriptor(daclBytes, 0);
+        if (sd.DiscretionaryAcl == null) return daclBytes;
+        var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        for (int i = sd.DiscretionaryAcl.Count - 1; i >= 0; i--)
+        {
+            if (sd.DiscretionaryAcl[i] is CommonAce ca &&
+                ca.AceQualifier == AceQualifier.AccessDenied &&
+                ca.AccessMask == PROCESS_TERMINATE &&
+                ca.SecurityIdentifier.Equals(worldSid))
+            {
+                sd.DiscretionaryAcl.RemoveAce(i);
+            }
+        }
+        byte[] target = new byte[sd.BinaryLength];
+        sd.GetBinaryForm(target, 0);
+        return target;
+    }
+
     private static void SetTerminateDeny(bool deny)
     {
         if (deny == _denyApplied) return;
         try
         {
-            using var cur = Process.GetCurrentProcess();
-            IntPtr h = cur.Handle;
+            // Pseudo-handle (-1) always has READ_CONTROL | WRITE_DAC without calling OpenProcess(PROCESS_ALL_ACCESS)
+            IntPtr h = GetCurrentProcess();
             if (_originalDacl == null)
             {
                 GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, null, 0, out uint need);
                 if (need == 0) return;
                 var buf = new byte[need];
                 if (!GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, buf, need, out _)) return;
-                _originalDacl = buf;
+                _originalDacl = RemoveTerminateDenyDacl(buf);
             }
 
             byte[] target = deny ? BuildTerminateDenyDacl(_originalDacl) : _originalDacl;

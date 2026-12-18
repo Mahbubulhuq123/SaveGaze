@@ -74,7 +74,7 @@ $Meta = @{
   versionName = $Version
   tagName = $Tag
   publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-  releaseNotes = "SaveGaze PC v${Version} (Android v5.4-v5.11 parity + Graphite UI polish): group-photo male-bleed & strict-X clustering fixes, tight-shirt muscular male & head+torso merge fixes, 7-portrait collage zoom-crop scanning (Porda >= 0.25 / covered >= 0.39), outstretched-arm 3D CGI animation rejection with real-face protection, male-pec intimate false-positive & media-context gating, letterbox-aware scene-cut detection & scan-generation abort, plus a refined dark Graphite UI across desktop and browser extension."
+  releaseNotes = "SaveGaze PC v${Version}: fixes seamless in-app updates from v1.3.0+ with Uninstall Protection ON (fixes stuck ProcessGuard DACL release, modal ExitForUpdate crash, SaveGaze-128.png file lock, and Setup upgrade recovery), includes all Android v5.4-v5.11 detection/clustering/zoom-crop/tracking rules and the refined dark Graphite UI across desktop, installer, and browser extension."
   downloadUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-Setup-win-x64.exe"
   portableUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-PC-win-x64.zip"
   extensionUrl = "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/$Tag/SaveGaze-Extension.zip"

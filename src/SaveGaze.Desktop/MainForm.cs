@@ -290,7 +290,10 @@ public sealed class MainForm : Form
         if (InvokeRequired) { BeginInvoke(ExitForUpdate); return; }
         ProcessGuard.PrepareForGracefulExit();
         _allowExit = true;
-        Application.Exit();
+        _uiRefreshTimer.Stop();
+        try { _trayIcon.Visible = false; } catch { }
+        // Exit immediately so modal UpdateDialogForm never triggers WinForms Application.Exit() OpenForms mutation crash
+        Environment.Exit(0);
     }
 
     private bool RunGatedIfProtected(string actionTitle, bool isDisablingUninstallProtection = false)
@@ -387,9 +390,12 @@ public sealed class MainForm : Form
         {
             try
             {
+                using var ms = new MemoryStream(File.ReadAllBytes(pngPath));
+                using var tmpImg = Image.FromStream(ms);
+                var logoBmp = new Bitmap(tmpImg);
                 header.Controls.Add(new PictureBox
                 {
-                    Image = Image.FromFile(pngPath),
+                    Image = logoBmp,
                     SizeMode = PictureBoxSizeMode.Zoom,
                     Location = new Point(16, 14),
                     Size = new Size(44, 44)
@@ -490,7 +496,7 @@ public sealed class MainForm : Form
                 font,
                 e.Bounds,
                 textColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             if (selected)
             {
@@ -1114,8 +1120,8 @@ public sealed class MainForm : Form
 
     private static string GetUninstallProtectionSubtitle(bool active) =>
         active
-            ? "Active: requires challenge to turn OFF toggles or remove timestamps/keywords/websites, and blocks uninstall. Updates stay allowed."
-            : "Off: toggles & lists can be turned off or removed freely in 1 click. Turn ON to lock toggles, lists & uninstall.";
+            ? "Active: requires challenge to turn off toggles or remove timestamps, keywords, and websites, and blocks uninstall. Updates stay allowed."
+            : "Off: toggles and lists can be turned off or removed freely in 1 click. Turn on to lock toggles, lists, and uninstall.";
 
     private void SetUninstallProtection(bool enabled)
     {
@@ -2117,7 +2123,10 @@ public sealed class MainForm : Form
         _sceneDetector?.Dispose();
         _genderDetector?.Dispose();
         _nudeDetector?.Dispose();
-        _overlay.Dispose();
+        if (e.CloseReason != CloseReason.ApplicationExitCall)
+        {
+            _overlay.Dispose();
+        }
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
     }

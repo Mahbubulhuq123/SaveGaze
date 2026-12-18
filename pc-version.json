@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181872128,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.4.0 (Android v5.4-v5.11 parity + Graphite UI polish): group-photo male-bleed \u0026 strict-X clustering fixes, tight-shirt muscular male \u0026 head+torso merge fixes, 7-portrait collage zoom-crop scanning (Porda \u003e= 0.25 / covered \u003e= 0.39), outstretched-arm 3D CGI animation rejection with real-face protection, male-pec intimate false-positive \u0026 media-context gating, letterbox-aware scene-cut detection \u0026 scan-generation abort, plus a refined dark Graphite UI across desktop and browser extension.",
-    "tagName":  "pc-v1.4.0",
-    "publishedAt":  "2026-12-18T17:14:57Z",
-    "versionName":  "1.4.0",
-    "versionCode":  10400,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.0/SaveGaze-Extension.zip"
+    "installerSize":  181875712,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.4.1: fixes seamless in-app updates from v1.3.0+ with Uninstall Protection ON (fixes stuck ProcessGuard DACL release, modal ExitForUpdate crash, SaveGaze-128.png file lock, and Setup upgrade recovery), includes all Android v5.4-v5.11 detection/clustering/zoom-crop/tracking rules and the refined dark Graphite UI across desktop, installer, and browser extension.",
+    "tagName":  "pc-v1.4.1",
+    "publishedAt":  "2026-12-18T18:00:42Z",
+    "versionName":  "1.4.1",
+    "versionCode":  10401,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-Extension.zip"
 }

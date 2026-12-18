@@ -3,6 +3,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using SaveGaze.Core;
 
 namespace SaveGaze.Setup;
@@ -17,6 +20,7 @@ internal static class Program
 
         bool silent = args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase));
         bool fromHost = args.Any(a => a.Equals("--from-host", StringComparison.OrdinalIgnoreCase));
+        bool isElevatedRetry = args.Any(a => a.Equals("--elevated", StringComparison.OrdinalIgnoreCase));
         string? customDir = null;
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -30,7 +34,7 @@ internal static class Program
         {
             string dir = !string.IsNullOrWhiteSpace(customDir) ? customDir! : SetupEngine.ResolveDefaultInstallDir();
             string lastMsg = "";
-            bool ok = SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true, msg => lastMsg = msg, fromHost: fromHost);
+            bool ok = SetupEngine.InstallFromEmbeddedPayload(dir, null, null, launchAfter: true, msg => lastMsg = msg, fromHost: fromHost, isElevatedRetry: isElevatedRetry);
             if (!ok)
             {
                 MessageBox.Show(
@@ -49,6 +53,88 @@ internal static class Program
 
 internal static class SetupEngine
 {
+    private const uint READ_CONTROL = 0x00020000;
+    private const uint WRITE_DAC = 0x00040000;
+    private const uint DACL_SECURITY_INFORMATION = 0x4;
+    private const int PROCESS_TERMINATE = 0x0001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetKernelObjectSecurity(IntPtr h, uint info, byte[]? sd, uint len, out uint needed);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetKernelObjectSecurity(IntPtr h, uint info, byte[] sd);
+
+    private static void WriteGracefulExitMarkers(string installDir)
+    {
+        string[] dirs =
+        {
+            installDir,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), BrandConfig.AppName)
+        };
+        string stamp = DateTime.UtcNow.ToString("O");
+        foreach (string d in dirs)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(d)) continue;
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d, ".savegaze-exit.ok"), stamp);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Clears a stuck WorldSid PROCESS_TERMINATE deny ACE left behind by v1.3.0's ProcessGuard bug
+    /// so legitimate SaveGaze-Setup updates succeed without manual intervention.
+    /// </summary>
+    private static bool TryClearStuckDenyDacl(int pid)
+    {
+        IntPtr h = OpenProcess(READ_CONTROL | WRITE_DAC, false, pid);
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, null, 0, out uint need);
+            if (need == 0) return false;
+            var buf = new byte[need];
+            if (!GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, buf, need, out _)) return false;
+
+            var sd = new RawSecurityDescriptor(buf, 0);
+            if (sd.DiscretionaryAcl == null) return false;
+            var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+            bool removed = false;
+            for (int i = sd.DiscretionaryAcl.Count - 1; i >= 0; i--)
+            {
+                if (sd.DiscretionaryAcl[i] is CommonAce ca &&
+                    ca.AceQualifier == AceQualifier.AccessDenied &&
+                    ca.AccessMask == PROCESS_TERMINATE &&
+                    ca.SecurityIdentifier.Equals(worldSid))
+                {
+                    sd.DiscretionaryAcl.RemoveAce(i);
+                    removed = true;
+                }
+            }
+            if (!removed) return false;
+            var cleaned = new byte[sd.BinaryLength];
+            sd.GetBinaryForm(cleaned, 0);
+            return SetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, cleaned);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
     public static string ResolveDefaultInstallDir()
     {
         try
@@ -75,7 +161,8 @@ internal static class SetupEngine
         string? extensionId,
         bool launchAfter,
         Action<string>? onProgress = null,
-        bool fromHost = false)
+        bool fromHost = false,
+        bool isElevatedRetry = false)
     {
         try
         {
@@ -126,33 +213,69 @@ internal static class SetupEngine
             }
 
             onProgress?.Invoke("Stopping existing SaveGaze / ContentGuard processes...");
-            Thread.Sleep(400);
+            WriteGracefulExitMarkers(installDir);
+
+            // Give v1.4.1+ host / watchdog processes a clean window to exit on their own first
+            if (fromHost)
+            {
+                for (int w = 0; w < 17; w++)
+                {
+                    bool anyRunning = Process.GetProcessesByName(BrandConfig.AppName).Any(p => p.Id != selfPid);
+                    if (!anyRunning) break;
+                    Thread.Sleep(150);
+                }
+            }
+            else
+            {
+                Thread.Sleep(350);
+            }
+
             bool anyProtectedProcessSurvived = false;
-            foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" })
+            foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" }.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 foreach (var p in Process.GetProcessesByName(procName))
                 {
                     if (p.Id == selfPid) continue;
                     try
                     {
+                        if (p.HasExited) continue;
                         p.Kill();
                         p.WaitForExit(3000);
                     }
                     catch
                     {
-                        anyProtectedProcessSurvived = true;
+                        bool cleared = procName.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) &&
+                                       TryClearStuckDenyDacl(p.Id);
+                        if (cleared)
+                        {
+                            try
+                            {
+                                p.Kill();
+                                p.WaitForExit(3000);
+                                continue;
+                            }
+                            catch { }
+                        }
+                        try
+                        {
+                            if (!p.HasExited) anyProtectedProcessSurvived = true;
+                        }
+                        catch
+                        {
+                            anyProtectedProcessSurvived = true;
+                        }
                     }
                 }
             }
 
-            // Fallback for upgrading older elevated SaveGaze (< v1.2.0): re-launch installer elevated cleanly
-            if (anyProtectedProcessSurvived && !fromHost && File.Exists(selfExe))
+            // Fallback for elevated SaveGaze processes: re-launch installer elevated once cleanly
+            if (anyProtectedProcessSurvived && !isElevatedRetry && File.Exists(selfExe))
             {
                 onProgress?.Invoke("Requesting administrator permission to update elevated SaveGaze...");
                 using var elev = Process.Start(new ProcessStartInfo
                 {
                     FileName = selfExe,
-                    Arguments = $"--silent --from-host --dir \"{installDir.TrimEnd('\\', '/')}\"",
+                    Arguments = $"--silent --from-host --elevated --dir \"{installDir.TrimEnd('\\', '/')}\"",
                     Verb = "runas",
                     UseShellExecute = true
                 });
@@ -187,9 +310,9 @@ internal static class SetupEngine
                             entry.ExtractToFile(destPath, overwrite: true);
                             break;
                         }
-                        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 5)
+                        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 8)
                         {
-                            Thread.Sleep(250 * attempt);
+                            Thread.Sleep(300 * attempt);
                         }
                     }
                 }
@@ -275,35 +398,36 @@ public sealed class SetupForm : Form
     public SetupForm()
     {
         Text = $"{BrandConfig.DesktopDisplayName} v{BrandConfig.AppVersion} — Setup";
-        Size = new Size(560, 400);
+        Size = new Size(560, 404);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        BackColor = Color.FromArgb(15, 23, 42);
-        ForeColor = Color.White;
+        BackColor = Color.FromArgb(20, 20, 21);
+        ForeColor = Color.FromArgb(237, 237, 237);
         Font = new Font("Segoe UI", 9.5f);
 
         Controls.Add(new Label
         {
             Text = $"Install {BrandConfig.DesktopDisplayName} ({BrandConfig.ArabicTag})",
-            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(196, 181, 253),
-            Location = new Point(22, 18),
+            Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(237, 237, 237),
+            Location = new Point(24, 16),
             AutoSize = true
         });
         Controls.Add(new Label
         {
-            Text = "Includes On-Device ONNX Screen Blur, WASAPI Audio Guard, and Browser Extension.",
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Location = new Point(24, 50),
+            Text = "Includes on-device ONNX screen blur, WASAPI audio guard, and browser extension.",
+            ForeColor = Color.FromArgb(161, 161, 166),
+            Location = new Point(24, 48),
             Size = new Size(500, 22)
         });
 
         string defaultDir = SetupEngine.ResolveDefaultInstallDir();
-        Controls.Add(new Label { Text = "Install Directory:", Location = new Point(24, 88), AutoSize = true });
-        _txtPath = new TextBox { Text = defaultDir, Location = new Point(24, 112), Size = new Size(410, 26), BackColor = Color.FromArgb(30, 41, 59), ForeColor = Color.White };
-        var btnBrowse = new Button { Text = "Browse...", Location = new Point(442, 111), Size = new Size(80, 28), BackColor = Color.FromArgb(51, 65, 85), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-        btnBrowse.FlatAppearance.BorderSize = 0;
+        Controls.Add(new Label { Text = "Install directory", ForeColor = Color.FromArgb(161, 161, 166), Location = new Point(24, 88), AutoSize = true });
+        _txtPath = new TextBox { Text = defaultDir, Location = new Point(24, 112), Size = new Size(412, 26), BackColor = Color.FromArgb(35, 35, 37), ForeColor = Color.FromArgb(237, 237, 237), BorderStyle = BorderStyle.FixedSingle };
+        var btnBrowse = new Button { Text = "Browse...", Location = new Point(444, 111), Size = new Size(80, 28), BackColor = Color.FromArgb(35, 35, 37), ForeColor = Color.FromArgb(237, 237, 237), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
+        btnBrowse.FlatAppearance.BorderSize = 1;
+        btnBrowse.FlatAppearance.BorderColor = Color.FromArgb(45, 45, 49);
         btnBrowse.Click += (_, _) =>
         {
             using var dlg = new FolderBrowserDialog { SelectedPath = _txtPath.Text };
@@ -312,26 +436,27 @@ public sealed class SetupForm : Form
         Controls.Add(_txtPath);
         Controls.Add(btnBrowse);
 
-        Controls.Add(new Label { Text = "Master Password (optional if already set):", Location = new Point(24, 152), AutoSize = true });
-        _txtPassword = new TextBox { PasswordChar = '*', Location = new Point(24, 176), Size = new Size(498, 26), BackColor = Color.FromArgb(30, 41, 59), ForeColor = Color.White };
+        Controls.Add(new Label { Text = "Master password (optional if already set)", ForeColor = Color.FromArgb(161, 161, 166), Location = new Point(24, 152), AutoSize = true });
+        _txtPassword = new TextBox { PasswordChar = '*', Location = new Point(24, 176), Size = new Size(500, 26), BackColor = Color.FromArgb(35, 35, 37), ForeColor = Color.FromArgb(237, 237, 237), BorderStyle = BorderStyle.FixedSingle };
         Controls.Add(_txtPassword);
 
-        Controls.Add(new Label { Text = "Chrome/Brave Extension ID (optional, can set later):", Location = new Point(24, 214), AutoSize = true });
-        _txtExtId = new TextBox { Location = new Point(24, 238), Size = new Size(498, 26), BackColor = Color.FromArgb(30, 41, 59), ForeColor = Color.White };
+        Controls.Add(new Label { Text = "Chrome or Brave extension ID (optional)", ForeColor = Color.FromArgb(161, 161, 166), Location = new Point(24, 214), AutoSize = true });
+        _txtExtId = new TextBox { Location = new Point(24, 238), Size = new Size(500, 26), BackColor = Color.FromArgb(35, 35, 37), ForeColor = Color.FromArgb(237, 237, 237), BorderStyle = BorderStyle.FixedSingle };
         Controls.Add(_txtExtId);
 
-        _lblStatus = new Label { Text = "Ready to install.", Location = new Point(24, 278), Size = new Size(498, 32), ForeColor = Color.FromArgb(74, 222, 128) };
+        _lblStatus = new Label { Text = "Ready to install.", Location = new Point(24, 276), Size = new Size(500, 32), ForeColor = Color.FromArgb(63, 185, 132) };
         Controls.Add(_lblStatus);
 
         _btnInstall = new Button
         {
-            Text = $"Install & Launch {BrandConfig.AppName}",
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            BackColor = Color.FromArgb(124, 58, 237),
-            ForeColor = Color.White,
+            Text = $"Install and launch {BrandConfig.AppName}",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            BackColor = Color.FromArgb(237, 237, 237),
+            ForeColor = Color.FromArgb(20, 20, 21),
             FlatStyle = FlatStyle.Flat,
-            Location = new Point(280, 314),
-            Size = new Size(242, 38)
+            Location = new Point(284, 316),
+            Size = new Size(240, 36),
+            Cursor = Cursors.Hand
         };
         _btnInstall.FlatAppearance.BorderSize = 0;
         _btnInstall.Click += async (_, _) => await RunInstallAsync();
@@ -356,7 +481,7 @@ public sealed class SetupForm : Form
         else
         {
             _btnInstall.Enabled = true;
-            _lblStatus.ForeColor = Color.FromArgb(244, 63, 94);
+            _lblStatus.ForeColor = Color.FromArgb(217, 72, 84);
         }
     }
 }

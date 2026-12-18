@@ -155,6 +155,7 @@ public sealed class UpdateDialogForm : Form
         _lblStatus.Text = "Downloading update...";
         _dlCts = new CancellationTokenSource();
 
+        bool launchedInstaller = false;
         try
         {
             // Keep update downloads inside install directory (K:\) when writable, falling back to LocalAppData
@@ -200,7 +201,7 @@ public sealed class UpdateDialogForm : Form
             }
 
             File.Move(tmpFile, targetFile, overwrite: true);
-            _lblStatus.Text = "Download complete. Launching...";
+            _lblStatus.Text = "Download complete. Launching installer...";
 
             if (targetFile.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -212,9 +213,10 @@ public sealed class UpdateDialogForm : Form
                     Arguments = $"--silent --from-host --dir \"{installDir}\"",
                     UseShellExecute = true
                 });
+                launchedInstaller = true;
                 // Updates never need a challenge, even with Uninstall Protection ON
                 if (_exitForUpdate != null) _exitForUpdate();
-                else Application.Exit();
+                else Environment.Exit(0);
             }
             else
             {
@@ -224,6 +226,11 @@ public sealed class UpdateDialogForm : Form
         }
         catch (Exception ex)
         {
+            if (launchedInstaller)
+            {
+                Environment.Exit(0);
+                return;
+            }
             _lblStatus.ForeColor = Color.FromArgb(217, 72, 84);
             _lblStatus.Text = "Download failed: " + ex.Message;
             _btnUpdate.Enabled = true;
