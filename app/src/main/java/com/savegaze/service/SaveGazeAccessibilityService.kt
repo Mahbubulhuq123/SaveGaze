@@ -416,6 +416,44 @@ object BlurTrackerRules {
         if (updateLastSeen) t.lastSeenMs = now
         return true
     }
+
+    fun isMeaningfulContentScroll(
+        className: String,
+        scrollDeltaX: Int,
+        scrollDeltaY: Int,
+        fromIndex: Int,
+        toIndex: Int,
+        sourceWidthPx: Int,
+        sourceHeightPx: Int,
+        screenWidthPx: Int,
+        screenHeightPx: Int
+    ): Boolean {
+        val cls = className.lowercase()
+        if (cls.contains("seekbar") || cls.contains("progressbar") || cls.contains("textview")) return false
+        if (scrollDeltaX == 0 && scrollDeltaY == 0 && fromIndex < 0 && toIndex < 0) return false
+        // Ignore small inline tickers, music marquees, and chip rows (< 22% of screen height)
+        if (sourceHeightPx > 0 && screenHeightPx > 0 && sourceHeightPx < (screenHeightPx * 0.22f).toInt()) return false
+        // Ignore pure horizontal scrolls on HorizontalScrollView (audio pills / tag bars; galleries use ViewPager/RecyclerView)
+        if (cls.contains("horizontalscrollview") && scrollDeltaY == 0 && fromIndex < 0 && toIndex < 0) return false
+        // Ignore tiny marquee micro-ticks on non-ViewPager views when no list indices changed
+        if (!cls.contains("viewpager") && fromIndex < 0 && toIndex < 0 && abs(scrollDeltaX) <= 20 && abs(scrollDeltaY) <= 20) {
+            return false
+        }
+        return true
+    }
+
+    fun isHorizontalGallerySwipe(
+        className: String,
+        scrollDeltaX: Int,
+        scrollDeltaY: Int,
+        sourceHeightPx: Int,
+        screenHeightPx: Int
+    ): Boolean {
+        val cls = className.lowercase()
+        if (cls.contains("horizontalscrollview") || cls.contains("textview")) return false
+        if (sourceHeightPx > 0 && screenHeightPx > 0 && sourceHeightPx < (screenHeightPx * 0.22f).toInt()) return false
+        return cls.contains("viewpager") || (abs(scrollDeltaX) > 30 && abs(scrollDeltaX) >= abs(scrollDeltaY))
+    }
 }
 
 class SaveGazeAccessibilityService : AccessibilityService() {
@@ -864,12 +902,29 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
         // 1. Instant App Blocker, DRM Streaming Guard & Settings Tamper Guard
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val prevWindowCls = lastWindowClassName
             if (pkg.isNotBlank() && pkg != lastForegroundPackage) {
                 lastWindowClassName = ""
             }
             val winCls = event.className?.toString()?.lowercase() ?: ""
             if (winCls.isNotBlank() && !winCls.startsWith("android.widget.")) {
                 lastWindowClassName = winCls
+                if (pkg == lastForegroundPackage &&
+                    prevWindowCls.isNotBlank() &&
+                    winCls != prevWindowCls &&
+                    !winCls.contains("popup") &&
+                    !winCls.contains("toast") &&
+                    !winCls.contains("tooltip") &&
+                    !winCls.contains("menu")
+                ) {
+                    scanGeneration.incrementAndGet()
+                    trackedBoxes.clear()
+                    activeBlurBoxes = emptyList()
+                    lastScreenSignature = null
+                    settledTilePassDone = false
+                    staticCleanConfirmed = false
+                    overlayManager?.clearBlurRegionsNow()
+                }
             }
             if (cgAppEnabled && pkg in cgBlockedApps) {
                 triggerGuardBlock("App Blocked", "Blocked access to $pkg", goHome = true)
@@ -936,19 +991,51 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     lastForegroundPackage = pkg
                 }
                 val cls = event.className?.toString()?.lowercase() ?: ""
-                val isProgressWidget = cls.contains("seekbar") || cls.contains("progressbar")
-                val hasZeroScrollDelta = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                    event.scrollDeltaX == 0 && event.scrollDeltaY == 0 &&
-                    event.fromIndex < 0 && event.toIndex < 0
-                if (!isProgressWidget && !hasZeroScrollDelta) {
-                    scanGeneration.incrementAndGet()
+                val deltaX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaX else 0
+                val deltaY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) event.scrollDeltaY else 0
+                var srcW = 0
+                var srcH = 0
+                val src = try { event.source } catch (_: Exception) { null }
+                if (src != null) {
+                    try {
+                        val r = Rect()
+                        src.getBoundsInScreen(r)
+                        srcW = r.width()
+                        srcH = r.height()
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        try { src.recycle() } catch (_: Exception) {}
+                    }
+                }
+                val screenW = resources.displayMetrics.widthPixels
+                val screenH = resources.displayMetrics.heightPixels
+                val meaningfulScroll = BlurTrackerRules.isMeaningfulContentScroll(
+                    className = cls,
+                    scrollDeltaX = deltaX,
+                    scrollDeltaY = deltaY,
+                    fromIndex = event.fromIndex,
+                    toIndex = event.toIndex,
+                    sourceWidthPx = srcW,
+                    sourceHeightPx = srcH,
+                    screenWidthPx = screenW,
+                    screenHeightPx = screenH
+                )
+                if (meaningfulScroll) {
+                    val isHorizontalGallerySwipe = BlurTrackerRules.isHorizontalGallerySwipe(
+                        className = cls,
+                        scrollDeltaX = deltaX,
+                        scrollDeltaY = deltaY,
+                        sourceHeightPx = srcH,
+                        screenHeightPx = screenH
+                    )
+                    if (isHorizontalGallerySwipe || abs(deltaY) > 40 || (event.fromIndex >= 0 && event.toIndex >= 0)) {
+                        scanGeneration.incrementAndGet()
+                    }
                     if (pkg.isNotBlank()) windowShotFallbackUntilByPkg.remove(pkg)
                     userJustScrolled = true
                     lastScrollTimestamp = now
                     settledTilePassDone = false
                     staticCleanConfirmed = false
-                    val isHorizontalGallerySwipe = cls.contains("viewpager") ||
-                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && abs(event.scrollDeltaX) > 30 && abs(event.scrollDeltaX) >= abs(event.scrollDeltaY))
                     if (isHorizontalGallerySwipe) {
                         trackedBoxes.clear()
                         activeBlurBoxes = emptyList()
@@ -2056,12 +2143,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
             val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
             val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
-            if (runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut) {
-                settledTilePassDone = true
-                if (screenChange.isStatic) {
-                    staticCleanConfirmed = true
-                }
-            }
+            val markSettled = runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
             // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
@@ -2085,7 +2167,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             lastGenderFilter = genderFilter
 
             // Zoom-scan small collage/grid target-gender portraits that fall below NudeNet's 320px full-frame floor
-            val detections = if (runQuadrantTiles && !didScrollRecently && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
+            val detections = if (runQuadrantTiles && (!didScrollRecently || screenChange.isStatic) && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
                 val cropBoxes = personBoxes
                     .asSequence()
                     .filter { pb ->
@@ -2096,7 +2178,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             GenderFilter.NONE -> false
                         }
                         matchesGender &&
-                            pb.confidence >= 0.38f &&
+                            pb.confidence >= 0.34f &&
                             pb.box.width in 70f..(bWidth * 0.38f) &&
                             pb.box.height in 90f..(bHeight * 0.28f) &&
                             baseDetections.none { d ->
@@ -2106,7 +2188,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             }
                     }
                     .sortedByDescending { it.confidence }
-                    .take(4)
+                    .take(6)
                     .map { pb ->
                         val padX = pb.box.width * 0.12f
                         val padY = pb.box.height * 0.12f
@@ -2178,6 +2260,12 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
             // Abort painting stale ONNX results if the user swiped, scrolled, or switched apps mid-scan
             if (scanGeneration.get() != myScanGen) return
+            if (markSettled) {
+                settledTilePassDone = true
+                if (screenChange.isStatic) {
+                    staticCleanConfirmed = true
+                }
+            }
 
             val boxesToApply = BlurTrackerRules.updateTrackedBoxes(
                 trackedBoxes = trackedBoxes,

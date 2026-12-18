@@ -1270,4 +1270,132 @@ class IntimateGuardRulesTest {
         )
         assertTrue("Clean settled static frame must drop unmatched stale box even with overlapping person", afterStaticClean.isEmpty())
     }
+
+    @Test
+    fun scrollingMusicMarqueeNeverCountsAsContentScrollWhileGallerySwipeAndFeedScrollDo() {
+        val screenW = 1080
+        val screenH = 2340
+
+        // Small inline music marquee pill (96px tall) must never interrupt scans or clear blur
+        assertFalse(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "android.widget.HorizontalScrollView",
+                scrollDeltaX = 12,
+                scrollDeltaY = 0,
+                fromIndex = -1,
+                toIndex = -1,
+                sourceWidthPx = 520,
+                sourceHeightPx = 96,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+        assertFalse(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "android.view.View",
+                scrollDeltaX = 120,
+                scrollDeltaY = 0,
+                fromIndex = -1,
+                toIndex = -1,
+                sourceWidthPx = 520,
+                sourceHeightPx = 96,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+        assertFalse(
+            BlurTrackerRules.isHorizontalGallerySwipe(
+                className = "android.view.View",
+                scrollDeltaX = 120,
+                scrollDeltaY = 0,
+                sourceHeightPx = 96,
+                screenHeightPx = screenH
+            )
+        )
+
+        // HorizontalScrollView / TextView marquee without source bounds must also be ignored
+        assertFalse(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "android.widget.HorizontalScrollView",
+                scrollDeltaX = 120,
+                scrollDeltaY = 0,
+                fromIndex = -1,
+                toIndex = -1,
+                sourceWidthPx = 0,
+                sourceHeightPx = 0,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+        assertFalse(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "android.widget.TextView",
+                scrollDeltaX = 8,
+                scrollDeltaY = 0,
+                fromIndex = -1,
+                toIndex = -1,
+                sourceWidthPx = 0,
+                sourceHeightPx = 0,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+
+        // Fullscreen ViewPager and RecyclerView horizontal gallery swipes must count AND trigger immediate gallery clear
+        assertTrue(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "androidx.viewpager.widget.ViewPager",
+                scrollDeltaX = 480,
+                scrollDeltaY = 0,
+                fromIndex = 2,
+                toIndex = 3,
+                sourceWidthPx = 1080,
+                sourceHeightPx = 2340,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+        assertTrue(
+            BlurTrackerRules.isHorizontalGallerySwipe(
+                className = "androidx.viewpager.widget.ViewPager",
+                scrollDeltaX = 480,
+                scrollDeltaY = 0,
+                sourceHeightPx = 2340,
+                screenHeightPx = screenH
+            )
+        )
+        assertTrue(
+            BlurTrackerRules.isHorizontalGallerySwipe(
+                className = "androidx.recyclerview.widget.RecyclerView",
+                scrollDeltaX = 320,
+                scrollDeltaY = 10,
+                sourceHeightPx = 2200,
+                screenHeightPx = screenH
+            )
+        )
+
+        // Normal feed vertical scroll counts as meaningful content scroll, not a horizontal gallery swipe
+        assertTrue(
+            BlurTrackerRules.isMeaningfulContentScroll(
+                className = "androidx.recyclerview.widget.RecyclerView",
+                scrollDeltaX = 0,
+                scrollDeltaY = 160,
+                fromIndex = 0,
+                toIndex = 2,
+                sourceWidthPx = 1080,
+                sourceHeightPx = 2200,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH
+            )
+        )
+        assertFalse(
+            BlurTrackerRules.isHorizontalGallerySwipe(
+                className = "androidx.recyclerview.widget.RecyclerView",
+                scrollDeltaX = 0,
+                scrollDeltaY = 160,
+                sourceHeightPx = 2200,
+                screenHeightPx = screenH
+            )
+        )
+    }
 }
