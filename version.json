@@ -1,8 +1,8 @@
 {
-  "versionCode": 51100,
-  "versionName": "5.11",
-  "publishedAt": "2026-12-18T12:58:12Z",
-  "releaseNotes": "• Fix: Lowered collage portrait zoom-crop Porda threshold (0.25 with 2x gender margin) and covered-chest threshold (0.39) so small semi-nude portraits stay blurred even in immersive/chrome-hidden photo viewer mode.\n• Fix: Ignored small scrolling audio tickers/marquees and inline pills so photo-viewer zoom-crop scans never abort mid-scan.\n• Fix: Prevented middle men in crowded group photos from inheriting neighboring women's covered-chest boxes or flipping gender on cropped tiles.\n• Fix: Added immediate blur clear on horizontal gallery/ViewPager swipes and intra-app transitions.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.11/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110442606
+  "versionCode": 51200,
+  "versionName": "5.12",
+  "publishedAt": "2026-12-20T07:50:39Z",
+  "releaseNotes": "• Fix: Automatically pauses SaveGaze's local DNS VPN TUN interface and clears overlays while using trusted banking/MFS apps (bKash, Nagad, Rocket, NexusPay, Upay, Citytouch, CellFin, etc.) so transactions work without VPN detection blocks, and resumes VPN automatically on exit.\n• Fix: Prevented zoom-crop scans from overwriting full-frame male faces with female face hallucinations or cropping boxes that already contain a male face (fixes long-haired men on posters/photos).\n• Fix: Prevented overlapping opposite-gender faces (e.g. a man standing in front of a woman) from merging into one female cluster and flipping the man's face label.\n• Fix: Tightened skin chrominance filter against burgundy/maroon plaid and navy/blue fabrics, and required real nudity/swimwear evidence on headless detections so dressed non-human props/mascots are not falsely blurred.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.12/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110449718
 }
