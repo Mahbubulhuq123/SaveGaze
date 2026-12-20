@@ -372,13 +372,13 @@ fun SettingsScreen(
             )
             SettingsRadioOption(
                 label = "Male",
-                description = "Blur male nudity and swimwear",
+                description = "Blur male bodies (and faces if enabled)",
                 selected = selectedGender == GenderFilter.MALE_ONLY,
                 onClick = { selectGender(GenderFilter.MALE_ONLY) }
             )
             SettingsRadioOption(
                 label = "Female",
-                description = "Blur female nudity and swimwear",
+                description = "Blur exposed female bodies neck to ankle",
                 selected = selectedGender == GenderFilter.FEMALE_ONLY,
                 onClick = { selectGender(GenderFilter.FEMALE_ONLY) }
             )

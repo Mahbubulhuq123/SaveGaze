@@ -1,5 +1,6 @@
 package com.savegaze.ml
 
+import com.savegaze.util.ExposureAndFacialHairRules
 import com.savegaze.util.SyntheticImageRules
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -558,7 +559,12 @@ class HybridGenderFilterTest {
         assertTrue("Male face must be corrected to FACE_MALE", femaleOnly.faces.any { it.label == NudeLabel.FACE_MALE })
 
         val maleOnly = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.MALE_ONLY, false)
-        assertFalse("MALE_ONLY must NOT blur clothed tight-shirt male", maleOnly.hasNsfwContent)
+        assertTrue("MALE_ONLY must blur detected male body even when clothed", maleOnly.hasNsfwContent)
+        assertTrue("MALE_ONLY with blurFaces=false must keep male face protected", maleOnly.protectedFaces.isNotEmpty())
+        assertTrue("MALE_ONLY with blurFaces=false must not emit faceBlurBoxes", maleOnly.faceBlurBoxes.isEmpty())
+
+        val maleOnlyWithFace = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.MALE_ONLY, true)
+        assertTrue("MALE_ONLY with blurFaces=true must blur both body and face", maleOnlyWithFace.hasNsfwContent && maleOnlyWithFace.faceBlurBoxes.isNotEmpty())
 
         val both = NudeNetDetector.filterDetectionsPure(dets, listOf(fullMale), GenderFilter.BOTH, false)
         assertFalse("BOTH must NOT blur clothed tight-shirt male", both.hasNsfwContent)
@@ -859,5 +865,78 @@ class HybridGenderFilterTest {
             blurFaces = false
         )
         assertTrue("Genuine 0.38 BELLY_EXPOSED must blur", realRes.hasNsfwContent)
+    }
+
+    @Test
+    fun facialHairAndFemaleNeckToAnkleRulesSeparateMenModestWomenAndExposedFemales() {
+        // Mustache/beard rule: catches long-haired men while never flipping real women
+        assertTrue("Reed Richards (0.268, st=0.245, bd=0.218) must flip to male", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.268f, 0.245f, 0.218f))
+        assertTrue("Avengers shirtless bearded man (0.511, st=0.829, bd=0.889) must flip to male", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.511f, 0.829f, 0.889f))
+        assertTrue("Qazi (0.40, st=0.206, bd=0.156) must flip to male", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.40f, 0.206f, 0.156f))
+        assertFalse("TellyChakkar mid woman must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.85f, 0.007f, 0.0f))
+        assertFalse("TellyChakkar right woman with shadow (bd=0.001) must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.80f, 0.305f, 0.001f))
+        assertFalse("Reel 2 woman must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.88f, 0.0f, 0.042f))
+        assertFalse("Reel 3 woman must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.83f, 0.001f, 0.075f))
+
+        // Female neck-to-ankle exposure rule: catches all 3 Saved Reels + TellyChakkar V-necks + bare legs
+        assertTrue("Reel 1 Sathyanga scoop-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.307f, 0.553f, 0.576f, 0.103f, 0f))
+        assertTrue("Reel 2 Telly talkies scoop-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.973f, 0.730f, 0.599f, 0.192f, 0f))
+        assertTrue("Reel 3 Iman Vellani spaghetti straps must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.426f, 0.307f, 0.316f, 0.686f, 0f))
+        assertTrue("TellyChakkar mid deep V-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.943f, 0.820f, 0.708f, 0f, 0.016f))
+        assertTrue("TellyChakkar right V-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.963f, 0.386f, 0.222f, 0f, 0f))
+        assertTrue("Bare thighs/legs under modest top must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.05f, 0.02f, 0.0f, 0.0f, 0.56f))
+
+        // Rejects closed modest collars, disconnected embroidery, white pajamas, dreadlocks man, and cartoons
+        assertFalse("4of4 BL modest blue top must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.308f, 0.014f, 0.0f, 0.0f, 0.139f))
+        assertFalse("4of4 TL closed black collar + gold embroidery must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.062f, 0.337f, 0.386f, 0.091f, 0f))
+        assertFalse("Woman behind Qazi modest blue shirt must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.675f, 0.148f, 0.107f, 0.032f, 0.003f))
+        assertFalse("White pajamas modest must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.831f, 0.335f, 0.181f, 0.014f, 0.002f))
+        assertFalse("Dreadlocks man in leopard jacket must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.014f, 0.218f, 0.286f, 0.190f, 0f))
+        assertFalse("Ms. Marvel cartoon must NOT blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.0f, 0.021f, 0.013f, 0.008f, 0f))
+    }
+
+    @Test
+    fun longHairedShirtlessManWithWeakFaceFemaleAndMaleBreastExposedIsNotBlurredInFemaleOnly() {
+        val longHairedManBox = PersonGenderBox(PersonGender.FEMALE, 0.62f, BoundingBox(300f, 780f, 780f, 1820f), 0.08f)
+        val dets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.268f, BoundingBox(438f, 813f, 546f, 903f)),
+            Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.44f, BoundingBox(380f, 1060f, 700f, 1320f)),
+            Detection(NudeLabel.BELLY_EXPOSED, 0.52f, BoundingBox(400f, 1320f, 680f, 1600f))
+        )
+
+        val femaleOnly = NudeNetDetector.filterDetectionsPure(dets, listOf(longHairedManBox), GenderFilter.FEMALE_ONLY, false)
+        assertFalse("Long-haired shirtless man with MALE_BREAST_EXPOSED must NOT blur in FEMALE_ONLY", femaleOnly.hasNsfwContent)
+        assertTrue("His weak FACE_FEMALE must be corrected to FACE_MALE", femaleOnly.faces.any { it.label == NudeLabel.FACE_MALE })
+
+        val maleOnly = NudeNetDetector.filterDetectionsPure(dets, listOf(longHairedManBox), GenderFilter.MALE_ONLY, false)
+        assertTrue("Long-haired shirtless man MUST blur in MALE_ONLY", maleOnly.hasNsfwContent)
+    }
+
+    @Test
+    fun maleOnlyBlursDetectedClothedMaleBodyNeckToAnkleAndFaceWhenEnabled() {
+        val clothedMale = PersonGenderBox(PersonGender.MALE, 0.85f, BoundingBox(120f, 200f, 440f, 1200f), 0.02f)
+        val maleFace = Detection(NudeLabel.FACE_MALE, 0.82f, BoundingBox(220f, 220f, 340f, 350f))
+        val clothedFemale = PersonGenderBox(PersonGender.FEMALE, 0.90f, BoundingBox(580f, 200f, 920f, 1200f), 0.01f)
+        val femaleFace = Detection(NudeLabel.FACE_FEMALE, 0.88f, BoundingBox(690f, 220f, 810f, 350f))
+
+        val resBodyOnly = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(maleFace, femaleFace),
+            personDetections = listOf(clothedMale, clothedFemale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("MALE_ONLY must blur clothed male body", resBodyOnly.hasNsfwContent)
+        assertTrue("Male blur box must be on male column (x < 500)", resBodyOnly.mergedBlurBoxes.any { it.centerX < 500f && it.y1 >= 310f && it.y2 >= 1150f })
+        assertFalse("MALE_ONLY must NEVER blur female", resBodyOnly.mergedBlurBoxes.any { it.centerX > 540f })
+        assertTrue("Male face must stay visible in protectedFaces when blurFaces=false", resBodyOnly.protectedFaces.any { it.centerX < 500f })
+
+        val resWithFaces = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(maleFace, femaleFace),
+            personDetections = listOf(clothedMale, clothedFemale),
+            genderFilter = GenderFilter.MALE_ONLY,
+            blurFaces = true
+        )
+        assertTrue("MALE_ONLY with blurFaces=true must blur male face too", resWithFaces.faceBlurBoxes.any { it.centerX < 500f })
+        assertFalse("MALE_ONLY with blurFaces=true must NOT blur female face", resWithFaces.faceBlurBoxes.any { it.centerX > 540f })
     }
 }
