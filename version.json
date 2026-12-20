@@ -1,8 +1,8 @@
 {
-  "versionCode": 51600,
-  "versionName": "5.16",
-  "publishedAt": "2026-12-20T11:36:00Z",
-  "releaseNotes": "• New: Face-calibrated female neck-to-ankle exposure detection catches even light V-neck, scoop-neck, collarbone, bare shoulder/spaghetti-strap, and bare leg exposure on images & Reels and blurs the full body from neck to ankle (+ face if Blur Faces is ON).\n• New: Male Only mode now blurs any detected male body from neck to ankle (and male faces when Blur Faces is ON) while ignoring females.\n• Fix: Full-length leg scanner now bridges over mid-photo text/headline banners (e.g. news collage captions) so exposed thighs/legs below a banner are fully covered.\n• Fix: Added facial-hair (mustache/beard) correction on weak FACE_FEMALE detections and fixed MALE_BREAST_EXPOSED attachment on long-haired men so mustached/bearded men are no longer falsely blurred in Female Only mode.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.16/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110457854
+  "versionCode": 51700,
+  "versionName": "5.17",
+  "publishedAt": "2026-12-20T11:57:00Z",
+  "releaseNotes": "• New: Face-calibrated female neck-to-ankle exposure detection catches even light V-neck, scoop-neck, collarbone, bare shoulder/spaghetti-strap, and bare leg exposure on images & Reels and blurs the full body from neck to ankle (+ face if Blur Faces is ON).\n• New: Male Only mode now blurs any detected male body from neck to ankle (and male faces when Blur Faces is ON) while ignoring females.\n• Fix: Full-length coverage extends cleanly past floating white/dark caption banners across multi-column portraits, while preventing men below split-screen videos from horizontally chopping upper female blur boxes.\n• Fix: Added facial-hair (mustache/beard) correction on weak FACE_FEMALE detections and fixed MALE_BREAST_EXPOSED attachment on long-haired men so mustached/bearded men are no longer falsely blurred in Female Only mode.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.17/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110458458
 }
