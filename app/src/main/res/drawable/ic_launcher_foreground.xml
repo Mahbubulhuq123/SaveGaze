@@ -4,12 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Shield Outline and Eye Shape representing SaveGaze Protection -->
-    <path
-        android:fillColor="#6750A4"
-        android:pathData="M54,20 L30,30 L30,55 C30,70 40,83 54,88 C68,83 78,70 78,55 L78,30 Z" />
+    <!-- Monochrome Shield Outline and Twin Eyes for Notifications & Themed Icons -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,40 C44,40 36,48 36,54 C36,60 44,68 54,68 C64,68 72,60 72,54 C72,48 64,40 54,40 Z M54,62 C49.58,62 46,58.42 46,54 C46,49.58 49.58,46 54,46 C58.42,46 62,49.58 62,54 C62,58.42 58.42,62 54,62 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M54,20 L80,31 L80,53 C80,70 69,82 54,88 C39,82 28,70 28,53 L28,31 Z M54,26 L74,35 L74,53 C74,66.5 65.5,76.5 54,81.8 C42.5,76.5 34,66.5 34,53 L34,35 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M36,52 C38.8,47.5 41.6,45.8 44,45.8 C46.4,45.8 49.2,47.5 52,52 C49.2,56.5 46.4,58.2 44,58.2 C41.6,58.2 38.8,56.5 36,52 Z M38.8,52 C40.6,49.4 42.3,48.4 44,48.4 C45.7,48.4 47.4,49.4 49.2,52 C47.4,54.6 45.7,55.6 44,55.6 C42.3,55.6 40.6,54.6 38.8,52 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M56,52 C58.8,47.5 61.6,45.8 64,45.8 C66.4,45.8 69.2,47.5 72,52 C69.2,56.5 66.4,58.2 64,58.2 C61.6,58.2 58.8,56.5 56,52 Z M58.8,52 C60.6,49.4 62.3,48.4 64,48.4 C65.7,48.4 67.4,49.4 69.2,52 C67.4,54.6 65.7,55.6 64,55.6 C62.3,55.6 60.6,54.6 58.8,52 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,49.8 C45.2,49.8 46.2,50.8 46.2,52 C46.2,53.2 45.2,54.2 44,54.2 C42.8,54.2 41.8,53.2 41.8,52 C41.8,50.8 42.8,49.8 44,49.8 Z M64,49.8 C65.2,49.8 66.2,50.8 66.2,52 C66.2,53.2 65.2,54.2 64,54.2 C62.8,54.2 61.8,53.2 61.8,52 C61.8,50.8 62.8,49.8 64,49.8 Z" />
 </vector>
-
