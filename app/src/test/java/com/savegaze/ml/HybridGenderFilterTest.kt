@@ -1030,5 +1030,22 @@ class HybridGenderFilterTest {
             blurFaces = false
         )
         assertTrue("Middle woman must extend past tiny weak circular inset at y=1147: ${resWithTinyInsetMale.mergedBlurBoxes}", resWithTinyInsetMale.mergedBlurBoxes.any { it.y2 > 1400f })
+
+        // High-confidence (0.774) tiny PiP inset face inside a full Porda M box below Middle Woman must NOT truncate her vertical reach
+        val resWithHighConfPipInset = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.86f, BoundingBox(435.9f, 631.2f, 653.1f, 840.1f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.50f, BoundingBox(420f, 940f, 680f, 1090f)),
+                Detection(NudeLabel.BELLY_EXPOSED, 0.45f, BoundingBox(440f, 1060f, 660f, 1120f)),
+                Detection(NudeLabel.FACE_MALE, 0.774f, BoundingBox(504f, 1154f, 568f, 1215f))
+            ),
+            personDetections = listOf(
+                PersonGenderBox(PersonGender.FEMALE, 0.99f, BoundingBox(356f, 474f, 716f, 1105f), 0.0f),
+                PersonGenderBox(PersonGender.MALE, 0.70f, BoundingBox(420f, 1100f, 660f, 1410f), 0.02f)
+            ),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Middle woman must extend past high-confidence tiny PiP inset at y=1154: ${resWithHighConfPipInset.mergedBlurBoxes}", resWithHighConfPipInset.mergedBlurBoxes.any { it.y2 > 1400f })
     }
 }

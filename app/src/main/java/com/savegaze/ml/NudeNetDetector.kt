@@ -867,9 +867,11 @@ class NudeNetDetector(
                             if (of in c.faces) continue
                             if (of.box.centerX !in colLeft..colRight) continue
                             val isOpposite = of in oppositeFacesForClamp
+                            val isTinyPipInsetFace = !isWideSplitScreenSubject && face != null &&
+                                of.box.width < face.box.width * 0.45f
                             val isTinyWeakInsetFace = isOpposite && face != null &&
                                 of.confidence < 0.38f && of.box.width < face.box.width * 0.45f
-                            if (isTinyWeakInsetFace) continue
+                            if ((isOpposite && isTinyPipInsetFace) || isTinyWeakInsetFace) continue
                             val outsidePBox = pBox == null || of.box.y1 >= pBox.y2 - 20f
                             val isBelowThreshold = if (isOpposite) {
                                 of.box.y1 > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f
@@ -881,12 +883,16 @@ class NudeNetDetector(
                             }
                         }
                         for (oc in oppositeGenderClusters) {
+                            val isTinyPipInsetCluster = !isWideSplitScreenSubject && face != null && (
+                                (oc.faces.isNotEmpty() && oc.faces.all { it.box.width < face.box.width * 0.45f }) ||
+                                    (oc.faces.isEmpty() && oc.width < face.box.width * 1.40f && oc.height < face.box.height * 1.65f)
+                                )
                             val pb = oc.primaryPersonBox
                             val hasStrongClearPorda = pb != null && pb.confidence >= 0.45f && pb.oppositeConfidence < 0.10f && !pb.fromCroppedTile
                             val isTinyWeakInsetCluster = face != null && !hasStrongClearPorda &&
                                 (oc.faces.isEmpty() || oc.faces.all { it.confidence < 0.38f && it.box.width < face.box.width * 0.45f }) &&
                                 (pb == null || pb.confidence < 0.45f || pb.oppositeConfidence >= 0.10f || pb.fromCroppedTile)
-                            if (isTinyWeakInsetCluster) continue
+                            if (isTinyPipInsetCluster || isTinyWeakInsetCluster) continue
                             if (oc.centerX in colLeft..colRight && oc.minY > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f) {
                                 limit = minOf(limit, (oc.minY - 6f).coerceAtLeast(refBottomY))
                             }
@@ -962,6 +968,17 @@ class NudeNetDetector(
                                     finalRight = maxOf(finalRight, legExtent.right + 8f)
                                 }
                             }
+                        }
+                        if (bitmap != null) {
+                            try {
+                                Log.d(
+                                    TAG,
+                                    "bodyBox face=${face.box} pBox=$pBox parts=${partsInCluster.size} wide=$isWideSplitScreenSubject " +
+                                        "natY=$naturalBottomY contY=$containerBottom nextY=$nextFaceTopY " +
+                                        "oppC=${oppositeGenderClusters.size} oppF=${oppositeFacesForClamp.size} " +
+                                        "out=(${finalLeft.toInt()},${topY.toInt()},${finalRight.toInt()},${bottomY.toInt()})"
+                                )
+                            } catch (_: Throwable) {}
                         }
                         BoundingBox(finalLeft, topY, finalRight, bottomY)
                     } else if (pBox != null) {
