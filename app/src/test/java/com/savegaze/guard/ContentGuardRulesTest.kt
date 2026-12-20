@@ -344,4 +344,50 @@ class ContentGuardRulesTest {
             assertFalse("$pkg must NOT keep finance VPN pause alive", ContentGuardRules.shouldKeepFinanceVpnPause(pkg))
         }
     }
+
+    @Test
+    fun blurSettingsProtectionFollowsGenderAndThresholdRules() {
+        // Sensitivity is never locked by uninstall protection
+        assertFalse(ContentGuardRules.requiresChallengeForSensitivityChange())
+
+        // Blur protection is active ONLY when BOTH tamperEnabled AND genderFilter != NONE
+        assertFalse(ContentGuardRules.isBlurProtectionActive(false, com.savegaze.ml.GenderFilter.NONE))
+        assertFalse(ContentGuardRules.isBlurProtectionActive(false, com.savegaze.ml.GenderFilter.FEMALE_ONLY))
+        assertFalse(ContentGuardRules.isBlurProtectionActive(true, com.savegaze.ml.GenderFilter.NONE))
+        assertTrue(ContentGuardRules.isBlurProtectionActive(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY))
+        assertTrue(ContentGuardRules.isBlurProtectionActive(true, com.savegaze.ml.GenderFilter.MALE_ONLY))
+        assertTrue(ContentGuardRules.isBlurProtectionActive(true, com.savegaze.ml.GenderFilter.BOTH))
+
+        // Blur radius: < 5 px requires unlock only when protection is active; >= 5 px is always free
+        assertTrue(ContentGuardRules.requiresChallengeForBlurRadiusChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 4))
+        assertTrue(ContentGuardRules.requiresChallengeForBlurRadiusChange(true, com.savegaze.ml.GenderFilter.BOTH, 0))
+        assertFalse(ContentGuardRules.requiresChallengeForBlurRadiusChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 5))
+        assertFalse(ContentGuardRules.requiresChallengeForBlurRadiusChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 25))
+        assertFalse(ContentGuardRules.requiresChallengeForBlurRadiusChange(true, com.savegaze.ml.GenderFilter.NONE, 0))
+        assertFalse(ContentGuardRules.requiresChallengeForBlurRadiusChange(false, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 0))
+
+        // Opacity: < 50% requires unlock only when protection is active; >= 50% is always free
+        assertTrue(ContentGuardRules.requiresChallengeForOpacityChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 49))
+        assertTrue(ContentGuardRules.requiresChallengeForOpacityChange(true, com.savegaze.ml.GenderFilter.MALE_ONLY, 0))
+        assertFalse(ContentGuardRules.requiresChallengeForOpacityChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 50))
+        assertFalse(ContentGuardRules.requiresChallengeForOpacityChange(true, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 100))
+        assertFalse(ContentGuardRules.requiresChallengeForOpacityChange(true, com.savegaze.ml.GenderFilter.NONE, 25))
+        assertFalse(ContentGuardRules.requiresChallengeForOpacityChange(false, com.savegaze.ml.GenderFilter.FEMALE_ONLY, 25))
+
+        // Gender change order: NONE -> FEMALE is free even with tamper ON; subsequent change requires challenge
+        assertFalse(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.NONE,
+                target = com.savegaze.ml.GenderFilter.FEMALE_ONLY
+            )
+        )
+        assertTrue(
+            ContentGuardRules.requiresChallengeForGenderChange(
+                tamperEnabled = true,
+                current = com.savegaze.ml.GenderFilter.FEMALE_ONLY,
+                target = com.savegaze.ml.GenderFilter.NONE
+            )
+        )
+    }
 }

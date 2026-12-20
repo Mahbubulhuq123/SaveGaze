@@ -104,7 +104,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val blurIntensityFlow: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[Keys.BLUR_INTENSITY] ?: 25
+        (prefs[Keys.BLUR_INTENSITY] ?: 25).coerceIn(0, 40)
     }
 
     val isEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -125,7 +125,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val blurOpacityFlow: Flow<Int> = context.dataStore.data.map { prefs ->
-        (prefs[Keys.BLUR_OPACITY] ?: 100).coerceIn(50, 100)
+        (prefs[Keys.BLUR_OPACITY] ?: 100).coerceIn(0, 100)
     }
 
     val blurFacesFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -332,7 +332,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setBlurIntensity(value: Int) {
-        context.dataStore.edit { it[Keys.BLUR_INTENSITY] = value }
+        context.dataStore.edit { it[Keys.BLUR_INTENSITY] = value.coerceIn(0, 40) }
     }
 
     suspend fun setIsEnabled(enabled: Boolean) {
@@ -348,7 +348,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setBlurOpacity(opacity: Int) {
-        context.dataStore.edit { it[Keys.BLUR_OPACITY] = opacity.coerceIn(50, 100) }
+        context.dataStore.edit { it[Keys.BLUR_OPACITY] = opacity.coerceIn(0, 100) }
     }
 
     suspend fun setBlurFaces(enabled: Boolean) {

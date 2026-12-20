@@ -276,6 +276,25 @@ object ContentGuardRules {
         return tamperEnabled && current != com.savegaze.ml.GenderFilter.NONE
     }
 
+    fun isBlurProtectionActive(
+        tamperEnabled: Boolean,
+        genderFilter: com.savegaze.ml.GenderFilter
+    ): Boolean = tamperEnabled && genderFilter != com.savegaze.ml.GenderFilter.NONE
+
+    fun requiresChallengeForSensitivityChange(): Boolean = false
+
+    fun requiresChallengeForBlurRadiusChange(
+        tamperEnabled: Boolean,
+        genderFilter: com.savegaze.ml.GenderFilter,
+        targetRadiusPx: Int
+    ): Boolean = isBlurProtectionActive(tamperEnabled, genderFilter) && targetRadiusPx < 5
+
+    fun requiresChallengeForOpacityChange(
+        tamperEnabled: Boolean,
+        genderFilter: com.savegaze.ml.GenderFilter,
+        targetOpacityPercent: Int
+    ): Boolean = isBlurProtectionActive(tamperEnabled, genderFilter) && targetOpacityPercent < 50
+
     fun resolveEffectiveWindowPackage(eventPkg: String, activeWindowPkg: String?): String {
         val active = activeWindowPkg?.trim().orEmpty()
         return if (active.isNotEmpty()) active else eventPkg.trim()

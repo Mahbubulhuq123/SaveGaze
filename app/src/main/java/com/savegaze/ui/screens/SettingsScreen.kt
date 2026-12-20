@@ -401,18 +401,19 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = ext.cardBorder)
 
+            val blurProtectionActive = ContentGuardRules.isBlurProtectionActive(tamperEnabled, selectedGender)
             SettingsSwitchRow(
                 title = "Blur faces",
                 subtitle = "Also cover faces for the selected gender",
                 checked = blurFaces,
                 modifier = Modifier.registerSettingsSection(SettingsSection.FACE, sectionOffsets),
                 onCheckedChange = { checked ->
-                    if (!checked) {
+                    if (!checked && blurProtectionActive) {
                         runGatedIfProtected("Disable Face Blurring") {
                             coroutineScope.launch { preferencesManager.setBlurFaces(false) }
                         }
                     } else {
-                        coroutineScope.launch { preferencesManager.setBlurFaces(true) }
+                        coroutineScope.launch { preferencesManager.setBlurFaces(checked) }
                     }
                 }
             )
@@ -445,16 +446,7 @@ fun SettingsScreen(
                     value = sensitivity,
                     onValueChange = { sensitivity = it },
                     onValueChangeFinished = {
-                        if (sensitivity > sensitivityPreference && tamperEnabled) {
-                            val target = sensitivity
-                            sensitivity = sensitivityPreference
-                            runGatedIfProtected("Loosen Detection Sensitivity") {
-                                sensitivity = target
-                                coroutineScope.launch { preferencesManager.setSensitivity(target) }
-                            }
-                        } else {
-                            coroutineScope.launch { preferencesManager.setSensitivity(sensitivity) }
-                        }
+                        coroutineScope.launch { preferencesManager.setSensitivity(sensitivity) }
                     },
                     valueRange = 0.15f..0.45f,
                     colors = SliderDefaults.colors(
@@ -505,10 +497,19 @@ fun SettingsScreen(
                     value = blurIntensity.toFloat(),
                     onValueChange = { blurIntensity = it.roundToInt() },
                     onValueChangeFinished = {
-                        coroutineScope.launch { preferencesManager.setBlurIntensity(blurIntensity) }
+                        val target = blurIntensity
+                        if (ContentGuardRules.requiresChallengeForBlurRadiusChange(tamperEnabled, selectedGender, target)) {
+                            blurIntensity = blurIntensityPreference
+                            runGatedIfProtected("Lower Blur Radius Below 5 px") {
+                                blurIntensity = target
+                                coroutineScope.launch { preferencesManager.setBlurIntensity(target) }
+                            }
+                        } else {
+                            coroutineScope.launch { preferencesManager.setBlurIntensity(target) }
+                        }
                     },
-                    valueRange = 10f..40f,
-                    steps = 29,
+                    valueRange = 0f..40f,
+                    steps = 39,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary
@@ -516,14 +517,22 @@ fun SettingsScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Light",
+                        text = "0 px",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = "Heavy",
+                        text = "40 px",
                         style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (blurProtectionActive) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Values below 5 px require unlock",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -799,6 +808,19 @@ fun SettingsScreen(
             HorizontalDivider(color = ext.cardBorder)
 
             val displayOpacity = sliderOpacity.roundToInt()
+            val opacityProtectionActive = ContentGuardRules.isBlurProtectionActive(tamperEnabled, selectedGender)
+            val applyOpacity: (Int) -> Unit = { targetPct ->
+                if (ContentGuardRules.requiresChallengeForOpacityChange(tamperEnabled, selectedGender, targetPct)) {
+                    sliderOpacity = blurOpacity.toFloat()
+                    runGatedIfProtected("Lower Overlay Opacity Below 50%") {
+                        sliderOpacity = targetPct.toFloat()
+                        coroutineScope.launch { preferencesManager.setBlurOpacity(targetPct) }
+                    }
+                } else {
+                    sliderOpacity = targetPct.toFloat()
+                    coroutineScope.launch { preferencesManager.setBlurOpacity(targetPct) }
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -826,10 +848,10 @@ fun SettingsScreen(
                     value = sliderOpacity,
                     onValueChange = { sliderOpacity = it },
                     onValueChangeFinished = {
-                        coroutineScope.launch { preferencesManager.setBlurOpacity(sliderOpacity.roundToInt()) }
+                        applyOpacity(sliderOpacity.roundToInt())
                     },
-                    valueRange = 50f..100f,
-                    steps = 9,
+                    valueRange = 0f..100f,
+                    steps = 19,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary
@@ -842,16 +864,21 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(100 to "100%", 90 to "90%", 75 to "75%", 60 to "60%").forEach { (pct, label) ->
+                    listOf(100 to "100%", 75 to "75%", 50 to "50%", 25 to "25%").forEach { (pct, label) ->
                         OpacityPresetChip(
                             label = label,
                             selected = displayOpacity == pct,
-                            onClick = {
-                                sliderOpacity = pct.toFloat()
-                                coroutineScope.launch { preferencesManager.setBlurOpacity(pct) }
-                            }
+                            onClick = { applyOpacity(pct) }
                         )
                     }
+                }
+                if (opacityProtectionActive) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Values below 50% require unlock",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -1048,4 +1048,29 @@ class HybridGenderFilterTest {
         )
         assertTrue("Middle woman must extend past high-confidence tiny PiP inset at y=1154: ${resWithHighConfPipInset.mergedBlurBoxes}", resWithHighConfPipInset.mergedBlurBoxes.any { it.y2 > 1400f })
     }
+
+    @Test
+    fun shearedTopTileHalfFaceContainedInFullSameGenderFaceIsSuppressed() {
+        // Exact Post 2 (Amrapali) geometry: TOP58 tile cut produced a sheared half-face whose y1=1195.6
+        // was slightly above the full face's y1=1203.1 while being 95.4% contained inside the full face.
+        val fullFace = Detection(NudeLabel.FACE_FEMALE, 0.870f, BoundingBox(507.8f, 1203.1f, 960.9f, 1649.2f))
+        val shearedHalfFace = Detection(NudeLabel.FACE_FEMALE, 0.766f, BoundingBox(514.3f, 1195.6f, 952.6f, 1357.5f))
+
+        val deduped = NudeNetDetector.suppressContainedSameGenderFaces(listOf(shearedHalfFace, fullFace))
+        assertEquals("Only the full face should survive containment dedup", 1, deduped.size)
+        assertEquals(fullFace.box, deduped.first().box)
+
+        // Even if the sheared half-face scores slightly higher, the much fuller face still wins
+        val higherConfSheared = shearedHalfFace.copy(confidence = 0.90f)
+        val dedupedReversed = NudeNetDetector.suppressContainedSameGenderFaces(listOf(higherConfSheared, fullFace))
+        assertEquals(1, dedupedReversed.size)
+        assertEquals(fullFace.box, dedupedReversed.first().box)
+
+        // Distinct side-by-side same-gender faces (Mahhi left + Amrapali right) must both survive
+        val leftFace = Detection(NudeLabel.FACE_FEMALE, 0.85f, BoundingBox(45f, 1140f, 385f, 1520f))
+        val pair = NudeNetDetector.suppressContainedSameGenderFaces(listOf(leftFace, fullFace, shearedHalfFace))
+        assertEquals("Both distinct women's faces must remain", 2, pair.size)
+        assertTrue(pair.any { it.box == leftFace.box })
+        assertTrue(pair.any { it.box == fullFace.box })
+    }
 }

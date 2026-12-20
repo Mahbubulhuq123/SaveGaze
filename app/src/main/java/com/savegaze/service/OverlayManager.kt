@@ -183,7 +183,7 @@ class OverlayManager(private val context: Context) {
     fun setStyleAndOpacity(style: BlurStyle, opacityPercent: Int) {
         mainHandler.post {
             currentStyle = style
-            currentOpacity = opacityPercent.coerceIn(50, 100)
+            currentOpacity = opacityPercent.coerceIn(0, 100)
             overlayView?.setStyleAndOpacity(currentStyle, currentOpacity)
         }
     }
@@ -490,7 +490,7 @@ class OverlayManager(private val context: Context) {
 
         fun setStyleAndOpacity(style: BlurStyle, opacityPercent: Int) {
             currentStyle = style
-            currentOpacity = opacityPercent.coerceIn(50, 100)
+            currentOpacity = opacityPercent.coerceIn(0, 100)
             updatePaints()
             invalidate()
         }

@@ -290,12 +290,20 @@ private fun isWarmOrDeepSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
 
-    // 1. Standard warm human skin cluster (rejects burgundy/magenta fabrics where B far exceeds G)
+    // 1. Standard warm + golden stage-lit human skin cluster (rejects burgundy/magenta fabrics where B far exceeds G)
     val isWarmSkin = (r > 32 && g > 20 && b > 14) &&
         chroma >= 14 &&
         (r > g && r > b && (r - g) >= 6 && b <= g + 12) &&
-        (cb in 74..130) &&
-        (cr in 132..176)
+        (cb in 70..132) &&
+        (cr in 132..188) &&
+        (cr <= 176 || (r > 90 && (r - g) >= 16 && (r - b) >= 28))
+
+    // 1b. Soft pink/cool stage-lit human skin cluster (rejects gray, white, blue, and purple cloth)
+    val isSoftPinkSkin = (r > 100 && g > 70 && b > 70) &&
+        chroma >= 14 &&
+        (r >= g + 12 && r >= b + 6 && b <= g + 24) &&
+        (cb in 118..134) &&
+        (cr in 134..172)
 
     // 2. Deep melanin / low-light skin cluster (indoor mirror / dim ambient lighting)
     val isDeepSkin = (r in 24..75 && g in 14..55 && b in 10..45) &&
@@ -304,7 +312,7 @@ private fun isWarmOrDeepSkinPixel(r: Int, g: Int, b: Int): Boolean {
         (cb in 78..132) &&
         (cr in 131..176)
 
-    return isWarmSkin || isDeepSkin
+    return isWarmSkin || isSoftPinkSkin || isDeepSkin
 }
 
 private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
@@ -538,12 +546,21 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val neck = zoneMatchFrac(fcx - fw * 0.25f, fy2 + fh * 0.10f, fcx + fw * 0.25f, fy2 + fh * 0.38f, torsoBottom)
     val vneck = zoneMatchFrac(fcx - fw * 0.22f, fy2 + fh * 0.38f, fcx + fw * 0.22f, fy2 + fh * 1.05f, torsoBottom)
     val deepv = zoneMatchFrac(fcx - fw * 0.20f, fy2 + fh * 0.58f, fcx + fw * 0.20f, fy2 + fh * 1.10f, torsoBottom)
-    val shldr = if (fh >= 42f) {
+    val shldrBase = if (fh >= 42f) {
         maxOf(
             zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom),
             zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom)
         )
     } else 0f
+    // For large foreground portraits where a headline banner crops personBox.y2, scan past the banner for bare arms/back
+    val shldrExt = if (fh >= 120f) {
+        val extBottom = maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f))
+        maxOf(
+            zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom),
+            zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom)
+        )
+    } else 0f
+    val shldr = maxOf(shldrBase, shldrExt)
     val legs = if (personBox != null && (personBox.y2 - fy2) >= fh * 2.5f) {
         zoneMatchFrac(
             personBox.x1 + personBox.width * 0.12f,

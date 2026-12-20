@@ -241,7 +241,9 @@ class NudeNetDetector(
                     protectedFaces = emptyList()
                 )
             }
-            val rawFaces = suppressOverlappingOppositeFaces(detections.filter { it.label.isFace })
+            val rawFaces = suppressOverlappingOppositeFaces(
+                suppressContainedSameGenderFaces(detections.filter { it.label.isFace })
+            )
             val allFaces = if (bitmap != null) {
                 rawFaces.map { f ->
                     if (f.label == NudeLabel.FACE_FEMALE && bitmap.hasLikelyMaleFacialHair(f.box, f.confidence)) {
@@ -1178,6 +1180,39 @@ class NudeNetDetector(
         }
 
         /**
+         * Drops sheared/tile-cropped same-gender partial faces that are >= 65% contained inside
+         * a fuller same-gender face box (e.g. a top-tile cut across a large portrait face whose
+         * IoU falls below 0.45 but whose smaller y1 would otherwise hijack cluster.primaryFace).
+         */
+        fun suppressContainedSameGenderFaces(faces: List<Detection>): List<Detection> {
+            if (faces.size <= 1) return faces
+            val sorted = faces.sortedByDescending { it.confidence }
+            val kept = mutableListOf<Detection>()
+            for (cand in sorted) {
+                val overlapIdx = kept.indexOfFirst { ex ->
+                    if (ex.label != cand.label) return@indexOfFirst false
+                    val a = ex.box
+                    val b = cand.box
+                    val ix = (minOf(a.x2, b.x2) - maxOf(a.x1, b.x1)).coerceAtLeast(0f)
+                    val iy = (minOf(a.y2, b.y2) - maxOf(a.y1, b.y1)).coerceAtLeast(0f)
+                    val minArea = minOf(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+                    (ix * iy) / minArea >= 0.65f
+                }
+                if (overlapIdx < 0) {
+                    kept.add(cand)
+                } else {
+                    val ex = kept[overlapIdx]
+                    val exArea = ex.box.width * ex.box.height
+                    val candArea = cand.box.width * cand.box.height
+                    if (candArea > exArea * 1.6f && cand.confidence >= ex.confidence * 0.80f) {
+                        kept[overlapIdx] = cand
+                    }
+                }
+            }
+            return kept
+        }
+
+        /**
          * Resolves overlapping FACE_FEMALE and FACE_MALE boxes on the exact same face (IoU > 0.40)
          * so a low-confidence phantom opposite-gender face cannot poison cluster gender inference.
          */
@@ -1595,11 +1630,26 @@ class NudeNetDetector(
             while (sorted.isNotEmpty()) {
                 val best = sorted.removeAt(0)
                 kept.add(best)
-                sorted.removeAll { other -> best.box.iou(other.box) > iouThreshold }
+                sorted.removeAll { other ->
+                    if (best.box.iou(other.box) > iouThreshold) {
+                        true
+                    } else if (best.label.isFace) {
+                        val bestArea = (best.box.width * best.box.height).coerceAtLeast(1f)
+                        val otherArea = (other.box.width * other.box.height).coerceAtLeast(1f)
+                        val ix = (minOf(best.box.x2, other.box.x2) - maxOf(best.box.x1, other.box.x1)).coerceAtLeast(0f)
+                        val iy = (minOf(best.box.y2, other.box.y2) - maxOf(best.box.y1, other.box.y1)).coerceAtLeast(0f)
+                        val minArea = minOf(bestArea, otherArea)
+                        otherArea <= bestArea * 1.6f && (ix * iy) / minArea >= 0.65f
+                    } else {
+                        false
+                    }
+                }
             }
             kept
         }
-        val faces = suppressOverlappingOppositeFaces(perClass.filter { it.label.isFace })
+        val faces = suppressOverlappingOppositeFaces(
+            suppressContainedSameGenderFaces(perClass.filter { it.label.isFace })
+        )
         val nonFaces = perClass.filterNot { it.label.isFace }
         return faces + nonFaces
     }
