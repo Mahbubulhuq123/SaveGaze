@@ -830,4 +830,34 @@ class HybridGenderFilterTest {
             )
         )
     }
+
+    @Test
+    fun weakBellyExposedHallucinationOnClothedShirtDoesNotBlurAtMaxSensitivity() {
+        val person = PersonGenderBox(PersonGender.FEMALE, 0.556f, BoundingBox(5f, 584f, 264f, 1353f), 0.012f)
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.42f, BoundingBox(75f, 678f, 158f, 755f))
+
+        // Weak 0.185 BELLY_EXPOSED hallucination on a warm-lit white T-shirt must NOT blur
+        val weakRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                face,
+                Detection(NudeLabel.BELLY_EXPOSED, 0.185f, BoundingBox(64f, 895f, 190f, 1021f))
+            ),
+            personDetections = listOf(person),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Weak 0.185 BELLY_EXPOSED hallucination on clothed shirt must NOT blur", weakRes.hasNsfwContent)
+
+        // Genuine 0.38 BELLY_EXPOSED (crop top / midriff) MUST blur
+        val realRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                face,
+                Detection(NudeLabel.BELLY_EXPOSED, 0.38f, BoundingBox(64f, 895f, 190f, 1021f))
+            ),
+            personDetections = listOf(person),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Genuine 0.38 BELLY_EXPOSED must blur", realRes.hasNsfwContent)
+    }
 }

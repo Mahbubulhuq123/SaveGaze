@@ -261,6 +261,8 @@ class NudeNetDetector(
                         NudeLabel.MALE_BREAST_EXPOSED -> bitmap.getSkinFraction(det.box) >= 0.10f
                         NudeLabel.ARMPITS_EXPOSED ->
                             det.confidence >= 0.38f && bitmap.getSkinFraction(det.box) >= 0.18f
+                        NudeLabel.BELLY_EXPOSED ->
+                            det.confidence >= 0.28f && bitmap.getSkinFraction(det.box) >= 0.16f
                         NudeLabel.BUTTOCKS_COVERED,
                         NudeLabel.FEMALE_GENITALIA_COVERED,
                         NudeLabel.ANUS_COVERED ->
@@ -558,7 +560,7 @@ class NudeNetDetector(
                         it.label == NudeLabel.FEMALE_GENITALIA_COVERED ||
                         it.label == NudeLabel.BUTTOCKS_COVERED ||
                         it.label == NudeLabel.ANUS_COVERED ||
-                        it.label == NudeLabel.BELLY_EXPOSED ||
+                        (it.label == NudeLabel.BELLY_EXPOSED && it.confidence >= 0.28f) ||
                         (it.label == NudeLabel.ARMPITS_EXPOSED && it.confidence >= 0.72f && c.faces.isNotEmpty()) ||
                         (it.label == NudeLabel.FEMALE_BREAST_COVERED && (it.confidence >= 0.28f || bitmap != null))
                 }
@@ -1394,8 +1396,8 @@ class NudeNetDetector(
                 NudeLabel.BUTTOCKS_EXPOSED,
                 NudeLabel.ANUS_EXPOSED -> minOf(confidenceThreshold, 0.18f)
                 NudeLabel.FEET_EXPOSED -> minOf(confidenceThreshold, 0.16f)
-                NudeLabel.ARMPITS_EXPOSED,
-                NudeLabel.BELLY_EXPOSED -> minOf(confidenceThreshold, 0.20f)
+                NudeLabel.ARMPITS_EXPOSED -> minOf(confidenceThreshold, 0.20f)
+                NudeLabel.BELLY_EXPOSED -> maxOf(confidenceThreshold, 0.26f)
                 NudeLabel.MALE_BREAST_EXPOSED,
                 NudeLabel.MALE_GENITALIA_EXPOSED -> minOf(confidenceThreshold, 0.18f)
                 NudeLabel.FEMALE_GENITALIA_COVERED,
