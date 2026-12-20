@@ -179,7 +179,7 @@ object BlurTrackerRules {
             trackedBoxes.clear()
             return emptyList()
         }
-        if (isCleanWindowCapture && isSceneCut && candidateBoxes.isEmpty()) {
+        if (isSceneCut && candidateBoxes.isEmpty()) {
             trackedBoxes.clear()
             return emptyList()
         }
@@ -338,10 +338,13 @@ object BlurTrackerRules {
                     !(sinceSeen <= 850L || (sinceAnchor <= 450L && sinceSeen <= 1_800L))
                 }
             }
+        } else if (isSceneCut) {
+            val kept = trackedBoxes.filterIndexed { idx, _ -> idx in matched }
+            trackedBoxes.clear()
+            trackedBoxes.addAll(kept)
         } else {
             val holdTimeMs = when {
                 didScroll -> 120L
-                isSceneCut -> 450L
                 isStaticScreen -> 2400L
                 else -> 1200L
             }

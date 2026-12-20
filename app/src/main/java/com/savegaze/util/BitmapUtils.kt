@@ -350,7 +350,7 @@ object ExposureAndFacialHairRules {
         shoulderRatio: Float,
         legsRatio: Float
     ): Boolean {
-        return (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.20f) || vneckRatio >= 0.50f)) ||
+        return (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.14f) || vneckRatio >= 0.50f)) ||
             shoulderRatio >= 0.34f ||
             legsRatio >= 0.18f
     }
@@ -720,7 +720,7 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
             val rp = this.getPixel(bWidth - 7, y)
             val leftIsLight = ((lp shr 16) and 0xFF) >= 235 && ((lp shr 8) and 0xFF) >= 235 && (lp and 0xFF) >= 235
             val rightIsLight = ((rp shr 16) and 0xFF) >= 235 && ((rp shr 8) and 0xFF) >= 235 && (rp and 0xFF) >= 235
-            if (!leftIsLight && !rightIsLight) {
+            if (!leftIsLight || !rightIsLight) {
                 matchesBoundary = false
             }
         }
@@ -769,6 +769,40 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
         }
     }
     return bHeight.toFloat()
+}
+
+/**
+ * Fast (~0.2ms) check for a landscape/square video letterboxed inside a portrait Reel/video screen
+ * (both top 6%..22% and bottom 72%..88% bands are dark).
+ */
+fun Bitmap.isPortraitLetterboxed(): Boolean {
+    val bW = this.width
+    val bH = this.height
+    if (bW < 64 || bH <= 600 || bH.toFloat() / bW.toFloat() <= 1.35f) return false
+
+    fun darkFrac(y0Frac: Float, y1Frac: Float): Float {
+        val y0 = (bH * y0Frac).toInt().coerceIn(0, bH - 1)
+        val y1 = (bH * y1Frac).toInt().coerceIn(y0, bH - 1)
+        val x0 = (bW * 0.12f).toInt().coerceIn(0, bW - 1)
+        val x1 = (bW * 0.88f).toInt().coerceIn(x0, bW - 1)
+        var dark = 0
+        var total = 0
+        for (ri in 0 until 6) {
+            val y = y0 + ((y1 - y0) * ri) / 5
+            for (ci in 0 until 8) {
+                val x = x0 + ((x1 - x0) * ci) / 7
+                val p = this.getPixel(x, y)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                if (maxOf(r, g, b) <= 42) dark++
+                total++
+            }
+        }
+        return if (total > 0) dark.toFloat() / total.toFloat() else 0f
+    }
+
+    return darkFrac(0.06f, 0.22f) >= 0.80f && darkFrac(0.72f, 0.88f) >= 0.80f
 }
 
 data class LegExtent(

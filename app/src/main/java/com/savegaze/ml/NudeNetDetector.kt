@@ -13,6 +13,7 @@ import com.savegaze.util.hasExposedFemaleNeckToAnkle
 import com.savegaze.util.hasHumanSkin
 import com.savegaze.util.hasLikelyMaleFacialHair
 import com.savegaze.util.isLikelySyntheticOrAnimation
+import com.savegaze.util.isPortraitLetterboxed
 import com.savegaze.util.toTopLeftLetterboxFloatBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -814,12 +815,17 @@ class NudeNetDetector(
             }
 
             // Strip any intimate part directly under an opposite-gender face or opposite-gender person cluster
+            fun isUnreliableHeadlessSeamSliver(c: PersonCluster): Boolean {
+                val pb = c.primaryPersonBox ?: return false
+                return c.faces.isEmpty() && pb.fromCroppedTile &&
+                    (c.height < c.width * 0.55f || pb.oppositeConfidence >= 0.10f)
+            }
             val oppositeGenderClusters = when (genderFilter) {
                 GenderFilter.NONE -> emptyList()
                 GenderFilter.FEMALE_ONLY -> clusters.filter { clusterGenderMap[it] == ClusterGender.MALE }
                 GenderFilter.MALE_ONLY -> clusters.filter { clusterGenderMap[it] == ClusterGender.FEMALE }
                 GenderFilter.BOTH -> emptyList()
-            }
+            }.filterNot(::isUnreliableHeadlessSeamSliver)
             val filteredParts = keptBodyClusters.flatMap { it.intimateDetections }.filter { det ->
                 !isUnderOppositeFace(det.box, genderFilter, updatedFemaleFaces, updatedMaleFaces)
             }
@@ -1326,6 +1332,18 @@ class NudeNetDetector(
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Portrait tile skipped at y=${t[1]}", e)
+                    }
+                }
+            } else if (!includeQuadrants && aspectRatio > 1.35f && originalHeight > 600f && bitmap.isPortraitLetterboxed()) {
+                val topY = (originalHeight * 0.24f).toInt().coerceIn(0, bitmap.height - 1)
+                val tileH = (originalHeight * 0.52f).toInt().coerceAtMost(bitmap.height - topY)
+                if (tileH > 32) {
+                    try {
+                        val tile = Bitmap.createBitmap(bitmap, 0, topY, bitmap.width, tileH)
+                        allDetections.addAll(runInference(tile, 0f, topY.toFloat()))
+                        tile.recycle()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Letterbox center tile skipped", e)
                     }
                 }
             } else if (aspectRatio < 0.78f && originalWidth > 600f) {

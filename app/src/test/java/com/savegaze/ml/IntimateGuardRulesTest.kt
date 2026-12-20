@@ -1398,4 +1398,46 @@ class IntimateGuardRulesTest {
             )
         )
     }
+
+    @Test
+    fun sceneCutClearsStaleGridBoxesImmediatelyEvenDuringDisplayCaptureFallback() {
+        val staleGridBoxes = mutableListOf(
+            BlurTrackerRules.TrackedBox(BoundingBox(570f, 780f, 980f, 1050f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L),
+            BlurTrackerRules.TrackedBox(BoundingBox(170f, 1490f, 560f, 2200f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L)
+        )
+        val afterCutEmpty = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = staleGridBoxes,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_350L,
+            isStaticScreen = false,
+            isSceneCut = true,
+            didScroll = false,
+            isCleanWindowCapture = false
+        )
+        assertTrue("Scene cut with empty candidates must immediately clear stale grid boxes even on display capture", afterCutEmpty.isEmpty())
+
+        val staleWithNewTarget = mutableListOf(
+            BlurTrackerRules.TrackedBox(BoundingBox(570f, 780f, 980f, 1050f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L)
+        )
+        val newReelWoman = BoundingBox(10f, 960f, 440f, 1455f)
+        val afterCutWithNew = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = staleWithNewTarget,
+            candidateBoxes = listOf(newReelWoman),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_350L,
+            isStaticScreen = false,
+            isSceneCut = true,
+            didScroll = false,
+            isCleanWindowCapture = false
+        )
+        assertEquals("Scene cut on display capture must drop unmatched old grid box immediately", 1, afterCutWithNew.size)
+        assertTrue("Only the new Reel woman box on the left should remain", afterCutWithNew[0].centerX < 300f)
+    }
 }

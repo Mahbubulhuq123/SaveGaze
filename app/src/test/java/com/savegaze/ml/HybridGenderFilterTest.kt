@@ -884,6 +884,7 @@ class HybridGenderFilterTest {
         assertTrue("Reel 3 Iman Vellani spaghetti straps must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.426f, 0.307f, 0.316f, 0.686f, 0f))
         assertTrue("TellyChakkar mid deep V-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.943f, 0.820f, 0.708f, 0f, 0.016f))
         assertTrue("TellyChakkar right V-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.963f, 0.386f, 0.222f, 0f, 0f))
+        assertTrue("TellyChakkar right V-neck top-left NudeNet values must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.980f, 0.378f, 0.184f, 0f, 0f))
         assertTrue("Bare thighs/legs under modest top must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.05f, 0.02f, 0.0f, 0.0f, 0.56f))
 
         // Rejects closed modest collars, disconnected embroidery, white pajamas, dreadlocks man, and cartoons
@@ -959,5 +960,31 @@ class HybridGenderFilterTest {
         val box = res.mergedBlurBoxes.first()
         assertTrue("Woman's blur box must cover full chest width (not chopped by man below): $box", box.x1 <= 150f && box.x2 >= 950f)
         assertTrue("Woman's blur box must not bleed down into man below: $box", box.y2 <= 1400f)
+    }
+
+    @Test
+    fun headlessCroppedTileMaleSliverDoesNotTruncateWomanBlurBox() {
+        // TellyChakkar middle woman with a flat headless tile-seam Porda M sliver on a circular saree inset below her torso
+        val midWoman = PersonGenderBox(PersonGender.FEMALE, 0.984f, BoundingBox(382f, 593f, 720f, 1223f), 0.0f)
+        val midFace = Detection(NudeLabel.FACE_FEMALE, 0.858f, BoundingBox(438f, 751f, 653f, 970f))
+        val midChest = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.52f, BoundingBox(420f, 1060f, 680f, 1210f))
+        val midLower = Detection(NudeLabel.BELLY_EXPOSED, 0.45f, BoundingBox(440f, 1180f, 660f, 1220f))
+        val headlessCroppedMaleSliver = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.512f,
+            box = BoundingBox(410f, 1225f, 681f, 1309f),
+            oppositeConfidence = 0.125f,
+            fromCroppedTile = true
+        )
+
+        val res = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(midFace, midChest, midLower),
+            personDetections = listOf(midWoman, headlessCroppedMaleSliver),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Middle woman must be blurred", res.hasNsfwContent)
+        val box = res.mergedBlurBoxes.first()
+        assertTrue("Middle woman's blur box must extend past headless cropped-tile sliver at y=1225: $box", box.y2 > 1400f)
     }
 }

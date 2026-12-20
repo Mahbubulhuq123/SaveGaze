@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.savegaze.util.isPortraitLetterboxed
 import com.savegaze.util.toTopLeftLetterboxFloatBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -203,6 +204,23 @@ class GenderPersonDetector(
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Portrait tile skipped at y=$yOff", e)
+                    }
+                }
+            } else if (!includeTiles && aspectRatio > 1.35f && fullH > 600f && bitmap.isPortraitLetterboxed()) {
+                val topY = (fullH * 0.24f).toInt().coerceIn(0, bitmap.height - 1)
+                val tileH = (fullH * 0.52f).toInt().coerceAtMost(bitmap.height - topY)
+                if (tileH > 32) {
+                    try {
+                        val tile = Bitmap.createBitmap(bitmap, 0, topY, bitmap.width, tileH)
+                        val tileBottom = (topY + tileH).toFloat()
+                        val tileHits = runInference(tile, topY.toFloat(), fullW, fullH).map { pb ->
+                            val touchesCutSeam = pb.box.y1 <= topY + 16f || pb.box.y2 >= tileBottom - 16f
+                            if (touchesCutSeam) pb.copy(fromCroppedTile = true) else pb
+                        }
+                        all.addAll(tileHits)
+                        tile.recycle()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Letterbox center tile skipped", e)
                     }
                 }
             }
