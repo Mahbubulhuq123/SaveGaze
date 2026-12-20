@@ -877,6 +877,7 @@ class HybridGenderFilterTest {
         assertFalse("TellyChakkar right woman with shadow (bd=0.001) must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.80f, 0.305f, 0.001f))
         assertFalse("Reel 2 woman must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.88f, 0.0f, 0.042f))
         assertFalse("Reel 3 woman must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.83f, 0.001f, 0.075f))
+        assertFalse("Circular saree inset woman with dark hair/collar under chin (st=0.009, bd=0.411) must NOT flip", ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.255f, 0.009f, 0.411f))
 
         // Female neck-to-ankle exposure rule: catches all 3 Saved Reels + TellyChakkar V-necks + bare legs
         assertTrue("Reel 1 Sathyanga scoop-neck must blur", ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.307f, 0.553f, 0.576f, 0.103f, 0f))
@@ -1004,5 +1005,30 @@ class HybridGenderFilterTest {
         )
         assertTrue("Circular saree inset woman's FACE_FEMALE must NOT be flipped to FACE_MALE by flat seam sliver", resWithInset.faces.none { it.label == NudeLabel.FACE_MALE })
         assertTrue("Middle woman must still extend past y=1400 even with inset female face: ${resWithInset.mergedBlurBoxes}", resWithInset.mergedBlurBoxes.any { it.y2 > 1400f })
+
+        // Tiny weak FACE_MALE inside a cropped-tile circular inset below Middle Woman must NOT truncate her vertical reach
+        val croppedInsetBox = PersonGenderBox(
+            gender = PersonGender.FEMALE,
+            confidence = 0.822f,
+            box = BoundingBox(446.8f, 1138.1f, 657.2f, 1284.3f),
+            oppositeConfidence = 0.04f,
+            fromCroppedTile = true
+        )
+        val tinyWeakInsetMaleFace = Detection(NudeLabel.FACE_MALE, 0.259f, BoundingBox(500.5f, 1153.2f, 567.8f, 1218.4f))
+        val resWithTinyInsetMale = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.86f, BoundingBox(435.9f, 631.2f, 653.1f, 840.1f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.50f, BoundingBox(420f, 940f, 680f, 1090f)),
+                Detection(NudeLabel.BELLY_EXPOSED, 0.45f, BoundingBox(440f, 1060f, 660f, 1120f)),
+                tinyWeakInsetMaleFace
+            ),
+            personDetections = listOf(
+                PersonGenderBox(PersonGender.FEMALE, 0.99f, BoundingBox(356f, 474f, 716f, 1105f), 0.0f),
+                croppedInsetBox
+            ),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Middle woman must extend past tiny weak circular inset at y=1147: ${resWithTinyInsetMale.mergedBlurBoxes}", resWithTinyInsetMale.mergedBlurBoxes.any { it.y2 > 1400f })
     }
 }

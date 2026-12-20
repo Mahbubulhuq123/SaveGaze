@@ -867,6 +867,9 @@ class NudeNetDetector(
                             if (of in c.faces) continue
                             if (of.box.centerX !in colLeft..colRight) continue
                             val isOpposite = of in oppositeFacesForClamp
+                            val isTinyWeakInsetFace = isOpposite && face != null &&
+                                of.confidence < 0.38f && of.box.width < face.box.width * 0.45f
+                            if (isTinyWeakInsetFace) continue
                             val outsidePBox = pBox == null || of.box.y1 >= pBox.y2 - 20f
                             val isBelowThreshold = if (isOpposite) {
                                 of.box.y1 > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f
@@ -878,6 +881,12 @@ class NudeNetDetector(
                             }
                         }
                         for (oc in oppositeGenderClusters) {
+                            val pb = oc.primaryPersonBox
+                            val hasStrongClearPorda = pb != null && pb.confidence >= 0.45f && pb.oppositeConfidence < 0.10f && !pb.fromCroppedTile
+                            val isTinyWeakInsetCluster = face != null && !hasStrongClearPorda &&
+                                (oc.faces.isEmpty() || oc.faces.all { it.confidence < 0.38f && it.box.width < face.box.width * 0.45f }) &&
+                                (pb == null || pb.confidence < 0.45f || pb.oppositeConfidence >= 0.10f || pb.fromCroppedTile)
+                            if (isTinyWeakInsetCluster) continue
                             if (oc.centerX in colLeft..colRight && oc.minY > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f) {
                                 limit = minOf(limit, (oc.minY - 6f).coerceAtLeast(refBottomY))
                             }

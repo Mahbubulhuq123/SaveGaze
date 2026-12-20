@@ -340,7 +340,7 @@ object ExposureAndFacialHairRules {
         beardHairRatio: Float
     ): Boolean {
         return (faceConfidence < 0.65f && mustacheHairRatio >= 0.16f && beardHairRatio >= 0.12f) ||
-            (faceConfidence < 0.75f && beardHairRatio >= 0.28f)
+            (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f)
     }
 
     fun isFemaleExposedNeckToAnkle(
