@@ -195,10 +195,16 @@ class GenderPersonDetector(
                     try {
                         val tile = Bitmap.createBitmap(bitmap, 0, yOff, bitmap.width, safeH)
                         val tileBottom = (yOff + safeH).toFloat()
-                        val tileHits = runInference(tile, yOff.toFloat(), fullW, fullH).map { pb ->
+                        val tileHits = runInference(tile, yOff.toFloat(), fullW, fullH).mapNotNull { pb ->
                             val touchesCutSeam = (yOff == 0 && pb.box.y2 >= tileBottom - 16f) ||
                                 (yOff > 0 && pb.box.y1 <= yOff + 16f)
-                            if (touchesCutSeam) pb.copy(fromCroppedTile = true) else pb
+                            if (touchesCutSeam && pb.box.height < pb.box.width * 0.55f) {
+                                null
+                            } else if (touchesCutSeam) {
+                                pb.copy(fromCroppedTile = true)
+                            } else {
+                                pb
+                            }
                         }
                         all.addAll(tileHits)
                         tile.recycle()

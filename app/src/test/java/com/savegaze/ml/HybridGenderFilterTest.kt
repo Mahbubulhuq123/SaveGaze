@@ -986,5 +986,23 @@ class HybridGenderFilterTest {
         assertTrue("Middle woman must be blurred", res.hasNsfwContent)
         val box = res.mergedBlurBoxes.first()
         assertTrue("Middle woman's blur box must extend past headless cropped-tile sliver at y=1225: $box", box.y2 > 1400f)
+
+        // Exact Samsung A16 window crop [105..2214]: flat cropped-tile Porda M sliver + weak circular-inset FACE_FEMALE inside it
+        val flatSeamSliverWithInsetFace = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.336f,
+            box = BoundingBox(407.8f, 1223.5f, 684.8f, 1284.5f),
+            oppositeConfidence = 0.072f,
+            fromCroppedTile = true
+        )
+        val insetWomanFace = Detection(NudeLabel.FACE_FEMALE, 0.256f, BoundingBox(499.7f, 1270.7f, 569.3f, 1336.8f))
+        val resWithInset = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(midFace, midChest, midLower, insetWomanFace),
+            personDetections = listOf(midWoman, flatSeamSliverWithInsetFace),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Circular saree inset woman's FACE_FEMALE must NOT be flipped to FACE_MALE by flat seam sliver", resWithInset.faces.none { it.label == NudeLabel.FACE_MALE })
+        assertTrue("Middle woman must still extend past y=1400 even with inset female face: ${resWithInset.mergedBlurBoxes}", resWithInset.mergedBlurBoxes.any { it.y2 > 1400f })
     }
 }

@@ -91,7 +91,9 @@ class NudeNetDetector(
 
             // 2. Hybrid PordaV4x3 person/gender detector takes precedence over noisy NudeNet hallucinations
             val bestPerson = primaryPersonBox
-            if (bestPerson != null && bestPerson.confidence >= 0.24f) {
+            val isFlatCroppedSeamSliver = bestPerson != null && bestPerson.fromCroppedTile &&
+                bestPerson.box.height < bestPerson.box.width * 0.55f
+            if (bestPerson != null && bestPerson.confidence >= 0.24f && !isFlatCroppedSeamSliver) {
                 val margin = bestPerson.confidence - bestPerson.oppositeConfidence
                 val isCloseTie = bestPerson.oppositeConfidence > 0f && margin < 0.14f && bestPerson.confidence < 0.48f
                 if (bestPerson.gender == PersonGender.MALE) {
