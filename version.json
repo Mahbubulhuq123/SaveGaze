@@ -1,8 +1,8 @@
 {
-  "versionCode": 51400,
-  "versionName": "5.14",
-  "publishedAt": "2026-12-20T08:33:00Z",
-  "releaseNotes": "• Fix: Automatically pauses SaveGaze's local DNS VPN TUN interface and clears overlays while using trusted banking/MFS apps (bKash, Nagad, Rocket, NexusPay, Upay, Citytouch, CellFin, etc.) so transactions work without VPN detection blocks, and resumes VPN cleanly after leaving with zero launch flicker.\n• Fix: Eliminated false blurs from split-tile interior cut seams (e.g. warm-lit white T-shirts sheared at portrait tile boundaries) without affecting real detections covered by the partner tile.\n• Fix: Prevented zoom-crop scans and overlapping opposite-gender faces (e.g. a man standing in front of a woman or long-haired men on posters) from flipping male faces to female.\n• Fix: Tightened skin chrominance filter against burgundy/maroon plaid and navy/blue fabrics, and required real nudity/swimwear evidence on headless detections so dressed non-human props/mascots are not falsely blurred.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.14/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110450726
+  "versionCode": 51500,
+  "versionName": "5.15",
+  "publishedAt": "2026-12-20T08:55:00Z",
+  "releaseNotes": "• Fix: Automatically pauses SaveGaze's local DNS VPN TUN interface and clears overlays while using trusted banking/MFS apps (bKash, Nagad, Rocket, NexusPay, Upay, Citytouch, CellFin, etc.) so transactions work without VPN detection blocks, and resumes VPN cleanly after leaving.\n• Fix: Gated weak BELLY_EXPOSED hallucinations (and split-tile seam slivers) at max sensitivity (0.15) so stage-lit/white shirts on fully clothed people are not falsely blurred while keeping real midriff/swimwear detection intact.\n• Fix: Prevented zoom-crop scans and overlapping opposite-gender faces (e.g. a man standing in front of a woman or long-haired men on posters) from flipping male faces to female.\n• Fix: Tightened skin chrominance filter against burgundy/maroon plaid and navy/blue fabrics, and required real nudity/swimwear evidence on headless detections so dressed non-human props/mascots are not falsely blurred.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.15/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110450858
 }
