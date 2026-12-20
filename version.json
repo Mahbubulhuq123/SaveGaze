@@ -1,8 +1,8 @@
 {
-  "versionCode": 52200,
-  "versionName": "5.22",
-  "publishedAt": "2026-12-20T14:58:00Z",
-  "releaseNotes": "• Fix: Expanded golden and cool-pink stage-lighting skin detection plus banner-cropped shoulder reach so bare female shoulders, upper arms, and backs are reliably blurred while keeping men clear.\n• Fix: Deduplicated sheared top-tile partial faces contained inside fuller same-gender faces so large foreground portraits keep accurate jawline and shoulder alignment.\n• Settings: Removed Uninstall lock from Sensitivity; Blur radius is freely editable at 5 px or above (unlock required only below 5 px), and Opacity is freely editable at 50% or above (unlock required only below 50%).\n• Settings: Blur locks (Blur faces, Blur radius < 5 px, Opacity < 50%) activate only when both Uninstall lock is ON and Gender filter is not None (in either order).",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.22/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110463754
+  "versionCode": 52300,
+  "versionName": "5.23",
+  "publishedAt": "2026-12-20T19:51:00Z",
+  "releaseNotes": "• New: Updated SaveGaze app icon to the emerald \"حفظ البصر\" shield & twin-eyes emblem with adaptive icon safe-zone framing, legacy rounded/circle mipmaps, and matching monochrome notification/themed icon.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.23/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111091258
 }
