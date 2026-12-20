@@ -387,7 +387,7 @@ public sealed class MainForm : Form
         }
 
         // Top Header (deepest graphite #0f0f10 with 1px bottom hairline)
-        var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = BgHeader };
+        var header = new Panel { Dock = DockStyle.Top, Size = new Size(980, 72), BackColor = BgHeader };
         header.Paint += (_, pe) =>
         {
             using var pen = new Pen(BorderHairline, 1f);
@@ -477,61 +477,89 @@ public sealed class MainForm : Form
         btnLock.Click += (_, _) => TriggerManualLockout();
         header.Controls.Add(btnLock);
 
-        Controls.Add(header);
-
-        // Owner-drawn dark Graphite tabs (no default white WinForms tab chrome)
-        var tabs = new TabControl
+        // Borderless Graphite tab strip (eliminates white WinForms TabControl chrome & 3D borders)
+        var tabBar = new Panel { Dock = DockStyle.Top, Size = new Size(980, 38), BackColor = BgHeader };
+        tabBar.Paint += (_, pe) =>
         {
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9.5f),
-            DrawMode = TabDrawMode.OwnerDrawFixed,
-            SizeMode = TabSizeMode.Fixed,
-            ItemSize = new Size(168, 34),
-            Padding = new Point(12, 6)
+            using var pen = new Pen(BorderHairline, 1f);
+            pe.Graphics.DrawLine(pen, 0, tabBar.Height - 1, tabBar.Width, tabBar.Height - 1);
         };
-        tabs.DrawItem += (_, e) =>
+
+        var pageHost = new Panel { Dock = DockStyle.Fill, BackColor = BgCanvas };
+
+        var tabSpecs = new (string Label, Action<Panel> Builder)[]
         {
-            bool selected = e.Index == tabs.SelectedIndex;
-            var tabBg = selected ? BgCanvas : BgHeader;
-            using var bgBrush = new SolidBrush(tabBg);
-            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+            ("Home & Health", BuildHomeTab),
+            ("Screen Shield", BuildAiTab),
+            ("Intimate & Audio", BuildIntimateTab),
+            ("Guard & Lists", BuildGuardTab),
+            ("Security & Updates", BuildSecurityTab)
+        };
 
-            var textColor = selected ? TextPrimary : TextMuted;
-            using var font = new Font("Segoe UI", 9.2f, selected ? FontStyle.Bold : FontStyle.Regular);
-            TextRenderer.DrawText(
-                e.Graphics,
-                tabs.TabPages[e.Index].Text,
-                font,
-                e.Bounds,
-                textColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        var tabButtons = new Button[tabSpecs.Length];
+        var tabPages = new Panel[tabSpecs.Length];
+        int selectedTab = 0;
 
-            if (selected)
+        void SelectTab(int idx)
+        {
+            selectedTab = idx;
+            for (int i = 0; i < tabSpecs.Length; i++)
             {
-                using var indicator = new SolidBrush(AccentEmerald);
-                e.Graphics.FillRectangle(indicator, e.Bounds.Left + 16, e.Bounds.Bottom - 2, e.Bounds.Width - 32, 2);
+                bool active = i == idx;
+                tabPages[i].Visible = active;
+                if (active) tabPages[i].BringToFront();
+                tabButtons[i].BackColor = active ? BgCanvas : BgHeader;
+                tabButtons[i].ForeColor = active ? TextPrimary : TextMuted;
+                tabButtons[i].Font = new Font("Segoe UI", 9.2f, active ? FontStyle.Bold : FontStyle.Regular);
+                tabButtons[i].Invalidate();
             }
-        };
+        }
 
-        var tabHome = new TabPage("Home & Health") { BackColor = BgCanvas, AutoScroll = true };
-        var tabAi = new TabPage("Screen Shield") { BackColor = BgCanvas, AutoScroll = true };
-        var tabIntimate = new TabPage("Intimate & Audio") { BackColor = BgCanvas, AutoScroll = true };
-        var tabGuard = new TabPage("Guard & Lists") { BackColor = BgCanvas, AutoScroll = true };
-        var tabSecurity = new TabPage("Security & Updates") { BackColor = BgCanvas, AutoScroll = true };
+        for (int i = 0; i < tabSpecs.Length; i++)
+        {
+            int idx = i;
+            var page = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = BgCanvas, Visible = false };
+            tabSpecs[i].Builder(page);
+            tabPages[i] = page;
+            pageHost.Controls.Add(page);
 
-        BuildHomeTab(tabHome);
-        BuildAiTab(tabAi);
-        BuildIntimateTab(tabIntimate);
-        BuildGuardTab(tabGuard);
-        BuildSecurityTab(tabSecurity);
+            var btn = new Button
+            {
+                Text = tabSpecs[i].Label,
+                UseMnemonic = false,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(i * 168, 0),
+                Size = new Size(168, 37),
+                BackColor = BgHeader,
+                ForeColor = TextMuted,
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Regular),
+                Cursor = Cursors.Hand,
+                TabStop = true
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            btn.FlatAppearance.MouseOverBackColor = BgCard;
+            btn.FlatAppearance.MouseDownBackColor = BgRaised;
+            btn.Paint += (_, pe) =>
+            {
+                if (selectedTab == idx)
+                {
+                    using var indicator = new SolidBrush(AccentEmerald);
+                    pe.Graphics.FillRectangle(indicator, 16, btn.Height - 2, btn.Width - 32, 2);
+                }
+            };
+            btn.Click += (_, _) => SelectTab(idx);
+            tabButtons[i] = btn;
+            tabBar.Controls.Add(btn);
+        }
 
-        tabs.TabPages.AddRange([tabHome, tabAi, tabIntimate, tabGuard, tabSecurity]);
-        Controls.Add(tabs);
-        // Dock.Fill must precede Dock.Top in Z-order so header never covers the tab strip.
-        tabs.BringToFront();
+        // WinForms docks highest index first: header (topmost) -> tabBar (below header) -> pageHost (fills remainder)
+        Controls.Add(pageHost);
+        Controls.Add(tabBar);
+        Controls.Add(header);
+        SelectTab(0);
     }
 
-    private void BuildHomeTab(TabPage page)
+    private void BuildHomeTab(Panel page)
     {
         var tlp = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 3, ColumnCount = 1 };
         tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 128));
@@ -663,11 +691,11 @@ public sealed class MainForm : Form
         page.Controls.Add(tlp);
     }
 
-    private void BuildAiTab(TabPage page)
+    private void BuildAiTab(Panel page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
+        var stack = MakeSectionStack(3);
 
-        var cardGender = MakeCard(16, 16, 880, 164);
+        var cardGender = MakeSectionCard(164);
         cardGender.Controls.Add(MakeTitle("Gender filter (PordaV4x3 + NudeNet)", 16, 12));
         _rbGenderFemale = MakeRadio(cardGender, "Female only — blur exposed female bodies neck to ankle (plus face when face blurring is on)", 16, 40);
         _rbGenderMale = MakeRadio(cardGender, "Male only — blur male bodies (plus face when face blurring is on)", 16, 68);
@@ -677,9 +705,9 @@ public sealed class MainForm : Form
         _rbGenderMale.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderBoth.CheckedChanged += (_, _) => SaveAiSettings();
         _rbGenderNone.CheckedChanged += (_, _) => SaveAiSettings();
-        panel.Controls.Add(cardGender);
+        AddSectionCard(stack, cardGender, 0, 164);
 
-        var cardFace = MakeCard(16, 192, 880, 208);
+        var cardFace = MakeSectionCard(196);
         cardFace.Controls.Add(MakeTitle("Face blurring and sensitivity", 16, 12));
         (_tglBlurFaces, _) = MakeSwitchRow(
             cardFace,
@@ -690,85 +718,133 @@ public sealed class MainForm : Form
             v => { _config.BlurFaces = v; SaveAndSync(); },
             isProtectedOverride: () => ContentGuardRules.IsBlurProtectionActive(_config.TamperGuardEnabled, _config.GenderFilter));
 
-        _lblSensitivityVal = new Label { Text = "Sensitivity threshold: 0.25", Location = new Point(16, 104), Size = new Size(424, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-        cardFace.Controls.Add(_lblSensitivityVal);
-        _trkSensitivity = new TrackBar { Minimum = 15, Maximum = 45, TickFrequency = 5, Location = new Point(16, 128), Size = new Size(424, 40) };
+        var faceCols = new TableLayoutPanel
+        {
+            Location = new Point(16, 100),
+            Size = new Size(848, 80),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = BgCard
+        };
+        faceCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        faceCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+        var sensCol = new Panel { Size = new Size(416, 76), Padding = new Padding(0, 0, 16, 0), BackColor = BgCard };
+        _lblSensitivityVal = new Label { Text = "Sensitivity threshold: 0.25", Location = new Point(0, 0), Size = new Size(400, 22), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        sensCol.Controls.Add(_lblSensitivityVal);
+        _trkSensitivity = MakeTrackBar(15, 45, 5, 0, 26, 400);
+        _trkSensitivity.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _trkSensitivity.Scroll += (_, _) => _lblSensitivityVal.Text = $"Sensitivity threshold: {_trkSensitivity.Value / 100f:F2} (0.15 stricter blur, 0.45 fewer blurs)";
         _trkSensitivity.MouseUp += (_, _) => OnSensitivityCommitted();
         _trkSensitivity.KeyUp += (_, _) => OnSensitivityCommitted();
-        cardFace.Controls.Add(_trkSensitivity);
+        sensCol.Controls.Add(_trkSensitivity);
+        sensCol.Dock = DockStyle.Fill;
+        faceCols.Controls.Add(sensCol, 0, 0);
 
-        _lblIntervalVal = new Label { Text = "Scan interval: 320 ms", Location = new Point(468, 104), Size = new Size(360, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-        cardFace.Controls.Add(_lblIntervalVal);
-        _trkInterval = new TrackBar { Minimum = 200, Maximum = 800, TickFrequency = 100, Location = new Point(468, 128), Size = new Size(360, 40) };
+        var intervalCol = new Panel { Size = new Size(416, 76), Padding = new Padding(12, 0, 0, 0), BackColor = BgCard };
+        _lblIntervalVal = new Label { Text = "Scan interval: 320 ms", Location = new Point(12, 0), Size = new Size(400, 22), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        intervalCol.Controls.Add(_lblIntervalVal);
+        _trkInterval = MakeTrackBar(200, 800, 100, 12, 26, 400);
+        _trkInterval.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _trkInterval.Scroll += (_, _) => _lblIntervalVal.Text = $"Scan interval: {_trkInterval.Value} ms";
         _trkInterval.MouseUp += (_, _) => SaveAiSettings();
         _trkInterval.KeyUp += (_, _) => SaveAiSettings();
-        cardFace.Controls.Add(_trkInterval);
-        panel.Controls.Add(cardFace);
+        intervalCol.Controls.Add(_trkInterval);
+        intervalCol.Dock = DockStyle.Fill;
+        faceCols.Controls.Add(intervalCol, 1, 0);
 
-        var cardStyle = MakeCard(16, 412, 880, 248);
+        cardFace.Controls.Add(faceCols);
+        AddSectionCard(stack, cardFace, 1, 196);
+
+        var cardStyle = MakeSectionCard(262, isLast: true);
         cardStyle.Controls.Add(MakeTitle("Overlay style, opacity, and blur radius", 16, 12));
-        _rbStyleBlack = MakeRadio(cardStyle, "Solid black — opaque matte cover", 16, 42);
-        _rbStyleFrosted = MakeRadio(cardStyle, "Dark frosted — translucent graphite cover with subtle rim", 16, 70);
-        _rbStyleLight = MakeRadio(cardStyle, "Light censor — bright neutral block", 16, 98);
+
+        var styleCols = new TableLayoutPanel
+        {
+            Location = new Point(16, 40),
+            Size = new Size(848, 208),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = BgCard
+        };
+        styleCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        styleCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+        var styleLeft = new Panel { Size = new Size(416, 208), BackColor = BgCard };
+        _rbStyleBlack = MakeRadio(styleLeft, "Solid black — opaque matte cover", 0, 4);
+        _rbStyleFrosted = MakeRadio(styleLeft, "Dark frosted — translucent graphite cover with subtle rim", 0, 34);
+        _rbStyleLight = MakeRadio(styleLeft, "Light censor — bright neutral block", 0, 64);
         _rbStyleBlack.CheckedChanged += (_, _) => SaveAiSettings();
         _rbStyleFrosted.CheckedChanged += (_, _) => SaveAiSettings();
         _rbStyleLight.CheckedChanged += (_, _) => SaveAiSettings();
+        styleLeft.Dock = DockStyle.Fill;
+        styleCols.Controls.Add(styleLeft, 0, 0);
 
-        _lblOpacityVal = new Label { Text = "Blur opacity: 100%", Location = new Point(468, 36), Size = new Size(388, 20), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-        cardStyle.Controls.Add(_lblOpacityVal);
+        var styleRight = new Panel { Size = new Size(416, 208), BackColor = BgCard };
+        _lblOpacityVal = new Label { Text = "Blur opacity: 100%", Location = new Point(12, 0), Size = new Size(400, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        styleRight.Controls.Add(_lblOpacityVal);
 
         _btnOpacity100 = MakeSecondaryButton("100%", new Size(56, 24));
-        _btnOpacity100.Location = new Point(468, 58);
+        _btnOpacity100.Location = new Point(12, 24);
         _btnOpacity100.Click += (_, _) => OnOpacityCommitted(100);
-        cardStyle.Controls.Add(_btnOpacity100);
+        styleRight.Controls.Add(_btnOpacity100);
 
         _btnOpacity75 = MakeSecondaryButton("75%", new Size(56, 24));
-        _btnOpacity75.Location = new Point(530, 58);
+        _btnOpacity75.Location = new Point(74, 24);
         _btnOpacity75.Click += (_, _) => OnOpacityCommitted(75);
-        cardStyle.Controls.Add(_btnOpacity75);
+        styleRight.Controls.Add(_btnOpacity75);
 
         _btnOpacity50 = MakeSecondaryButton("50%", new Size(56, 24));
-        _btnOpacity50.Location = new Point(592, 58);
+        _btnOpacity50.Location = new Point(136, 24);
         _btnOpacity50.Click += (_, _) => OnOpacityCommitted(50);
-        cardStyle.Controls.Add(_btnOpacity50);
+        styleRight.Controls.Add(_btnOpacity50);
 
         _btnOpacity25 = MakeSecondaryButton("25%", new Size(56, 24));
-        _btnOpacity25.Location = new Point(654, 58);
+        _btnOpacity25.Location = new Point(198, 24);
         _btnOpacity25.Click += (_, _) => OnOpacityCommitted(25);
-        cardStyle.Controls.Add(_btnOpacity25);
+        styleRight.Controls.Add(_btnOpacity25);
 
-        _trkOpacity = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, Location = new Point(468, 86), Size = new Size(388, 36) };
+        _trkOpacity = MakeTrackBar(0, 100, 10, 12, 54, 400);
+        _trkOpacity.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _trkOpacity.Scroll += (_, _) => _lblOpacityVal.Text = $"Blur opacity: {_trkOpacity.Value}%";
         _trkOpacity.MouseUp += (_, _) => OnOpacityCommitted(_trkOpacity.Value);
         _trkOpacity.KeyUp += (_, _) => OnOpacityCommitted(_trkOpacity.Value);
-        cardStyle.Controls.Add(_trkOpacity);
+        styleRight.Controls.Add(_trkOpacity);
 
-        _lblOpacityHint = new Label { Text = "Values below 50% require unlock", Location = new Point(468, 122), Size = new Size(388, 18), ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.2f) };
-        cardStyle.Controls.Add(_lblOpacityHint);
+        _lblOpacityHint = new Label { Text = "Values below 50% require unlock", Location = new Point(16, 88), Size = new Size(396, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.4f) };
+        styleRight.Controls.Add(_lblOpacityHint);
+        _lblOpacityHint.BringToFront();
 
-        _lblBlurRadiusVal = new Label { Text = "Blur radius: 24 px", Location = new Point(468, 148), Size = new Size(388, 20), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-        cardStyle.Controls.Add(_lblBlurRadiusVal);
+        _lblBlurRadiusVal = new Label { Text = "Blur radius: 24 px", Location = new Point(12, 114), Size = new Size(400, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        styleRight.Controls.Add(_lblBlurRadiusVal);
 
-        _trkBlurRadius = new TrackBar { Minimum = 0, Maximum = 40, TickFrequency = 5, Location = new Point(468, 170), Size = new Size(388, 36) };
+        _trkBlurRadius = MakeTrackBar(0, 40, 5, 12, 138, 400);
+        _trkBlurRadius.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _trkBlurRadius.Scroll += (_, _) => _lblBlurRadiusVal.Text = $"Blur radius: {_trkBlurRadius.Value} px";
         _trkBlurRadius.MouseUp += (_, _) => OnBlurRadiusCommitted(_trkBlurRadius.Value);
         _trkBlurRadius.KeyUp += (_, _) => OnBlurRadiusCommitted(_trkBlurRadius.Value);
-        cardStyle.Controls.Add(_trkBlurRadius);
+        styleRight.Controls.Add(_trkBlurRadius);
 
-        _lblBlurRadiusHint = new Label { Text = "Values below 5 px require unlock", Location = new Point(468, 208), Size = new Size(388, 18), ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.2f) };
-        cardStyle.Controls.Add(_lblBlurRadiusHint);
-        panel.Controls.Add(cardStyle);
+        _lblBlurRadiusHint = new Label { Text = "Values below 5 px require unlock", Location = new Point(16, 172), Size = new Size(396, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.4f) };
+        styleRight.Controls.Add(_lblBlurRadiusHint);
+        _lblBlurRadiusHint.BringToFront();
 
-        page.Controls.Add(panel);
+        styleRight.Dock = DockStyle.Fill;
+        styleCols.Controls.Add(styleRight, 1, 0);
+
+        cardStyle.Controls.Add(styleCols);
+        AddSectionCard(stack, cardStyle, 2, 262);
+
+        page.Controls.Add(stack);
     }
 
-    private void BuildIntimateTab(TabPage page)
+    private void BuildIntimateTab(Panel page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
+        var stack = MakeSectionStack(4);
 
-        var cardIntimate = MakeCard(16, 16, 880, 208);
+        var cardIntimate = MakeSectionCard(208);
         cardIntimate.Controls.Add(MakeTitle("Intimate scene and playback audio guard", 16, 12));
 
         (_tglIntimateGuard, _) = MakeSwitchRow(
@@ -795,9 +871,9 @@ public sealed class MainForm : Form
             "Disable Auto Video Player Audio",
             v => { _config.AutoMovieAudioEnabled = v; SaveAndSync(); });
 
-        panel.Controls.Add(cardIntimate);
+        AddSectionCard(stack, cardIntimate, 0, 208);
 
-        var cardSkip = MakeCard(16, 236, 880, 292);
+        var cardSkip = MakeSectionCard(296);
         cardSkip.Controls.Add(MakeTitle("Community and custom timestamp skip", 16, 12));
 
         (_tglCommunitySkip, _) = MakeSwitchRow(
@@ -812,7 +888,8 @@ public sealed class MainForm : Form
         {
             Text = "Windows MediaSession sync ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)",
             Location = new Point(16, 96),
-            Size = new Size(844, 20),
+            Size = new Size(848, 20),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             ForeColor = TextSecondary,
             Font = new Font("Segoe UI", 8.8f)
         };
@@ -830,31 +907,34 @@ public sealed class MainForm : Form
 
         var btnAddCustomSkip = MakePrimaryButton("Add custom timestamps", new Size(216, 30));
         btnAddCustomSkip.Location = new Point(648, 120);
+        btnAddCustomSkip.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnAddCustomSkip.Click += (_, _) => ShowAddCustomTimestampDialog();
         cardSkip.Controls.Add(btnAddCustomSkip);
 
         _flpCustomSkips = new FlowLayoutPanel
         {
             Location = new Point(16, 156),
-            Size = new Size(848, 120),
+            Size = new Size(848, 124),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             BackColor = BgCanvas,
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             Padding = new Padding(6)
         };
+        _flpCustomSkips.SizeChanged += (_, _) => ResizeTimestampRows();
         cardSkip.Controls.Add(_flpCustomSkips);
-        panel.Controls.Add(cardSkip);
+        AddSectionCard(stack, cardSkip, 1, 296);
 
-        var cardAction = MakeCard(16, 540, 880, 124);
+        var cardAction = MakeSectionCard(124);
         cardAction.Controls.Add(MakeTitle("Action when an intimate scene triggers", 16, 12));
         _rbActionSmart = MakeRadio(cardAction, "Smart context (Reels/Shorts: next reel; players and streaming: progressive skip; general web: close tab)", 16, 44);
         _rbActionBack = MakeRadio(cardAction, "Always exit video (blur first, pause playback, and close tab or go back)", 16, 76);
         _rbActionSmart.CheckedChanged += (_, _) => SaveIntimateSettings();
         _rbActionBack.CheckedChanged += (_, _) => SaveIntimateSettings();
-        panel.Controls.Add(cardAction);
+        AddSectionCard(stack, cardAction, 2, 124);
 
-        var cardDrm = MakeCard(16, 676, 880, 144);
+        var cardDrm = MakeSectionCard(144, isLast: true);
         cardDrm.Controls.Add(MakeTitle("DRM streaming policy (Netflix, Prime Video, Hotstar, Chorki, Hoichoi)", 16, 12));
         _rbDrmWarn = MakeRadio(cardDrm, "Show notice once per session when DRM streaming may restrict capture", 16, 42);
         _rbDrmBlock = MakeRadio(cardDrm, "Auto-block DRM apps and sites", 16, 72);
@@ -862,50 +942,80 @@ public sealed class MainForm : Form
         _rbDrmWarn.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.WarnOnly);
         _rbDrmBlock.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.AutoBlock);
         _rbDrmOff.CheckedChanged += (_, _) => SaveDrmSetting(DrmAppPolicy.Off);
-        panel.Controls.Add(cardDrm);
+        AddSectionCard(stack, cardDrm, 3, 144);
 
-        page.Controls.Add(panel);
+        page.Controls.Add(stack);
     }
 
-    private void BuildGuardTab(TabPage page)
+    private void BuildGuardTab(Panel page)
     {
-        var tlp = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), RowCount = 2, ColumnCount = 1 };
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
-        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 424));
+        var tlp = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(0, 740),
+            Padding = new Padding(16),
+            RowCount = 2,
+            ColumnCount = 1,
+            BackColor = BgCanvas
+        };
+        tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 308));
+        tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-        var togglesCard = MakeDockedCard(new Padding(12), new Padding(0, 0, 0, 12));
-        togglesCard.Controls.Add(MakeTitle("Protection modules and uninstall lock", 12, 8));
+        var togglesCard = MakeSectionCard(296);
+        togglesCard.Controls.Add(MakeTitle("Protection modules and uninstall lock", 16, 10));
 
-        (_tglWebsiteBlocker, _) = MakeSwitchRow(togglesCard, "Website and domain blocker", "Blocks adult domains and custom sites via hosts and URL rules", 12, 36, 430, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
-        (_tglKeywordBlocker, _) = MakeSwitchRow(togglesCard, "Keyword and search blocker", "Blocks adult and custom words in URLs, titles, and search bars", 12, 86, 430, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
-        (_tglAppBlocker, _) = MakeSwitchRow(togglesCard, "Blocked apps/softwares watchdog", "Closes custom blocked software by display name or .exe on launch", 12, 136, 430, "Disable App/Software Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
-        (_tglBlockIncognito, _) = MakeSwitchRow(togglesCard, "Block incognito and private mode", "Disables Chrome, Brave, Edge, and Firefox private windows", 12, 186, 430, "Allow Incognito Mode", v =>
+        var switchCols = new TableLayoutPanel
+        {
+            Location = new Point(12, 36),
+            Size = new Size(856, 200),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = BgCard
+        };
+        switchCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        switchCols.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+        var leftCol = new Panel { Size = new Size(424, 200), BackColor = BgCard };
+        (_tglWebsiteBlocker, _) = MakeSwitchRow(leftCol, "Website and domain blocker", "Blocks adult domains and custom sites via hosts and URL rules", 4, 0, 412, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
+        (_tglKeywordBlocker, _) = MakeSwitchRow(leftCol, "Keyword and search blocker", "Blocks adult and custom words in URLs, titles, and search bars", 4, 50, 412, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
+        (_tglAppBlocker, _) = MakeSwitchRow(leftCol, "Blocked apps/softwares watchdog", "Closes custom blocked software by display name or .exe on launch", 4, 100, 412, "Disable App/Software Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
+        (_tglBlockIncognito, _) = MakeSwitchRow(leftCol, "Block incognito and private mode", "Disables Chrome, Brave, Edge, and Firefox private windows", 4, 150, 412, "Allow Incognito Mode", v =>
         {
             _config.BlockIncognito = v;
             if (v) InstallerEngine.EnforceIncognitoPolicies();
             else InstallerEngine.RestoreIncognitoPolicies();
             SaveAndSync();
         });
+        leftCol.Dock = DockStyle.Fill;
+        switchCols.Controls.Add(leftCol, 0, 0);
+
+        var rightCol = new Panel { Size = new Size(424, 200), BackColor = BgCard };
+        (_tglCrossBlock, _) = MakeSwitchRow(rightCol, "5-in-10m auto-lockout", "Locks screen 5 min after 5 blocked attempts in 10 min", 10, 0, 410, "Disable Auto-Lockout", v => { _config.CrossBlockLockoutEnabled = v; SaveAndSync(); });
+        (_tglSocialBlock, _) = MakeSwitchRow(rightCol, "Block social media sites", "Blocks Instagram, Facebook, TikTok, Reddit, X, and Telegram", 10, 50, 410, "Unblock Social Sites", v => { _config.BlockSocialDistractions = v; SaveAndSync(); });
+        (_tglHostsBlock, _) = MakeSwitchRow(rightCol, "System hosts file blocking", "Writes blocked domains to the Windows hosts file", 10, 100, 410, "Disable Hosts Blocking", v => { _config.BlockHostsFile = v; SaveAndSync(); });
+        (_tglTamperGuard, _lblTamperGuardSub) = MakeSwitchRow(
+            rightCol,
+            "Uninstall protection",
+            GetUninstallProtectionSubtitle(false),
+            10, 150, 410,
+            "Disable Uninstall Protection",
+            SetUninstallProtection,
+            isUninstallProtectionToggle: true);
+        rightCol.Dock = DockStyle.Fill;
+        switchCols.Controls.Add(rightCol, 1, 0);
+
+        togglesCard.Controls.Add(switchCols);
+
         (_tglSevereNudity, _) = MakeSwitchRow(
             togglesCard,
             "Severe / extreme nudity blocker",
             "Blocks 52 built-in IMDb Severe/Extreme titles plus live Parents Guide checks",
-            12, 236, 880,
+            16, 238, 848,
             "Disable Severe Nudity Blocker",
             v => { _config.SevereNudityBlockerEnabled = v; SaveAndSync(); });
 
-        (_tglCrossBlock, _) = MakeSwitchRow(togglesCard, "5-in-10m auto-lockout", "Locks screen 5 min after 5 blocked attempts in 10 min", 462, 36, 430, "Disable Auto-Lockout", v => { _config.CrossBlockLockoutEnabled = v; SaveAndSync(); });
-        (_tglSocialBlock, _) = MakeSwitchRow(togglesCard, "Block social media sites", "Blocks Instagram, Facebook, TikTok, Reddit, X, and Telegram", 462, 86, 430, "Unblock Social Sites", v => { _config.BlockSocialDistractions = v; SaveAndSync(); });
-        (_tglHostsBlock, _) = MakeSwitchRow(togglesCard, "System hosts file blocking", "Writes blocked domains to the Windows hosts file", 462, 136, 430, "Disable Hosts Blocking", v => { _config.BlockHostsFile = v; SaveAndSync(); });
-        (_tglTamperGuard, _lblTamperGuardSub) = MakeSwitchRow(
-            togglesCard,
-            "Uninstall protection",
-            GetUninstallProtectionSubtitle(false),
-            462, 186, 430,
-            "Disable Uninstall Protection",
-            SetUninstallProtection,
-            isUninstallProtectionToggle: true);
-
+        togglesCard.Dock = DockStyle.Fill;
         tlp.Controls.Add(togglesCard, 0, 0);
 
         var listsPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
@@ -1001,12 +1111,12 @@ public sealed class MainForm : Form
         page.Controls.Add(tlp);
     }
 
-    private void BuildSecurityTab(TabPage page)
+    private void BuildSecurityTab(Panel page)
     {
-        var panel = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), BackColor = BgCanvas };
+        var stack = MakeSectionStack(5);
 
         // Uninstall Protection Card
-        var cardTamper = MakeCard(16, 16, 880, 100);
+        var cardTamper = MakeSectionCard(100);
         cardTamper.Controls.Add(MakeTitle("Uninstall protection and tamper shield", 16, 12));
         (_tglSecurityTamper, _lblSecurityTamperSub) = MakeSwitchRow(
             cardTamper,
@@ -1016,10 +1126,10 @@ public sealed class MainForm : Form
             "Disable Uninstall Protection",
             SetUninstallProtection,
             isUninstallProtectionToggle: true);
-        panel.Controls.Add(cardTamper);
+        AddSectionCard(stack, cardTamper, 0, 100);
 
         // Unlock Method & OTP Card
-        var cardOtp = MakeCard(16, 128, 880, 260);
+        var cardOtp = MakeSectionCard(260);
         cardOtp.Controls.Add(MakeTitle("Unlock method and OTP relay (Email or @SaveGaze_Bot)", 16, 12));
 
         _rbUnlockPw = MakeRadio(cardOtp, "Password and phrase (master password + 40s commitment sentence)", 16, 40);
@@ -1043,7 +1153,7 @@ public sealed class MainForm : Form
         _btnRemoveEmail.Click += (_, _) => RemoveVerifiedEmail();
         cardOtp.Controls.Add(_btnRemoveEmail);
 
-        _lblEmailStatus = new Label { Location = new Point(124, 156), Size = new Size(732, 20), Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
+        _lblEmailStatus = new Label { Location = new Point(124, 156), Size = new Size(732, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
         cardOtp.Controls.Add(_lblEmailStatus);
 
         cardOtp.Controls.Add(new Label { Text = "Telegram bot", Location = new Point(16, 188), Size = new Size(104, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
@@ -1064,12 +1174,12 @@ public sealed class MainForm : Form
         _btnDisconnectTelegram.Click += (_, _) => DisconnectTelegram();
         cardOtp.Controls.Add(_btnDisconnectTelegram);
 
-        _lblTelegramStatus = new Label { Location = new Point(124, 220), Size = new Size(732, 28), Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
+        _lblTelegramStatus = new Label { Location = new Point(124, 220), Size = new Size(732, 28), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, Font = new Font("Segoe UI", 8.5f), ForeColor = TextMuted };
         cardOtp.Controls.Add(_lblTelegramStatus);
-        panel.Controls.Add(cardOtp);
+        AddSectionCard(stack, cardOtp, 1, 260);
 
         // Master Password Card
-        var cardPw = MakeCard(16, 400, 880, 168);
+        var cardPw = MakeSectionCard(168);
         cardPw.Controls.Add(MakeTitle("Master password", 16, 12));
         cardPw.Controls.Add(new Label { Text = "Current password", Location = new Point(16, 48), Size = new Size(132, 22), ForeColor = TextSecondary });
         _txtCurPw = MakeTextBox(152, 45, 224);
@@ -1091,12 +1201,12 @@ public sealed class MainForm : Form
         _btnClearPw.Click += (_, _) => ClearMasterPassword();
         cardPw.Controls.Add(_btnClearPw);
 
-        _lblPwFeedback = new Label { Location = new Point(16, 124), Size = new Size(760, 24), Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        _lblPwFeedback = new Label { Location = new Point(16, 124), Size = new Size(840, 24), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardPw.Controls.Add(_lblPwFeedback);
-        panel.Controls.Add(cardPw);
+        AddSectionCard(stack, cardPw, 2, 168);
 
         // Browser Extension & Native Host Card
-        var cardExt = MakeCard(16, 580, 880, 136);
+        var cardExt = MakeSectionCard(136);
         cardExt.Controls.Add(MakeTitle("Browser extension sync (Chrome, Brave, Edge)", 16, 12));
         cardExt.Controls.Add(new Label { Text = "Extension ID", Location = new Point(16, 48), Size = new Size(104, 22), ForeColor = TextSecondary });
         _txtExtId = MakeTextBox(124, 45, 344);
@@ -1123,14 +1233,15 @@ public sealed class MainForm : Form
         {
             Text = "Load the SaveGaze extension folder in chrome://extensions or brave://extensions (Developer mode) to sync lists and timestamps.",
             Location = new Point(16, 86),
-            Size = new Size(840, 32),
+            Size = new Size(848, 32),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             ForeColor = TextMuted,
             Font = new Font("Segoe UI", 8.5f)
         });
-        panel.Controls.Add(cardExt);
+        AddSectionCard(stack, cardExt, 3, 136);
 
         // App Updates & Uninstall Card
-        var cardUpd = MakeCard(16, 728, 880, 196);
+        var cardUpd = MakeSectionCard(196, isLast: true);
         cardUpd.Controls.Add(MakeTitle($"Updates and uninstall ({BrandConfig.DesktopDisplayName} v{BrandConfig.AppVersion})", 16, 12));
 
         (_tglAutoUpdates, _) = MakeSwitchRow(
@@ -1150,7 +1261,8 @@ public sealed class MainForm : Form
         {
             Text = $"Installed: v{BrandConfig.AppVersion} ({BrandConfig.PcBranch}) · Updates always allowed",
             Location = new Point(204, 108),
-            Size = new Size(640, 24),
+            Size = new Size(656, 24),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             ForeColor = TextMuted
         };
         cardUpd.Controls.Add(_lblUpdateStatus);
@@ -1160,8 +1272,8 @@ public sealed class MainForm : Form
         _btnUninstall.Click += (_, _) => PromptUninstall();
         cardUpd.Controls.Add(_btnUninstall);
 
-        panel.Controls.Add(cardUpd);
-        page.Controls.Add(panel);
+        AddSectionCard(stack, cardUpd, 4, 196);
+        page.Controls.Add(stack);
     }
 
     // ── Helpers & Lifecycle ────────────────────────────────────────────
@@ -1404,6 +1516,7 @@ public sealed class MainForm : Form
             foreach (Control old in _flpCustomSkips.Controls) old.Dispose();
             _flpCustomSkips.Controls.Clear();
 
+            int rowW = Math.Max(600, _flpCustomSkips.ClientSize.Width - 28);
             if (_config.CustomSkipEntries.Count == 0)
             {
                 _flpCustomSkips.Controls.Add(new Label
@@ -1411,7 +1524,7 @@ public sealed class MainForm : Form
                     Text = "No custom entries yet. Click 'Add custom timestamps' to enter time ranges (for example 35:30-37:10) for unlisted movies or series.",
                     ForeColor = TextMuted,
                     Font = new Font("Segoe UI", 8.8f),
-                    Size = new Size(810, 42),
+                    Size = new Size(rowW, 42),
                     Margin = new Padding(4, 6, 4, 4)
                 });
                 return;
@@ -1421,7 +1534,7 @@ public sealed class MainForm : Form
             {
                 var row = new Panel
                 {
-                    Size = new Size(814, 46),
+                    Size = new Size(rowW, 46),
                     BackColor = BgRaised,
                     Margin = new Padding(2, 2, 2, 4)
                 };
@@ -1432,7 +1545,8 @@ public sealed class MainForm : Form
                     Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                     ForeColor = TextPrimary,
                     Location = new Point(12, 4),
-                    Size = new Size(730, 20)
+                    Size = new Size(rowW - 64, 20),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                 });
 
                 string segSummary = string.Join(", ", entry.Segments.Select(s =>
@@ -1443,12 +1557,14 @@ public sealed class MainForm : Form
                     Font = new Font("Segoe UI", 8.5f),
                     ForeColor = TextSecondary,
                     Location = new Point(12, 24),
-                    Size = new Size(730, 18)
+                    Size = new Size(rowW - 64, 18),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                 });
 
                 var btnDel = MakeSecondaryButton("✕", new Size(34, 30));
                 btnDel.ForeColor = AccentCrimson;
-                btnDel.Location = new Point(770, 8);
+                btnDel.Location = new Point(rowW - 44, 8);
+                btnDel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 string keyCopy = entry.Key;
                 string titleCopy = entry.DisplayTitle;
                 btnDel.Click += (_, _) =>
@@ -1465,6 +1581,16 @@ public sealed class MainForm : Form
         finally
         {
             _flpCustomSkips.ResumeLayout();
+        }
+    }
+
+    private void ResizeTimestampRows()
+    {
+        if (_flpCustomSkips == null || _flpCustomSkips.IsDisposed) return;
+        int rowW = Math.Max(600, _flpCustomSkips.ClientSize.Width - 28);
+        foreach (Control c in _flpCustomSkips.Controls)
+        {
+            c.Width = rowW;
         }
     }
 
@@ -2237,16 +2363,56 @@ public sealed class MainForm : Form
         };
     }
 
-    private static Panel MakeCard(int x, int y, int w, int h)
+    private static TableLayoutPanel MakeSectionStack(int rowCount)
     {
-        var p = new Panel { Location = new Point(x, y), Size = new Size(w, h), BackColor = BgCard };
+        var tlp = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(16),
+            ColumnCount = 1,
+            RowCount = rowCount,
+            BackColor = BgCanvas
+        };
+        tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        return tlp;
+    }
+
+    private static Panel MakeSectionCard(int height, bool isLast = false)
+    {
+        var p = new Panel
+        {
+            Size = new Size(880, height),
+            BackColor = BgCard,
+            Margin = new Padding(0, 0, 0, isLast ? 0 : 12)
+        };
         AttachHairlineBorder(p);
         return p;
     }
 
+    private static void AddSectionCard(TableLayoutPanel stack, Panel card, int rowIndex, int height)
+    {
+        stack.RowStyles.Add(new RowStyle(SizeType.Absolute, height + card.Margin.Bottom));
+        card.Dock = DockStyle.Fill;
+        stack.Controls.Add(card, 0, rowIndex);
+    }
+
+    private static TrackBar MakeTrackBar(int min, int max, int tick, int x, int y, int width) =>
+        new()
+        {
+            Minimum = min,
+            Maximum = max,
+            TickFrequency = tick,
+            AutoSize = false,
+            BackColor = BgCard,
+            Location = new Point(x, y),
+            Size = new Size(width, 32)
+        };
+
     private static Panel MakeDockedCard(Padding padding, Padding margin)
     {
-        var p = new Panel { Dock = DockStyle.Fill, BackColor = BgCard, Padding = padding, Margin = margin };
+        var p = new Panel { Size = new Size(880, 128), Dock = DockStyle.Fill, BackColor = BgCard, Padding = padding, Margin = margin };
         AttachHairlineBorder(p);
         return p;
     }
@@ -2288,6 +2454,7 @@ public sealed class MainForm : Form
         {
             Location = new Point(x, y),
             Size = new Size(width, 48),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand
         };
@@ -2299,6 +2466,7 @@ public sealed class MainForm : Form
             ForeColor = TextPrimary,
             Location = new Point(2, 2),
             Size = new Size(width - 66, 20),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             Cursor = Cursors.Hand
         };
         var lblSub = new Label
@@ -2308,11 +2476,13 @@ public sealed class MainForm : Form
             ForeColor = TextMuted,
             Location = new Point(2, 22),
             Size = new Size(width - 66, 24),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             Cursor = Cursors.Hand
         };
         var sw = new ToggleSwitch
         {
-            Location = new Point(width - 54, 11)
+            Location = new Point(width - 54, 11),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
 
         lblTitle.Click += (_, _) => sw.Toggle();
