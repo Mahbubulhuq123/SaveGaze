@@ -78,7 +78,11 @@ public static class NudeNetFilterEngine
             if (hasMaleAnatomy && !hasStrongFemaleGen) return ClusterGender.Male;
             if (hasStrongFemaleGen && !hasMaleAnatomy) return ClusterGender.Female;
 
-            var bestPerson = PrimaryPersonBox;
+            var rawBestPerson = PrimaryPersonBox;
+            var bestPerson = rawBestPerson != null &&
+                !(rawBestPerson.FromCroppedTile && rawBestPerson.Box.Height < rawBestPerson.Box.Width * 0.55f)
+                ? rawBestPerson
+                : null;
             if (bestPerson != null && bestPerson.Confidence >= 0.24f)
             {
                 float margin = bestPerson.Confidence - bestPerson.OppositeConfidence;
@@ -101,11 +105,11 @@ public static class NudeNetFilterEngine
                         p.Gender == PersonGender.Male && p.Confidence >= 0.28f && p.OppositeConfidence < 0.08f);
                     if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && (
                         hasAnyClearMalePerson ||
-                        (!hasStrongFemaleSwimwear && (
+                        (!hasStrongFemaleSwimwear && !hasBareFemaleBreast && (
                             isCloseTie ||
-                            bestPerson.Confidence < 0.72f ||
+                            bestPerson.Confidence < 0.78f ||
                             bestPerson.FromCroppedTile ||
-                            (maxMaleFaceConf >= 0.28f && bestPerson.Confidence < 0.85f)))))
+                            (maxMaleFaceConf >= 0.25f && bestPerson.Confidence < 0.90f)))))
                     {
                         return ClusterGender.Male;
                     }
@@ -215,7 +219,8 @@ public static class NudeNetFilterEngine
                 NudeLabel.FemaleBreastExposed or NudeLabel.FemaleGenitaliaExposed => Math.Min(confidenceThreshold, 0.16f),
                 NudeLabel.ButtocksExposed or NudeLabel.AnusExposed => Math.Min(confidenceThreshold, 0.18f),
                 NudeLabel.FeetExposed => Math.Min(confidenceThreshold, 0.16f),
-                NudeLabel.ArmpitsExposed or NudeLabel.BellyExposed => Math.Min(confidenceThreshold, 0.20f),
+                NudeLabel.ArmpitsExposed => Math.Min(confidenceThreshold, 0.20f),
+                NudeLabel.BellyExposed => Math.Max(confidenceThreshold, 0.26f),
                 NudeLabel.MaleBreastExposed or NudeLabel.MaleGenitaliaExposed => Math.Min(confidenceThreshold, 0.18f),
                 NudeLabel.FemaleGenitaliaCovered or NudeLabel.ButtocksCovered => Math.Min(confidenceThreshold, 0.24f),
                 NudeLabel.FemaleBreastCovered => Math.Min(confidenceThreshold, 0.24f),
@@ -251,13 +256,65 @@ public static class NudeNetFilterEngine
                 var best = sorted[0];
                 sorted.RemoveAt(0);
                 perClass.Add(best);
-                sorted.RemoveAll(other => best.Box.Iou(other.Box) > iouThreshold);
+                sorted.RemoveAll(other =>
+                {
+                    if (best.Box.Iou(other.Box) > iouThreshold) return true;
+                    if (best.Label.IsFace())
+                    {
+                        float bestArea = Math.Max(1f, best.Box.Width * best.Box.Height);
+                        float otherArea = Math.Max(1f, other.Box.Width * other.Box.Height);
+                        if (otherArea <= bestArea * 1.6f)
+                        {
+                            float ix = Math.Max(0f, Math.Min(best.Box.X2, other.Box.X2) - Math.Max(best.Box.X1, other.Box.X1));
+                            float iy = Math.Max(0f, Math.Min(best.Box.Y2, other.Box.Y2) - Math.Max(best.Box.Y1, other.Box.Y1));
+                            float minArea = Math.Max(1f, Math.Min(bestArea, otherArea));
+                            if ((ix * iy) / minArea >= 0.65f) return true;
+                        }
+                    }
+                    return false;
+                });
             }
         }
-        var faces = SuppressOverlappingOppositeFaces(perClass.Where(d => d.Label.IsFace()).ToList());
+        var faces = SuppressOverlappingOppositeFaces(
+            SuppressContainedSameGenderFaces(perClass.Where(d => d.Label.IsFace()).ToList()));
         var nonFaces = perClass.Where(d => !d.Label.IsFace());
         faces.AddRange(nonFaces);
         return faces;
+    }
+
+    public static List<Detection> SuppressContainedSameGenderFaces(IReadOnlyList<Detection> faces)
+    {
+        if (faces.Count <= 1) return faces.ToList();
+        var sorted = faces.OrderByDescending(f => f.Confidence).ToList();
+        var kept = new List<Detection>(sorted.Count);
+        foreach (var cand in sorted)
+        {
+            int overlapIdx = kept.FindIndex(ex =>
+            {
+                if (ex.Label != cand.Label) return false;
+                var a = ex.Box;
+                var b = cand.Box;
+                float ix = Math.Max(0f, Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1));
+                float iy = Math.Max(0f, Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1));
+                float minArea = Math.Max(1f, Math.Min(a.Width * a.Height, b.Width * b.Height));
+                return (ix * iy) / minArea >= 0.65f;
+            });
+            if (overlapIdx < 0)
+            {
+                kept.Add(cand);
+            }
+            else
+            {
+                var ex = kept[overlapIdx];
+                float exArea = ex.Box.Width * ex.Box.Height;
+                float candArea = cand.Box.Width * cand.Box.Height;
+                if (candArea > exArea * 1.6f && cand.Confidence >= ex.Confidence * 0.80f)
+                {
+                    kept[overlapIdx] = cand;
+                }
+            }
+        }
+        return kept;
     }
 
     public static List<Detection> SuppressOverlappingOppositeFaces(IReadOnlyList<Detection> faces)
@@ -267,7 +324,18 @@ public static class NudeNetFilterEngine
         var kept = new List<Detection>(sorted.Count);
         foreach (var cand in sorted)
         {
-            int overlapIdx = kept.FindIndex(existing => existing.Box.Iou(cand.Box) > 0.40f);
+            int overlapIdx = kept.FindIndex(existing =>
+            {
+                var a = existing.Box;
+                var b = cand.Box;
+                if (a.Iou(b) > 0.40f) return true;
+                float ix = Math.Max(0f, Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1));
+                float iy = Math.Max(0f, Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1));
+                float minArea = Math.Max(1f, Math.Min(a.Width * a.Height, b.Width * b.Height));
+                float minDim = Math.Max(1f, Math.Min(Math.Max(a.Width, a.Height), Math.Max(b.Width, b.Height)));
+                float dist = MathF.Sqrt(MathF.Pow(a.CenterX - b.CenterX, 2f) + MathF.Pow(a.CenterY - b.CenterY, 2f));
+                return (ix * iy) / minArea > 0.65f && dist < minDim * 0.45f;
+            });
             if (overlapIdx < 0)
             {
                 kept.Add(cand);
@@ -285,6 +353,41 @@ public static class NudeNetFilterEngine
             }
         }
         return kept;
+    }
+
+    public static bool IsTileSeamClipped(
+        BoundingBox box,
+        int tileX,
+        int tileY,
+        int tileW,
+        int tileH,
+        int fullW,
+        int fullH,
+        int overlapMinX = 0,
+        int overlapMaxX = -1,
+        int overlapMinY = 0,
+        int overlapMaxY = -1,
+        float marginPx = 14f)
+    {
+        int effMaxX = overlapMaxX < 0 ? fullW : overlapMaxX;
+        int effMaxY = overlapMaxY < 0 ? fullH : overlapMaxY;
+        if (tileY == 0 && tileH < fullH)
+        {
+            if (box.Y2 >= tileH - marginPx && box.Y1 >= overlapMinY + marginPx) return true;
+        }
+        if (tileY > 0 && tileY + tileH <= fullH)
+        {
+            if (box.Y1 <= tileY + marginPx && box.Y2 <= effMaxY - marginPx) return true;
+        }
+        if (tileX == 0 && tileW < fullW)
+        {
+            if (box.X2 >= tileW - marginPx && box.X1 >= overlapMinX + marginPx) return true;
+        }
+        if (tileX > 0 && tileX + tileW <= fullW)
+        {
+            if (box.X1 <= tileX + marginPx && box.X2 <= effMaxX - marginPx) return true;
+        }
+        return false;
     }
 
     private static (float PadW, float PadH) GetLabelPadding(NudeLabel label, float w, float h) => label switch
@@ -342,7 +445,14 @@ public static class NudeNetFilterEngine
         }
 
         personDetections ??= [];
-        var allFaces = SuppressOverlappingOppositeFaces(detections.Where(d => d.Label.IsFace()).ToList());
+        var rawFaces = SuppressOverlappingOppositeFaces(
+            SuppressContainedSameGenderFaces(detections.Where(d => d.Label.IsFace()).ToList()));
+        var allFaces = frame != null
+            ? rawFaces.Select(f =>
+                f.Label == NudeLabel.FaceFemale && frame.HasLikelyMaleFacialHair(f.Box, f.Confidence)
+                    ? f with { Label = NudeLabel.FaceMale }
+                    : f).ToList()
+            : rawFaces;
 
         var rawNsfwParts = detections.Where(det =>
             NsfwLabels.Contains(det.Label) &&
@@ -366,6 +476,8 @@ public static class NudeNetFilterEngine
                     NudeLabel.MaleBreastExposed => frame.GetSkinFraction(det.Box) >= 0.10f,
                     NudeLabel.ArmpitsExposed =>
                         det.Confidence >= 0.38f && frame.GetSkinFraction(det.Box) >= 0.18f,
+                    NudeLabel.BellyExposed =>
+                        det.Confidence >= 0.28f && frame.GetSkinFraction(det.Box) >= 0.16f,
                     NudeLabel.ButtocksCovered or NudeLabel.FemaleGenitaliaCovered or NudeLabel.AnusCovered =>
                         (det.Confidence >= 0.50f && frame.HasHumanSkin(expandedContextBox, 0.06f, nearFace)) ||
                         (det.Confidence >= 0.34f && frame.GetSkinFraction(expandedContextBox) >= 0.10f),
@@ -399,17 +511,19 @@ public static class NudeNetFilterEngine
             }
         }
 
-        // 2. Attach NudeNet faces to nearest matching person box (preferring strict X containment)
+        // 2. Attach NudeNet faces to nearest matching person box (preferring strict X containment, never mixing distinct opposite faces)
         foreach (var face in allFaces)
         {
-            var candidates = clusters.Where(c => c.PersonBoxes.Any(pb =>
-            {
-                bool insideX = face.Box.CenterX >= pb.Box.X1 - pb.Box.Width * 0.15f &&
-                               face.Box.CenterX <= pb.Box.X2 + pb.Box.Width * 0.15f;
-                bool insideTop = face.Box.CenterY >= pb.Box.Y1 - pb.Box.Height * 0.15f &&
-                                 face.Box.CenterY <= pb.Box.Y2;
-                return face.Box.Iou(pb.Box) > 0.05f || (insideX && insideTop);
-            })).ToList();
+            var candidates = clusters.Where(c =>
+                c.Faces.All(f => !(f.Label != face.Label && f.Box.Iou(face.Box) < 0.20f)) &&
+                c.PersonBoxes.Any(pb =>
+                {
+                    bool insideX = face.Box.CenterX >= pb.Box.X1 - pb.Box.Width * 0.15f &&
+                                   face.Box.CenterX <= pb.Box.X2 + pb.Box.Width * 0.15f;
+                    bool insideTop = face.Box.CenterY >= pb.Box.Y1 - pb.Box.Height * 0.15f &&
+                                     face.Box.CenterY <= pb.Box.Y2;
+                    return face.Box.Iou(pb.Box) > 0.05f || (insideX && insideTop);
+                })).ToList();
             var strictX = candidates.Where(c => c.PersonBoxes.Any(pb =>
                 face.Box.CenterX >= pb.Box.X1 && face.Box.CenterX <= pb.Box.X2)).ToList();
             var matching = (strictX.Count > 0 ? strictX : candidates)
@@ -481,9 +595,13 @@ public static class NudeNetFilterEngine
                     (det.Label == NudeLabel.FemaleBreastExposed && det.Confidence >= 0.34f) ||
                     (det.Label == NudeLabel.FemaleBreastCovered && det.Confidence >= 0.30f);
                 bool clusterIsConfirmedFemale =
-                    c.Faces.Any(f => f.Label == NudeLabel.FaceFemale) ||
-                    (c.PrimaryPersonBox is { Gender: PersonGender.Female, FromCroppedTile: false, Confidence: >= 0.65f, OppositeConfidence: < 0.08f } &&
+                    (c.Faces.Any(f => f.Label == NudeLabel.FaceFemale && f.Confidence >= 0.72f) &&
+                     c.Faces.All(f => f.Label != NudeLabel.FaceMale)) ||
+                    (c.PrimaryPersonBox is { Gender: PersonGender.Female, FromCroppedTile: false, Confidence: >= 0.72f, OppositeConfidence: < 0.05f } &&
                      c.Faces.All(f => f.Label != NudeLabel.FaceMale));
+                bool clusterHasExplicitFemaleAnat = c.IntimateDetections.Any(d =>
+                    (d.Label == NudeLabel.FemaleBreastExposed && d.Confidence >= 0.34f) ||
+                    (d.Label == NudeLabel.FemaleGenitaliaExposed && d.Confidence >= 0.38f));
                 bool clusterHasMaleAnat = c.IntimateDetections.Any(d =>
                     d.Label is NudeLabel.MaleBreastExposed or NudeLabel.MaleGenitaliaExposed);
                 bool clusterIsConfirmedMale =
@@ -493,7 +611,11 @@ public static class NudeNetFilterEngine
                      ((!mpb.FromCroppedTile && mpb.Confidence >= 0.70f && mpb.OppositeConfidence < 0.12f && c.Faces.All(f => f.Label != NudeLabel.FaceFemale)) ||
                       (mpb.Confidence >= 0.65f && mpb.OppositeConfidence < 0.08f && (!mpb.FromCroppedTile || mpb.Confidence >= 0.72f || c.Faces.All(f => f.Label != NudeLabel.FaceFemale)))));
 
-                if (isStrictMaleDet && clusterIsConfirmedFemale) continue;
+                if (isStrictMaleDet && clusterIsConfirmedFemale &&
+                    !(det.Label == NudeLabel.MaleBreastExposed && det.Confidence >= 0.35f && !clusterHasExplicitFemaleAnat))
+                {
+                    continue;
+                }
 
                 bool strictInsidePerson = c.PersonBoxes.Any(pb =>
                     box.CenterX >= pb.Box.X1 && box.CenterX <= pb.Box.X2 &&
@@ -672,9 +794,56 @@ public static class NudeNetFilterEngine
         bool sceneHasFemaleFace = updatedFemaleFaces.Count > 0;
         bool sceneHasMaleFace = updatedMaleFaces.Count > 0;
 
+        // 4.5 Detect female light neck-to-ankle exposure (V-neck/shoulders/bare legs) and confirmed male bodies in MaleOnly
+        var neckToAnkleExposedClusters = new HashSet<PersonCluster>();
+        if (frame != null && (genderFilter is GenderFilter.FemaleOnly or GenderFilter.Both))
+        {
+            foreach (var c in clusters)
+            {
+                if (clusterGenderMap[c] != ClusterGender.Female) continue;
+                if (c.Faces.Any(f => f.Label == NudeLabel.FaceMale)) continue;
+                var topFemaleFace = c.Faces
+                    .Where(f => f.Label == NudeLabel.FaceFemale && f.Confidence >= 0.24f)
+                    .MinBy(f => f.Box.Y1);
+                if (topFemaleFace == null) continue;
+                bool hasConfidentFemaleGender = c.Faces.Any(f => f.Label == NudeLabel.FaceFemale && f.Confidence >= 0.45f) ||
+                    (c.PrimaryPersonBox is { Gender: PersonGender.Female, Confidence: >= 0.42f, OppositeConfidence: < 0.12f });
+                if (!hasConfidentFemaleGender) continue;
+                var clusterBounds = new BoundingBox(c.MinX, c.MinY, c.MaxX, c.MaxY);
+                bool hasConfidentRealFace = c.Faces.Any(f => f.Confidence >= 0.45f);
+                if (frame.IsLikelySyntheticOrAnimation(clusterBounds, hasConfidentRealFace)) continue;
+                var otherFaceBoxes = correctedFaces.Where(f => !c.Faces.Contains(f)).Select(f => f.Box).ToList();
+                if (frame.HasExposedFemaleNeckToAnkle(topFemaleFace.Box, c.PrimaryPersonBox?.Box, otherFaceBoxes))
+                {
+                    neckToAnkleExposedClusters.Add(c);
+                }
+            }
+        }
+
+        var maleBodyOnlyClusters = new HashSet<PersonCluster>();
+        if (genderFilter == GenderFilter.MaleOnly)
+        {
+            foreach (var c in clusters)
+            {
+                if (clusterGenderMap[c] != ClusterGender.Male) continue;
+                bool hasRealMaleBody = (c.PrimaryPersonBox is { Gender: PersonGender.Male, Confidence: >= 0.30f }) ||
+                    c.Faces.Any(f => f.Label == NudeLabel.FaceMale && f.Confidence >= 0.24f) ||
+                    c.IntimateDetections.Any(d => d.Label is NudeLabel.MaleBreastExposed or NudeLabel.MaleGenitaliaExposed);
+                if (!hasRealMaleBody) continue;
+                if (frame != null && c.AllBoxes.Any())
+                {
+                    var clusterBounds = new BoundingBox(c.MinX, c.MinY, c.MaxX, c.MaxY);
+                    bool hasConfidentRealFace = c.Faces.Any(f => f.Confidence >= 0.45f);
+                    if (frame.IsLikelySyntheticOrAnimation(clusterBounds, hasConfidentRealFace)) continue;
+                }
+                maleBodyOnlyClusters.Add(c);
+            }
+        }
+
         // 5. Filter semi-nude / nude clusters matching target gender
         var keptBodyClusters = clusters.Where(c =>
         {
+            if (neckToAnkleExposedClusters.Contains(c) || maleBodyOnlyClusters.Contains(c)) return true;
             if (c.IntimateDetections.Count == 0) return false;
 
             bool hasSemiOrNudeCue = c.IntimateDetections.Any(d =>
@@ -682,7 +851,8 @@ public static class NudeNetFilterEngine
                 NudeLabel.MaleGenitaliaExposed or NudeLabel.MaleBreastExposed or
                 NudeLabel.ButtocksExposed or NudeLabel.AnusExposed or
                 NudeLabel.FemaleGenitaliaCovered or NudeLabel.ButtocksCovered or
-                NudeLabel.AnusCovered or NudeLabel.BellyExposed ||
+                NudeLabel.AnusCovered ||
+                (d.Label == NudeLabel.BellyExposed && d.Confidence >= 0.28f) ||
                 (d.Label == NudeLabel.ArmpitsExposed && d.Confidence >= 0.72f && c.Faces.Count > 0) ||
                 (d.Label == NudeLabel.FemaleBreastCovered && (d.Confidence >= 0.28f || frame != null)));
             if (!hasSemiOrNudeCue) return false;
@@ -745,6 +915,19 @@ public static class NudeNetFilterEngine
                                        vertGap >= -mf.Box.Height * 0.60f && vertGap <= mf.Box.Height * 1.40f;
                             });
                             if (directlyUnderMaleFace) return false;
+
+                            // Require real swimwear/nudity evidence on headless clusters (prevents dressed props/mascots/mannequins from blurring)
+                            bool hasHeadlessNudityEvidence = c.IntimateDetections.Any(d =>
+                                (d.Label == NudeLabel.FemaleBreastExposed && d.Confidence >= 0.34f) ||
+                                (d.Label == NudeLabel.ButtocksExposed && d.Confidence >= 0.42f) ||
+                                (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.60f) ||
+                                (d.Label == NudeLabel.FemaleGenitaliaCovered && d.Confidence >= 0.55f) ||
+                                (d.Label == NudeLabel.ButtocksCovered && d.Confidence >= 0.55f) ||
+                                (d.Label == NudeLabel.BellyExposed && d.Confidence >= 0.50f)) ||
+                                c.IntimateDetections.Count(d =>
+                                    d.Label is NudeLabel.FemaleBreastCovered or NudeLabel.FemaleGenitaliaCovered or
+                                    NudeLabel.BellyExposed or NudeLabel.ButtocksCovered or NudeLabel.ButtocksExposed) >= 2;
+                            if (!hasHeadlessNudityEvidence) return false;
                         }
                         return c.IntimateDetections.Any(d =>
                             d.Label != NudeLabel.MaleBreastExposed &&
@@ -841,12 +1024,17 @@ public static class NudeNetFilterEngine
                 _ => []
             };
 
-        var oppositeGenderClusters = genderFilter switch
+        static bool IsUnreliableHeadlessSeamSliver(PersonCluster c) =>
+            c.PrimaryPersonBox is { FromCroppedTile: true } pb &&
+            c.Faces.Count == 0 &&
+            (c.Height < c.Width * 0.55f || pb.OppositeConfidence >= 0.10f);
+
+        var oppositeGenderClusters = (genderFilter switch
         {
-            GenderFilter.FemaleOnly => clusters.Where(c => clusterGenderMap[c] == ClusterGender.Male).ToList(),
-            GenderFilter.MaleOnly => clusters.Where(c => clusterGenderMap[c] == ClusterGender.Female).ToList(),
-            _ => []
-        };
+            GenderFilter.FemaleOnly => clusters.Where(c => clusterGenderMap[c] == ClusterGender.Male),
+            GenderFilter.MaleOnly => clusters.Where(c => clusterGenderMap[c] == ClusterGender.Female),
+            _ => Enumerable.Empty<PersonCluster>()
+        }).Where(c => !IsUnreliableHeadlessSeamSliver(c)).ToList();
 
         var filteredParts = keptBodyClusters
             .SelectMany(c => c.IntimateDetections)
@@ -855,18 +1043,30 @@ public static class NudeNetFilterEngine
 
         // 6. Whole-body blur boxes
         var bodyBoxes = new List<BoundingBox>();
-        if (filteredParts.Count > 0)
+        if (filteredParts.Count > 0 || neckToAnkleExposedClusters.Count > 0 || maleBodyOnlyClusters.Count > 0)
         {
+            var oppositeFacesForClamp = genderFilter switch
+            {
+                GenderFilter.FemaleOnly => updatedMaleFaces,
+                GenderFilter.MaleOnly => updatedFemaleFaces,
+                _ => new List<Detection>()
+            };
+
             foreach (var c in keptBodyClusters)
             {
                 var partsInCluster = c.IntimateDetections.Where(filteredParts.Contains).ToList();
-                if (partsInCluster.Count == 0) continue;
+                bool isDirectBodyTrigger = neckToAnkleExposedClusters.Contains(c) || maleBodyOnlyClusters.Contains(c);
+                if (partsInCluster.Count == 0 && !isDirectBodyTrigger) continue;
 
                 var pBox = c.PrimaryPersonBox?.Box;
-                float partMinX = partsInCluster.Min(d => d.Box.X1);
-                float partMaxX = partsInCluster.Max(d => d.Box.X2);
-                float partMinY = partsInCluster.Min(d => d.Box.Y1);
-                float partMaxY = partsInCluster.Max(d => d.Box.Y2);
+                var face = c.Faces.Count > 0 ? c.Faces.MinBy(f => f.Box.Y1) : null;
+                BoundingBox? fallbackOpt = pBox ?? face?.Box ?? (partsInCluster.Count > 0 ? partsInCluster[0].Box : (BoundingBox?)null);
+                if (fallbackOpt is not { } fallbackBox) continue;
+
+                float partMinX = partsInCluster.Count > 0 ? partsInCluster.Min(d => d.Box.X1) : fallbackBox.X1;
+                float partMaxX = partsInCluster.Count > 0 ? partsInCluster.Max(d => d.Box.X2) : fallbackBox.X2;
+                float partMinY = partsInCluster.Count > 0 ? partsInCluster.Min(d => d.Box.Y1) : fallbackBox.Y1;
+                float partMaxY = partsInCluster.Count > 0 ? partsInCluster.Max(d => d.Box.Y2) : fallbackBox.Y2;
                 var clusterBounds = new BoundingBox(
                     pBox is { } pb1 ? Math.Min(partMinX, pb1.X1) : partMinX,
                     pBox is { } pb2 ? Math.Min(partMinY, pb2.Y1) : partMinY,
@@ -874,7 +1074,61 @@ public static class NudeNetFilterEngine
                     pBox is { } pb4 ? Math.Max(partMaxY, pb4.Y2) : partMaxY
                 );
 
-                var face = c.Faces.Count > 0 ? c.Faces.MinBy(f => f.Box.Y1) : null;
+                bool isWideSplitScreenSubject = pBox is { } wp && frame != null && wp.Width >= frame.Width * 0.55f;
+
+                float FindNextFaceBelowTopY(float colLeft, float colRight, float refBottomY)
+                {
+                    float limit = float.MaxValue;
+                    foreach (var of in correctedFaces)
+                    {
+                        if (c.Faces.Contains(of)) continue;
+                        if (of.Box.CenterX < colLeft || of.Box.CenterX > colRight) continue;
+                        bool isOpposite = oppositeFacesForClamp.Contains(of);
+                        bool isTinyPipInsetFace = !isWideSplitScreenSubject && face != null &&
+                            of.Box.Width < face.Box.Width * 0.45f;
+                        bool isTinyWeakInsetFace = isOpposite && face != null &&
+                            of.Confidence < 0.38f && of.Box.Width < face.Box.Width * 0.45f;
+                        if ((isOpposite && isTinyPipInsetFace) || isTinyWeakInsetFace) continue;
+                        bool outsidePBox = pBox == null || of.Box.Y1 >= pBox.Value.Y2 - 20f;
+                        bool isBelowThreshold = isOpposite
+                            ? of.Box.Y1 > (face?.Box.Y2 ?? refBottomY) + (face?.Box.Height ?? 0f) * 0.4f
+                            : isWideSplitScreenSubject && outsidePBox && of.Box.Y1 >= refBottomY - 20f;
+                        if (isBelowThreshold)
+                        {
+                            limit = Math.Min(limit, Math.Max(of.Box.Y1 - 6f, refBottomY));
+                        }
+                    }
+                    foreach (var oc in oppositeGenderClusters)
+                    {
+                        bool isTinyPipInsetCluster = !isWideSplitScreenSubject && face != null && (
+                            (oc.Faces.Count > 0 && oc.Faces.All(f => f.Box.Width < face.Box.Width * 0.45f)) ||
+                            (oc.Faces.Count == 0 && oc.Width < face.Box.Width * 1.40f && oc.Height < face.Box.Height * 1.65f));
+                        var opb = oc.PrimaryPersonBox;
+                        bool hasStrongClearPorda = opb != null && opb.Confidence >= 0.45f && opb.OppositeConfidence < 0.10f && !opb.FromCroppedTile;
+                        bool isTinyWeakInsetCluster = face != null && !hasStrongClearPorda &&
+                            (oc.Faces.Count == 0 || oc.Faces.All(f => f.Confidence < 0.38f && f.Box.Width < face.Box.Width * 0.45f)) &&
+                            (opb == null || opb.Confidence < 0.45f || opb.OppositeConfidence >= 0.10f || opb.FromCroppedTile);
+                        if (isTinyPipInsetCluster || isTinyWeakInsetCluster) continue;
+                        if (oc.CenterX >= colLeft && oc.CenterX <= colRight &&
+                            oc.MinY > (face?.Box.Y2 ?? refBottomY) + (face?.Box.Height ?? 0f) * 0.4f)
+                        {
+                            limit = Math.Min(limit, Math.Max(oc.MinY - 6f, refBottomY));
+                        }
+                    }
+                    if (isWideSplitScreenSubject && pBox is { } spb)
+                    {
+                        foreach (var c2 in clusters)
+                        {
+                            if (c2 == c || c2.PrimaryPersonBox == null) continue;
+                            if (c2.MinY >= spb.Y2 - 20f && c2.MaxX > colLeft && c2.MinX < colRight)
+                            {
+                                limit = Math.Min(limit, Math.Max(c2.MinY - 6f, refBottomY));
+                            }
+                        }
+                    }
+                    return limit;
+                }
+
                 BoundingBox rawBox;
                 if (face != null)
                 {
@@ -899,25 +1153,26 @@ public static class NudeNetFilterEngine
                         NudeLabel.FemaleGenitaliaExposed or NudeLabel.MaleGenitaliaExposed or
                         NudeLabel.ButtocksExposed or NudeLabel.ButtocksCovered or NudeLabel.BellyExposed ||
                         d.Box.Y2 > face.Box.Y2 + faceH * 2.6f);
-                    float faceReachY = face.Box.Y2 + faceH * (hasLower ? 6.6f : 5.0f);
-                    float cappedFaceReach = !hasLower && hasFullPersonWidth
-                        ? Math.Min(faceReachY, pBox!.Value.Y2 + pBox.Value.Height * 0.20f)
-                        : faceReachY;
-                    float naturalBottomY = Math.Max(partMaxY + 25f, Math.Max(pBox?.Y2 ?? 0f, cappedFaceReach));
-                    float containerBottom = frame?.FindMediaContainerBottom(partMaxY, clusterBounds) ?? float.MaxValue;
+                    float faceReachY = face.Box.Y2 + faceH * 7.2f;
+                    bool hasTorsoPBox = pBox is { } tp && tp.Y2 > face.Box.Y2 + faceH * 0.5f;
+                    float naturalBottomY = ((isWideSplitScreenSubject || (frame == null && hasFullPersonWidth)) && hasTorsoPBox && !hasLower)
+                        ? Math.Max(partMaxY + 25f, pBox!.Value.Y2 + 12f)
+                        : Math.Max(partMaxY + 25f, Math.Max(pBox?.Y2 ?? 0f, faceReachY));
+                    float scanStartY = Math.Max(partMaxY, face.Box.Y2 + faceH * 1.1f);
+                    float containerBottom = frame?.FindMediaContainerBottom(scanStartY, clusterBounds) ?? float.MaxValue;
+                    float nextFaceTopY = FindNextFaceBelowTopY(left, right, pBox?.Y2 ?? (face.Box.Y2 + faceH * 0.5f));
+                    float verticalCap = Math.Min(containerBottom, nextFaceTopY);
                     float finalLeft = left;
                     float finalRight = right;
-                    float bottomY = Math.Max(partMaxY + 15f, Math.Min(naturalBottomY, containerBottom));
+                    float bottomY = Math.Max(Math.Min(partMaxY + 15f, verticalCap), Math.Min(naturalBottomY, verticalCap));
                     if (frame != null)
                     {
                         var prelimBox = new BoundingBox(finalLeft, topY, finalRight, bottomY);
-                        float legLimit = !hasLower && hasFullPersonWidth
-                            ? Math.Min(pBox!.Value.Y2 + pBox.Value.Height * 0.25f, containerBottom)
-                            : Math.Min(face.Box.Y2 + faceH * 7.4f, containerBottom);
+                        float legLimit = Math.Min(face.Box.Y2 + faceH * 7.4f, verticalCap);
                         var legExtent = frame.FindExposedLegExtent(prelimBox, legLimit);
                         if (legExtent is { } leg)
                         {
-                            bottomY = Math.Max(bottomY, Math.Min(leg.Bottom + 14f, containerBottom));
+                            bottomY = Math.Max(bottomY, Math.Min(leg.Bottom + 14f, verticalCap));
                             if (hasLower)
                             {
                                 finalLeft = Math.Min(finalLeft, Math.Max(0f, leg.Left - 8f));
@@ -929,29 +1184,33 @@ public static class NudeNetFilterEngine
                 }
                 else if (pBox is { } pb)
                 {
-                    var topPart = partsInCluster.MinBy(d => d.Box.Y1)!;
-                    float topPartH = Math.Max(topPart.Box.Height, 1f);
+                    var topPart = partsInCluster.Count > 0 ? partsInCluster.MinBy(d => d.Box.Y1) : null;
+                    float topPartH = Math.Max(topPart?.Box.Height ?? (pb.Height * 0.25f), 1f);
                     float padX = Math.Max(pb.Width * 0.06f, 12f);
                     float finalLeft = Math.Max(0f, Math.Min(pb.X1 - padX, partMinX - 12f));
                     float finalRight = Math.Max(pb.X2 + padX, partMaxX + 12f);
                     float topY = blurFaces
                         ? Math.Max(0f, pb.Y1 - pb.Height * 0.05f)
-                        : Math.Max(0f, Math.Min(pb.Y1 + pb.Height * 0.15f, partMinY - Math.Max(topPartH * 0.75f, 18f)));
+                        : topPart != null
+                            ? Math.Max(0f, Math.Min(pb.Y1 + pb.Height * 0.15f, partMinY - Math.Max(topPartH * 0.75f, 18f)))
+                            : Math.Max(0f, pb.Y1 + pb.Height * 0.15f);
                     bool hasLower = partsInCluster.Any(d =>
                         d.Label is NudeLabel.FeetExposed or NudeLabel.BellyExposed or
                         NudeLabel.FemaleGenitaliaCovered or NudeLabel.FemaleGenitaliaExposed or
                         NudeLabel.MaleGenitaliaExposed or NudeLabel.ButtocksExposed or NudeLabel.ButtocksCovered);
                     float naturalBottomY = Math.Max(pb.Y2 + 16f, partMaxY + 24f);
                     float containerBottom = frame?.FindMediaContainerBottom(partMaxY, clusterBounds) ?? float.MaxValue;
-                    float bottomY = Math.Max(partMaxY + 15f, Math.Min(naturalBottomY, containerBottom));
+                    float nextFaceTopY = FindNextFaceBelowTopY(finalLeft, finalRight, pb.Y2);
+                    float verticalCap = Math.Min(containerBottom, nextFaceTopY);
+                    float bottomY = Math.Max(Math.Min(partMaxY + 15f, verticalCap), Math.Min(naturalBottomY, verticalCap));
                     if (frame != null)
                     {
                         var prelimBox = new BoundingBox(finalLeft, topY, finalRight, bottomY);
-                        float legLimit = Math.Min(naturalBottomY + Math.Max(clusterBounds.Height * 0.65f, 260f), containerBottom);
+                        float legLimit = Math.Min(naturalBottomY + Math.Max(clusterBounds.Height * 0.65f, 260f), verticalCap);
                         var legExtent = frame.FindExposedLegExtent(prelimBox, legLimit);
                         if (legExtent is { } leg)
                         {
-                            bottomY = Math.Max(bottomY, Math.Min(leg.Bottom + 14f, containerBottom));
+                            bottomY = Math.Max(bottomY, Math.Min(leg.Bottom + 14f, verticalCap));
                             if (hasLower)
                             {
                                 finalLeft = Math.Min(finalLeft, Math.Max(0f, leg.Left - 8f));
@@ -1056,7 +1315,9 @@ public static class NudeNetFilterEngine
 
         foreach (var oc in oppositeClusters)
         {
-            if (oc.MaxY >= box.Y1 && oc.MinY <= box.Y2 && MathF.Abs(oc.CenterX - subjectCenterX) > 25f)
+            float vertOverlap = Math.Min(oc.MaxY, box.Y2) - Math.Max(oc.MinY, box.Y1);
+            float minSideBySideOverlap = Math.Min(box.Height, oc.Height) * 0.25f;
+            if (vertOverlap >= minSideBySideOverlap && MathF.Abs(oc.CenterX - subjectCenterX) > 25f)
             {
                 var oppFace = oc.Faces.Count > 0 ? oc.Faces.MinBy(f => f.Box.Y1)?.Box : (BoundingBox?)null;
                 float leftHardStop = Math.Min(oppFace is { } of1 ? of1.X1 - 4f : float.MaxValue, oc.CenterX - Math.Max(oc.Width * 0.18f, 16f));
@@ -1066,7 +1327,10 @@ public static class NudeNetFilterEngine
         }
         foreach (var of in oppositeFaces)
         {
-            if (of.Box.Y2 + of.Box.Height * 5f >= box.Y1 && of.Box.Y1 <= box.Y2 && MathF.Abs(of.Box.CenterX - subjectCenterX) > 25f)
+            float oppBodyBottom = of.Box.Y2 + of.Box.Height * 5f;
+            float vertOverlap = Math.Min(oppBodyBottom, box.Y2) - Math.Max(of.Box.Y1, box.Y1);
+            float minSideBySideOverlap = Math.Min(box.Height, of.Box.Height * 2.5f) * 0.25f;
+            if (vertOverlap >= minSideBySideOverlap && of.Box.Y1 < box.Y2 - 24f && MathF.Abs(of.Box.CenterX - subjectCenterX) > 25f)
             {
                 oppBarriers.Add((of.Box.CenterX, of.Box.X1 - 4f, of.Box.X2 + 4f));
             }

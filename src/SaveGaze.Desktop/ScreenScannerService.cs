@@ -147,7 +147,7 @@ public sealed class ScreenScannerService : IDisposable
     public void SyncConfig()
     {
         var cfg = _getConfig();
-        _overlay.SetStyleAndOpacity(cfg.BlurStyle, cfg.BlurOpacity);
+        _overlay.SetStyleAndOpacity(cfg.BlurStyle, cfg.BlurOpacity, cfg.BlurRadius);
         _skipRepo.UpdateCustomEntries(cfg.CustomSkipEntries);
 
         if (!cfg.CommunitySkipEnabled)
@@ -618,7 +618,7 @@ public sealed class ScreenScannerService : IDisposable
         }
 
         var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: runTiles));
-        var genderTask = Task.Run(() => _genderDetector.Detect(bmp, includeTiles: runTiles));
+        var genderTask = Task.Run(() => _genderDetector.Detect(bmp, includeTiles: runTiles, sampler: sampler));
         var sceneTask = Task.Run(() => runSceneClassifier ? _sceneDetector.Classify(bmp, fgLocalBounds) : null);
         await Task.WhenAll(nudeTask, genderTask, sceneTask);
 

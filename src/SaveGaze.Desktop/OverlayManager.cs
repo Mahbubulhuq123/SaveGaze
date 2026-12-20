@@ -20,6 +20,7 @@ public sealed class OverlayManager : IDisposable
 
     private BlurStyle _blurStyle = BlurStyle.SolidBlack;
     private int _blurOpacity = 100;
+    private int _blurRadius = 24;
     private IReadOnlyList<BoundingBox> _regions = [];
     private IReadOnlyList<BoundingBox> _protectedFaces = [];
 
@@ -57,13 +58,14 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
-    public void SetStyleAndOpacity(BlurStyle style, int opacityPercent)
+    public void SetStyleAndOpacity(BlurStyle style, int opacityPercent, int blurRadiusPx = 24)
     {
         OnUi(() =>
         {
             _blurStyle = style;
-            _blurOpacity = Math.Clamp(opacityPercent, 50, 100);
-            _blurForm.RenderRegions(_regions, _protectedFaces, _blurStyle, _blurOpacity);
+            _blurOpacity = Math.Clamp(opacityPercent, 0, 100);
+            _blurRadius = Math.Clamp(blurRadiusPx, 0, 40);
+            _blurForm.RenderRegions(_regions, _protectedFaces, _blurStyle, _blurOpacity, _blurRadius);
         });
     }
 
@@ -74,7 +76,7 @@ public sealed class OverlayManager : IDisposable
             _regions = regions;
             _protectedFaces = protectedFaces;
             if (!_blurForm.Visible && regions.Count > 0) _blurForm.Show();
-            _blurForm.RenderRegions(regions, protectedFaces, _blurStyle, _blurOpacity);
+            _blurForm.RenderRegions(regions, protectedFaces, _blurStyle, _blurOpacity, _blurRadius);
             IsOverlayActive = true;
             VisibilityChanged?.Invoke(true);
         });
@@ -87,7 +89,7 @@ public sealed class OverlayManager : IDisposable
             if (_regions.Count == 0 && _protectedFaces.Count == 0) return;
             _regions = [];
             _protectedFaces = [];
-            _blurForm.RenderRegions(_regions, _protectedFaces, _blurStyle, _blurOpacity);
+            _blurForm.RenderRegions(_regions, _protectedFaces, _blurStyle, _blurOpacity, _blurRadius);
         });
     }
 
@@ -186,6 +188,7 @@ public sealed class OverlayManager : IDisposable
         private IReadOnlyList<BoundingBox> _drawRegions = [];
         private BlurStyle _drawStyle = BlurStyle.SolidBlack;
         private int _drawOpacity = 100;
+        private int _drawBlurRadius = 24;
 
         public BlurOverlayForm()
         {
@@ -236,7 +239,8 @@ public sealed class OverlayManager : IDisposable
             IReadOnlyList<BoundingBox> regions,
             IReadOnlyList<BoundingBox> protectedFaces,
             BlurStyle style,
-            int opacityPercent)
+            int opacityPercent,
+            int blurRadiusPx = 24)
         {
             if (!IsHandleCreated) return;
             var vs = SystemInformation.VirtualScreen;
@@ -248,7 +252,8 @@ public sealed class OverlayManager : IDisposable
 
             _drawRegions = regions;
             _drawStyle = style;
-            _drawOpacity = Math.Clamp(opacityPercent, 50, 100);
+            _drawOpacity = Math.Clamp(opacityPercent, 0, 100);
+            _drawBlurRadius = Math.Clamp(blurRadiusPx, 0, 40);
 
             byte alphaByte = (byte)(_drawOpacity * 255 / 100);
             NativeMethods.SetLayeredWindowAttributes(Handle, 0, alphaByte, NativeMethods.LWA_ALPHA);
@@ -265,6 +270,7 @@ public sealed class OverlayManager : IDisposable
                 return;
             }
 
+            float cornerRadius = Math.Clamp(_drawBlurRadius * 0.6f, 0f, 24f);
             var newRegion = new Region(Rectangle.Empty);
             foreach (var box in regions)
             {
@@ -274,7 +280,7 @@ public sealed class OverlayManager : IDisposable
                 float bottom = Math.Clamp(box.Y2 - vs.Top, 0f, vs.Height);
                 if (right <= left || bottom <= top) continue;
 
-                using var path = CreateRoundedRect(left, top, right - left, bottom - top, 14f);
+                using var path = CreateRoundedRect(left, top, right - left, bottom - top, cornerRadius);
                 newRegion.Union(path);
             }
 
@@ -312,15 +318,23 @@ public sealed class OverlayManager : IDisposable
 
             if (_drawStyle == BlurStyle.SolidBlack) return;
 
-            Color frostColor = _drawStyle == BlurStyle.DarkFrosted
-                ? Color.FromArgb(32, 255, 255, 255)
-                : Color.FromArgb(40, 255, 255, 255);
+            float radiusRatio = Math.Clamp(_drawBlurRadius / 40f, 0f, 1f);
+            float outerCorner = Math.Clamp(_drawBlurRadius * 0.6f, 0f, 24f);
+            float innerCorner = Math.Max(0f, outerCorner - 2f);
+            int frostAlpha = _drawStyle == BlurStyle.DarkFrosted
+                ? (int)Math.Round(10 + 36 * radiusRatio)
+                : (int)Math.Round(12 + 44 * radiusRatio);
+            int borderAlpha = _drawStyle == BlurStyle.DarkFrosted
+                ? (int)Math.Round(30 + 75 * radiusRatio)
+                : (int)Math.Round(45 + 95 * radiusRatio);
+
+            Color frostColor = Color.FromArgb(frostAlpha, 255, 255, 255);
             Color borderColor = _drawStyle == BlurStyle.DarkFrosted
-                ? Color.FromArgb(90, 255, 255, 255)
-                : Color.FromArgb(130, 160, 160, 170);
+                ? Color.FromArgb(borderAlpha, 255, 255, 255)
+                : Color.FromArgb(borderAlpha, 160, 160, 170);
 
             using var frostBrush = new SolidBrush(frostColor);
-            using var borderPen = new Pen(borderColor, 2.5f);
+            using var borderPen = new Pen(borderColor, Math.Max(1f, 1.5f + radiusRatio));
 
             foreach (var box in _drawRegions)
             {
@@ -330,9 +344,9 @@ public sealed class OverlayManager : IDisposable
                 float bottom = Math.Clamp(box.Y2 - _virtualBounds.Top, 0f, _virtualBounds.Height);
                 if (right <= left || bottom <= top) continue;
 
-                using var innerPath = CreateRoundedRect(left + 2f, top + 2f, Math.Max(1f, right - left - 4f), Math.Max(1f, bottom - top - 4f), 12f);
+                using var innerPath = CreateRoundedRect(left + 2f, top + 2f, Math.Max(1f, right - left - 4f), Math.Max(1f, bottom - top - 4f), innerCorner);
                 g.FillPath(frostBrush, innerPath);
-                using var outerPath = CreateRoundedRect(left, top, right - left, bottom - top, 14f);
+                using var outerPath = CreateRoundedRect(left, top, right - left, bottom - top, outerCorner);
                 g.DrawPath(borderPen, outerPath);
             }
         }

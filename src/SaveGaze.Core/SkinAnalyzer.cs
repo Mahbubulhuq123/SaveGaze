@@ -33,6 +33,26 @@ public sealed class BgraFrameSampler : ISkinImageSampler
     }
 }
 
+public static class ExposureAndFacialHairRules
+{
+    public static bool HasLikelyMaleFacialHair(
+        float faceConfidence,
+        float mustacheHairRatio,
+        float beardHairRatio) =>
+        (faceConfidence < 0.65f && mustacheHairRatio >= 0.16f && beardHairRatio >= 0.12f) ||
+        (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f);
+
+    public static bool IsFemaleExposedNeckToAnkle(
+        float neckRatio,
+        float vneckRatio,
+        float deepVneckRatio,
+        float shoulderRatio,
+        float legsRatio) =>
+        (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.14f) || vneckRatio >= 0.50f)) ||
+        shoulderRatio >= 0.34f ||
+        legsRatio >= 0.18f;
+}
+
 public static class SkinAnalyzer
 {
     public static bool HasHumanSkin(
@@ -117,44 +137,286 @@ public static class SkinAnalyzer
     private static bool IsRedOnionPixel(byte r, byte g, byte b) =>
         r is >= 110 and <= 220 && g is >= 20 and <= 85 && b is >= 20 and <= 95 && (r - g) > 65;
 
-    public static bool IsHumanSkinPixel(byte r, byte g, byte b)
+    public static bool IsWarmOrDeepSkinPixel(byte r, byte g, byte b)
     {
         if (IsRedOnionPixel(r, g, b)) return false;
         int maxC = Math.Max(r, Math.Max(g, b));
         int minC = Math.Min(r, Math.Min(g, b));
         int chroma = maxC - minC;
-        // Reject neutral grays, white walls, silver furniture, and dark shadows
         if (chroma < 8) return false;
 
         int cb = (int)(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f);
         int cr = (int)(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f);
 
-        // 1. Standard warm human skin cluster
+        // 1. Standard warm + golden stage-lit skin (rejects burgundy/magenta fabrics where B far exceeds G)
         bool isWarmSkin = r > 32 && g > 20 && b > 14 &&
             chroma >= 14 &&
-            r > g && r > b && (r - g) >= 6 &&
-            cb is >= 74 and <= 132 &&
-            cr is >= 131 and <= 178;
+            r > g && r > b && (r - g) >= 6 && b <= g + 12 &&
+            cb is >= 70 and <= 132 &&
+            cr is >= 132 and <= 188 &&
+            (cr <= 176 || (r > 90 && (r - g) >= 16 && (r - b) >= 28));
+
+        // 1b. Soft pink / cool stage-lit skin (rejects gray, white, blue, and purple cloth)
+        bool isSoftPinkSkin = r > 100 && g > 70 && b > 70 &&
+            chroma >= 14 &&
+            r >= g + 12 && r >= b + 6 && b <= g + 24 &&
+            cb is >= 118 and <= 134 &&
+            cr is >= 134 and <= 172;
 
         // 2. Deep melanin / low-light skin cluster (dim indoor lighting)
         bool isDeepSkin = r is >= 24 and <= 75 && g is >= 14 and <= 55 && b is >= 10 and <= 45 &&
             chroma >= 8 &&
-            r > g && r > b && (r - g) >= 4 && (r - b) >= 8 &&
-            cb is >= 78 and <= 134 &&
+            r > g && r > b && (r - g) >= 4 && (r - b) >= 8 && b <= g + 6 &&
+            cb is >= 78 and <= 132 &&
             cr is >= 131 and <= 176;
 
-        // 3. Cool / neon / ambient lit human skin
-        bool isCoolSkin = r > 32 && g > 20 && b > 20 &&
-            chroma >= 14 &&
-            cb is >= 82 and <= 156 &&
-            cr is >= 122 and <= 170 &&
-            r >= g * 0.88f &&
-            !(g > r + 8 && g > b + 8);
+        return isWarmSkin || isSoftPinkSkin || isDeepSkin;
+    }
 
-        return isWarmSkin || isDeepSkin || isCoolSkin;
+    public static bool IsHumanSkinPixel(byte r, byte g, byte b)
+    {
+        if (IsWarmOrDeepSkinPixel(r, g, b)) return true;
+        if (IsRedOnionPixel(r, g, b)) return false;
+        int maxC = Math.Max(r, Math.Max(g, b));
+        int minC = Math.Min(r, Math.Min(g, b));
+        int chroma = maxC - minC;
+        // Reject neutral grays, white walls, silver furniture, and dark shadows
+        if (chroma < 14) return false;
+
+        int cb = (int)(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f);
+        int cr = (int)(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f);
+
+        // 3. Cool / neon / ambient lit human skin (rejects navy, indigo, blue, and lavender fabrics)
+        return r > 40 && g > 28 && b > 24 &&
+            cb is >= 84 and <= 138 &&
+            cr is >= 128 and <= 168 &&
+            r >= g * 0.90f &&
+            b <= r + 14 &&
+            b <= g + 18 &&
+            !(g > r + 8 && g > b + 8);
     }
 
     private static bool IsSkinPixel(byte r, byte g, byte b) => IsHumanSkinPixel(r, g, b);
+
+    public static bool HasLikelyMaleFacialHair(
+        this ISkinImageSampler frame,
+        BoundingBox faceBox,
+        float faceConfidence)
+    {
+        if (faceConfidence >= 0.75f || faceBox.Width < 36f || faceBox.Height < 36f) return false;
+        int bW = frame.Width;
+        int bH = frame.Height;
+        if (bW < 8 || bH < 8) return false;
+
+        float x1 = faceBox.X1;
+        float y1 = faceBox.Y1;
+        float fw = faceBox.Width;
+        float fh = faceBox.Height;
+
+        int ckLeft = Math.Clamp((int)(x1 + fw * 0.22f), 0, bW - 1);
+        int ckRight = Math.Clamp((int)(x1 + fw * 0.78f), ckLeft + 1, bW);
+        int ckTop = Math.Clamp((int)(y1 + fh * 0.25f), 0, bH - 1);
+        int ckBot = Math.Clamp((int)(y1 + fh * 0.52f), ckTop + 1, bH);
+        if (ckRight - ckLeft < 4 || ckBot - ckTop < 4) return false;
+
+        int ckStepX = Math.Max(1, (ckRight - ckLeft) / 16);
+        int ckStepY = Math.Max(1, (ckBot - ckTop) / 10);
+        var cheekLumas = new List<float>(160);
+        var cheekCrs = new List<float>(160);
+        for (int cy = ckTop; cy < ckBot; cy += ckStepY)
+        {
+            for (int cx = ckLeft; cx < ckRight; cx += ckStepX)
+            {
+                var (r, g, b) = frame.GetRgb(cx, cy);
+                cheekLumas.Add(0.299f * r + 0.587f * g + 0.114f * b);
+                cheekCrs.Add(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f);
+            }
+        }
+        if (cheekLumas.Count < 8) return false;
+        cheekLumas.Sort();
+        cheekCrs.Sort();
+        float refY = cheekLumas[(int)((cheekLumas.Count - 1) * 0.65f)];
+        float refCr = cheekCrs[cheekCrs.Count / 2];
+        if (refY < 35f) return false;
+
+        float HairFrac(float lFrac, float rFrac, float tFrac, float bFrac)
+        {
+            int zl = Math.Clamp((int)(x1 + fw * lFrac), 0, bW - 1);
+            int zr = Math.Clamp((int)(x1 + fw * rFrac), zl + 1, bW);
+            int zt = Math.Clamp((int)(y1 + fh * tFrac), 0, bH - 1);
+            int zb = Math.Clamp((int)(y1 + fh * bFrac), zt + 1, bH);
+            if (zr - zl < 4 || zb - zt < 3) return 0f;
+            int sx = Math.Max(1, (zr - zl) / 16);
+            int sy = Math.Max(1, (zb - zt) / 10);
+            int hair = 0;
+            int total = 0;
+            for (int yy = zt; yy < zb; yy += sy)
+            {
+                for (int xx = zl; xx < zr; xx += sx)
+                {
+                    var (r, g, b) = frame.GetRgb(xx, yy);
+                    float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+                    float cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f;
+                    if (luma < refY * 0.72f && cr < refCr - 4.0f) hair++;
+                    total++;
+                }
+            }
+            return total > 0 ? (float)hair / total : 0f;
+        }
+
+        float stHair = HairFrac(0.26f, 0.74f, 0.55f, 0.76f);
+        float bdHair = HairFrac(0.24f, 0.76f, 0.72f, 0.98f);
+        return ExposureAndFacialHairRules.HasLikelyMaleFacialHair(faceConfidence, stHair, bdHair);
+    }
+
+    public static bool HasExposedFemaleNeckToAnkle(
+        this ISkinImageSampler frame,
+        BoundingBox faceBox,
+        BoundingBox? personBox,
+        IReadOnlyList<BoundingBox> otherFaces)
+    {
+        int bW = frame.Width;
+        int bH = frame.Height;
+        if (bW < 8 || bH < 8) return false;
+        float fw = Math.Max(faceBox.Width, 1f);
+        float fh = Math.Max(faceBox.Height, 1f);
+        float fcx = faceBox.CenterX;
+        float fy2 = faceBox.Y2;
+
+        int fl = Math.Clamp((int)(faceBox.X1 + fw * 0.22f), 0, bW - 1);
+        int fr = Math.Clamp((int)(faceBox.X2 - fw * 0.22f), fl + 1, bW);
+        int ft = Math.Clamp((int)(faceBox.Y1 + fh * 0.22f), 0, bH - 1);
+        int fb = Math.Clamp((int)(faceBox.Y2 - fh * 0.20f), ft + 1, bH);
+        if (fr - fl < 4 || fb - ft < 4) return false;
+
+        int fStepX = Math.Max(1, (fr - fl) / 14);
+        int fStepY = Math.Max(1, (fb - ft) / 14);
+        var refYs = new List<float>(196);
+        var refCbs = new List<float>(196);
+        var refCrs = new List<float>(196);
+        for (int fy = ft; fy < fb; fy += fStepY)
+        {
+            for (int fx = fl; fx < fr; fx += fStepX)
+            {
+                var (r, g, b) = frame.GetRgb(fx, fy);
+                if (IsWarmOrDeepSkinPixel(r, g, b))
+                {
+                    refYs.Add(0.299f * r + 0.587f * g + 0.114f * b);
+                    refCbs.Add(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f);
+                    refCrs.Add(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f);
+                }
+            }
+        }
+        if (refYs.Count < 8) return false;
+        refYs.Sort(); refCbs.Sort(); refCrs.Sort();
+        float refY = refYs[refYs.Count / 2];
+        float refCb = refCbs[refCbs.Count / 2];
+        float refCr = refCrs[refCrs.Count / 2];
+
+        float clampLeft = personBox?.X1 ?? 0f;
+        float clampRight = personBox?.X2 ?? bW;
+        float torsoBottom = personBox is { } pb && pb.Y2 > fy2 + fh * 0.25f
+            ? pb.Y2
+            : Math.Min(bH, fy2 + fh * 1.5f);
+
+        float ZoneMatchFrac(float zx1, float zy1, float zx2, float zy2, float maxY)
+        {
+            int zl = Math.Clamp((int)Math.Max(zx1, clampLeft), 0, bW - 1);
+            int zr = Math.Clamp((int)Math.Min(zx2, clampRight), 0, bW);
+            int zt = Math.Clamp((int)zy1, 0, bH - 1);
+            int zb = Math.Clamp((int)Math.Min(zy2, maxY), 0, bH);
+            if (zr - zl < 6 || zb - zt < 6) return 0f;
+
+            int sx = Math.Max(1, (zr - zl) / 16);
+            int sy = Math.Max(1, (zb - zt) / 16);
+            int matched = 0;
+            int total = 0;
+            for (int yy = zt; yy < zb; yy += sy)
+            {
+                for (int xx = zl; xx < zr; xx += sx)
+                {
+                    bool insideOtherFace = false;
+                    for (int i = 0; i < otherFaces.Count; i++)
+                    {
+                        var of = otherFaces[i];
+                        if (xx >= of.X1 - 6f && xx <= of.X2 + 6f && yy >= of.Y1 - 6f && yy <= of.Y2 + 6f)
+                        {
+                            insideOtherFace = true;
+                            break;
+                        }
+                    }
+                    if (!insideOtherFace)
+                    {
+                        var (r, g, b) = frame.GetRgb(xx, yy);
+                        if (IsWarmOrDeepSkinPixel(r, g, b))
+                        {
+                            float yLuma = 0.299f * r + 0.587f * g + 0.114f * b;
+                            float cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f;
+                            float cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f;
+                            if (MathF.Abs(cb - refCb) + MathF.Abs(cr - refCr) <= 22f &&
+                                MathF.Abs(yLuma - refY) <= 62f)
+                            {
+                                matched++;
+                            }
+                        }
+                    }
+                    total++;
+                }
+            }
+            return total >= 4 ? (float)matched / total : 0f;
+        }
+
+        float neck = ZoneMatchFrac(fcx - fw * 0.25f, fy2 + fh * 0.10f, fcx + fw * 0.25f, fy2 + fh * 0.38f, torsoBottom);
+        float vneck = ZoneMatchFrac(fcx - fw * 0.22f, fy2 + fh * 0.38f, fcx + fw * 0.22f, fy2 + fh * 1.05f, torsoBottom);
+        float deepv = ZoneMatchFrac(fcx - fw * 0.20f, fy2 + fh * 0.58f, fcx + fw * 0.20f, fy2 + fh * 1.10f, torsoBottom);
+        float shldrBase = fh >= 42f
+            ? Math.Max(
+                ZoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom),
+                ZoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom))
+            : 0f;
+        float shldrExt = fh >= 120f
+            ? Math.Max(
+                ZoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, Math.Max(torsoBottom, Math.Min(bH, fy2 + fh * 1.65f))),
+                ZoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, Math.Max(torsoBottom, Math.Min(bH, fy2 + fh * 1.65f))))
+            : 0f;
+        float shldr = Math.Max(shldrBase, shldrExt);
+        float legs = personBox is { } lp && (lp.Y2 - fy2) >= fh * 2.5f
+            ? ZoneMatchFrac(lp.X1 + lp.Width * 0.12f, fy2 + fh * 2.8f, lp.X2 - lp.Width * 0.12f, lp.Y2, lp.Y2)
+            : 0f;
+
+        return ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(neck, vneck, deepv, shldr, legs);
+    }
+
+    public static bool IsPortraitLetterboxed(this ISkinImageSampler frame)
+    {
+        int bW = frame.Width;
+        int bH = frame.Height;
+        if (bW < 64 || bH <= 600 || (float)bH / bW <= 1.35f) return false;
+
+        float DarkFrac(float y0Frac, float y1Frac)
+        {
+            int y0 = Math.Clamp((int)(bH * y0Frac), 0, bH - 1);
+            int y1 = Math.Clamp((int)(bH * y1Frac), y0, bH - 1);
+            int x0 = Math.Clamp((int)(bW * 0.12f), 0, bW - 1);
+            int x1 = Math.Clamp((int)(bW * 0.88f), x0, bW - 1);
+            int dark = 0;
+            int total = 0;
+            for (int ri = 0; ri < 6; ri++)
+            {
+                int y = y0 + ((y1 - y0) * ri) / 5;
+                for (int ci = 0; ci < 8; ci++)
+                {
+                    int x = x0 + ((x1 - x0) * ci) / 7;
+                    var (r, g, b) = frame.GetRgb(x, y);
+                    if (Math.Max(r, Math.Max(g, b)) <= 42) dark++;
+                    total++;
+                }
+            }
+            return total > 0 ? (float)dark / total : 0f;
+        }
+
+        return DarkFrac(0.06f, 0.22f) >= 0.80f && DarkFrac(0.72f, 0.88f) >= 0.80f;
+    }
 
     public static float? ComputeMeanVisualLuma(this ISkinImageSampler frame)
     {
@@ -223,6 +485,7 @@ public static class SkinAnalyzer
         for (int y = checkYStart; y < bHeight - 4; y += 3)
         {
             int uiBgCount = 0;
+            int lightUiCount = 0;
             int actionBtnCount = 0;
             int total = 0;
             int minR = 255, maxR = 0;
@@ -243,6 +506,7 @@ public static class SkinAnalyzer
                 bool isActionBtn = b > 190 && b > r + 38 && b > g + 20;
 
                 if (isPureBlackBar || isDarkUi || isLightUi) uiBgCount++;
+                if (isLightUi) lightUiCount++;
                 if (isActionBtn) actionBtnCount++;
                 total++;
             }
@@ -250,11 +514,57 @@ public static class SkinAnalyzer
             bool isUniformRow = (maxR - minR <= 8) && (maxG - minG <= 8) && (maxB - minB <= 8);
             bool matchesBoundary = total > 0 &&
                 ((isUniformRow && (float)uiBgCount / total >= 0.80f) || (float)actionBtnCount / total >= 0.80f);
+            // Floating white headline/caption banner inside a photo does not span to screen edges in dark-mode feeds
+            if (matchesBoundary && lightUiCount > uiBgCount / 2 && bWidth > 20)
+            {
+                var (lr, lg, lb) = frame.GetRgb(6, y);
+                var (rr, rg, rb) = frame.GetRgb(bWidth - 7, y);
+                bool leftIsLight = lr >= 235 && lg >= 235 && lb >= 235;
+                bool rightIsLight = rr >= 235 && rg >= 235 && rb >= 235;
+                if (!leftIsLight || !rightIsLight) matchesBoundary = false;
+            }
             if (matchesBoundary)
             {
                 if (consecutiveUiRows == 0) firstBandY = y;
                 consecutiveUiRows++;
-                if (consecutiveUiRows >= 3) return firstBandY;
+                if (consecutiveUiRows >= 3)
+                {
+                    // Look ahead up to 280px inside subject column: if bare skin resumes below a mid-photo banner, keep scanning
+                    int colL = Math.Clamp((int)anchorBox.X1, 0, bWidth - 1);
+                    int colR = Math.Clamp((int)anchorBox.X2, colL + 1, bWidth);
+                    int lookEnd = Math.Min(bHeight - 4, firstBandY + 280);
+                    int colStepX = Math.Max(1, (colR - colL) / 14);
+                    bool skinResumesBelowBanner = false;
+                    for (int ly = firstBandY + 12; ly < lookEnd - 12; ly += 24)
+                    {
+                        int stripEnd = Math.Min(ly + 24, lookEnd);
+                        int sk = 0;
+                        int tot = 0;
+                        for (int py = ly; py < stripEnd; py += 4)
+                        {
+                            for (int px = colL; px < colR; px += colStepX)
+                            {
+                                var (sr, sg, sb) = frame.GetRgb(px, py);
+                                if (IsWarmOrDeepSkinPixel(sr, sg, sb)) sk++;
+                                tot++;
+                            }
+                        }
+                        if (tot >= 8 && (float)sk / tot >= 0.18f)
+                        {
+                            skinResumesBelowBanner = true;
+                            break;
+                        }
+                    }
+                    if (skinResumesBelowBanner)
+                    {
+                        consecutiveUiRows = 0;
+                        firstBandY = -1;
+                    }
+                    else
+                    {
+                        return firstBandY;
+                    }
+                }
             }
             else
             {
@@ -297,9 +607,12 @@ public static class SkinAnalyzer
         {
             int bandEnd = Math.Min(y + bandH, endY);
             int skinCount = 0;
+            int warmSkinCount = 0;
             int total = 0;
             int bandMinX = int.MaxValue;
             int bandMaxX = int.MinValue;
+            int warmMinX = int.MaxValue;
+            int warmMaxX = int.MinValue;
 
             for (int py = y; py < bandEnd; py += stepY)
             {
@@ -311,24 +624,36 @@ public static class SkinAnalyzer
                         skinCount++;
                         if (px < bandMinX) bandMinX = px;
                         if (px > bandMaxX) bandMaxX = px;
+                        if (IsWarmOrDeepSkinPixel(r, g, b))
+                        {
+                            warmSkinCount++;
+                            if (px < warmMinX) warmMinX = px;
+                            if (px > warmMaxX) warmMaxX = px;
+                        }
                     }
                     total++;
                 }
             }
 
             float frac = total > 0 ? (float)skinCount / total : 0f;
-            if (skinCount >= 3 && frac >= 0.05f)
+            float warmFrac = total > 0 ? (float)warmSkinCount / total : 0f;
+            bool bridgedResume = consecutiveMisses >= 3
+                ? warmSkinCount >= 4 && warmFrac >= 0.08f
+                : skinCount >= 3 && frac >= 0.05f;
+            if (bridgedResume)
             {
                 foundAny = true;
+                int hitMinX = consecutiveMisses >= 3 ? warmMinX : bandMinX;
+                int hitMaxX = consecutiveMisses >= 3 ? warmMaxX : bandMaxX;
                 consecutiveMisses = 0;
-                if (bandMinX < minSkinX) minSkinX = bandMinX;
-                if (bandMaxX > maxSkinX) maxSkinX = bandMaxX;
+                if (hitMinX < minSkinX) minSkinX = hitMinX;
+                if (hitMaxX > maxSkinX) maxSkinX = hitMaxX;
                 maxSkinY = bandEnd;
             }
             else
             {
                 consecutiveMisses++;
-                if (consecutiveMisses >= 2) break;
+                if (consecutiveMisses >= 10) break;
             }
         }
 

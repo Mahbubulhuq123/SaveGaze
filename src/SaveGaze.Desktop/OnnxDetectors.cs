@@ -302,7 +302,16 @@ public sealed class NudeNetOnnxDetector : IDisposable
                 {
                     if (w <= 32 || h <= 32) continue;
                     using var tile = bitmap.Clone(new Rectangle(xOff, yOff, w, h), PixelFormat.Format32bppArgb);
-                    all.AddRange(RunInference(tile, xOff, yOff));
+                    foreach (var det in RunInference(tile, xOff, yOff))
+                    {
+                        if (det.Label.IsFace() ||
+                            !NudeNetFilterEngine.IsTileSeamClipped(
+                                det.Box, xOff, yOff, w, h, bitmap.Width, bitmap.Height,
+                                overlapMinY: botY, overlapMaxY: stripH))
+                        {
+                            all.Add(det);
+                        }
+                    }
                 }
             }
             else if (shouldTile && aspectRatio < 0.78f && fullW > 600f)
@@ -318,7 +327,26 @@ public sealed class NudeNetOnnxDetector : IDisposable
                 {
                     if (w <= 32 || h <= 32) continue;
                     using var tile = bitmap.Clone(new Rectangle(xOff, yOff, w, h), PixelFormat.Format32bppArgb);
-                    all.AddRange(RunInference(tile, xOff, yOff));
+                    foreach (var det in RunInference(tile, xOff, yOff))
+                    {
+                        if (det.Label.IsFace() ||
+                            !NudeNetFilterEngine.IsTileSeamClipped(
+                                det.Box, xOff, yOff, w, h, bitmap.Width, bitmap.Height,
+                                overlapMinX: rightX, overlapMaxX: stripW))
+                        {
+                            all.Add(det);
+                        }
+                    }
+                }
+            }
+            else if (!shouldTile && aspectRatio > 1.35f && fullH > 600f && sampler.IsPortraitLetterboxed())
+            {
+                int yOff = Math.Clamp((int)(fullH * 0.24f), 0, bitmap.Height - 1);
+                int h = Math.Min(Math.Max(1, (int)(fullH * 0.52f)), bitmap.Height - yOff);
+                if (bitmap.Width > 32 && h > 32)
+                {
+                    using var tile = bitmap.Clone(new Rectangle(0, yOff, bitmap.Width, h), PixelFormat.Format32bppArgb);
+                    all.AddRange(RunInference(tile, 0f, yOff));
                 }
             }
 
@@ -336,6 +364,7 @@ public sealed class NudeNetOnnxDetector : IDisposable
         lock (_lock)
         {
             if (regions.Count == 0) return existingDetections.ToList();
+            var existingFaces = existingDetections.Where(d => d.Label.IsFace()).ToList();
             var extra = new List<Detection>(16);
             foreach (var region in regions)
             {
@@ -351,7 +380,18 @@ public sealed class NudeNetOnnxDetector : IDisposable
                     using var crop = bitmap.Clone(new Rectangle(left, top, w, h), PixelFormat.Format32bppArgb);
                     foreach (var det in RunInference(crop, left, top))
                     {
-                        if (det.Label.IsFace() || det.Label.IsExposed() || det.Confidence >= minCoveredConfidence)
+                        if (det.Label.IsFace())
+                        {
+                            bool contradictsExistingFace = existingFaces.Any(ef =>
+                                ef.Label != det.Label &&
+                                (ef.Box.Iou(det.Box) > 0.20f ||
+                                 (det.Box.CenterX >= ef.Box.X1 && det.Box.CenterX <= ef.Box.X2 &&
+                                  det.Box.CenterY >= ef.Box.Y1 && det.Box.CenterY <= ef.Box.Y2) ||
+                                 (ef.Box.CenterX >= det.Box.X1 && ef.Box.CenterX <= det.Box.X2 &&
+                                  ef.Box.CenterY >= det.Box.Y1 && ef.Box.CenterY <= det.Box.Y2)));
+                            if (!contradictsExistingFace) extra.Add(det);
+                        }
+                        else if (det.Label.IsExposed() || det.Confidence >= minCoveredConfidence)
                         {
                             extra.Add(det);
                         }
@@ -426,7 +466,7 @@ public sealed class GenderPersonOnnxDetector : IDisposable
         _session = new InferenceSession(ModelPathLocator.Resolve("pordav4x3.onnx"), ModelPathLocator.CreateDefaultOptions(2));
     }
 
-    public List<PersonGenderBox> Detect(Bitmap bitmap, bool includeTiles = true)
+    public List<PersonGenderBox> Detect(Bitmap bitmap, bool includeTiles = true, ISkinImageSampler? sampler = null)
     {
         lock (_lock)
         {
@@ -445,13 +485,21 @@ public sealed class GenderPersonOnnxDetector : IDisposable
                 using (var leftTile = bitmap.Clone(new Rectangle(0, 0, halfW, bitmap.Height), PixelFormat.Format32bppArgb))
                 {
                     float tileRight = halfW;
-                    all.AddRange(RunInference(leftTile, 0f, 0f, fullW, fullH).Select(pb =>
-                        pb.Box.X2 >= tileRight - 16f ? pb with { FromCroppedTile = true } : pb));
+                    foreach (var pb in RunInference(leftTile, 0f, 0f, fullW, fullH))
+                    {
+                        bool touchesCutSeam = pb.Box.X2 >= tileRight - 16f;
+                        if (touchesCutSeam && pb.Box.Height < pb.Box.Width * 0.55f) continue;
+                        all.Add(touchesCutSeam ? pb with { FromCroppedTile = true } : pb);
+                    }
                 }
                 using (var rightTile = bitmap.Clone(new Rectangle(rightX, 0, rightW, bitmap.Height), PixelFormat.Format32bppArgb))
                 {
-                    all.AddRange(RunInference(rightTile, rightX, 0f, fullW, fullH).Select(pb =>
-                        pb.Box.X1 <= rightX + 16f ? pb with { FromCroppedTile = true } : pb));
+                    foreach (var pb in RunInference(rightTile, rightX, 0f, fullW, fullH))
+                    {
+                        bool touchesCutSeam = pb.Box.X1 <= rightX + 16f;
+                        if (touchesCutSeam && pb.Box.Height < pb.Box.Width * 0.55f) continue;
+                        all.Add(touchesCutSeam ? pb with { FromCroppedTile = true } : pb);
+                    }
                 }
             }
             else if (includeTiles && (fullH / fullW) > 1.35f && fullH > 600f)
@@ -464,12 +512,29 @@ public sealed class GenderPersonOnnxDetector : IDisposable
                     if (safeH <= 32) continue;
                     using var tile = bitmap.Clone(new Rectangle(0, yOff, bitmap.Width, safeH), PixelFormat.Format32bppArgb);
                     float tileBottom = yOff + safeH;
-                    all.AddRange(RunInference(tile, 0f, yOff, fullW, fullH).Select(pb =>
+                    foreach (var pb in RunInference(tile, 0f, yOff, fullW, fullH))
                     {
                         bool touchesCutSeam = (yOff == 0 && pb.Box.Y2 >= tileBottom - 16f) ||
                                               (yOff > 0 && pb.Box.Y1 <= yOff + 16f);
-                        return touchesCutSeam ? pb with { FromCroppedTile = true } : pb;
-                    }));
+                        if (touchesCutSeam && pb.Box.Height < pb.Box.Width * 0.55f) continue;
+                        all.Add(touchesCutSeam ? pb with { FromCroppedTile = true } : pb);
+                    }
+                }
+            }
+            else if (!includeTiles && (fullH / fullW) > 1.35f && fullH > 600f && (sampler?.IsPortraitLetterboxed() ?? false))
+            {
+                int yOff = Math.Clamp((int)(fullH * 0.24f), 0, bitmap.Height - 1);
+                int safeH = Math.Min(Math.Max(1, (int)(fullH * 0.52f)), bitmap.Height - yOff);
+                if (bitmap.Width > 32 && safeH > 32)
+                {
+                    using var tile = bitmap.Clone(new Rectangle(0, yOff, bitmap.Width, safeH), PixelFormat.Format32bppArgb);
+                    float tileBottom = yOff + safeH;
+                    foreach (var pb in RunInference(tile, 0f, yOff, fullW, fullH))
+                    {
+                        bool touchesCutSeam = pb.Box.Y1 <= yOff + 16f || pb.Box.Y2 >= tileBottom - 16f;
+                        if (touchesCutSeam && pb.Box.Height < pb.Box.Width * 0.55f) continue;
+                        all.Add(touchesCutSeam ? pb with { FromCroppedTile = true } : pb);
+                    }
                 }
             }
 

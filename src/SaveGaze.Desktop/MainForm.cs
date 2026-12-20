@@ -154,6 +154,14 @@ public sealed class MainForm : Form
     private RadioButton _rbStyleLight = null!;
     private TrackBar _trkOpacity = null!;
     private Label _lblOpacityVal = null!;
+    private Label _lblOpacityHint = null!;
+    private Button _btnOpacity100 = null!;
+    private Button _btnOpacity75 = null!;
+    private Button _btnOpacity50 = null!;
+    private Button _btnOpacity25 = null!;
+    private TrackBar _trkBlurRadius = null!;
+    private Label _lblBlurRadiusVal = null!;
+    private Label _lblBlurRadiusHint = null!;
     private TrackBar _trkInterval = null!;
     private Label _lblIntervalVal = null!;
 
@@ -236,7 +244,7 @@ public sealed class MainForm : Form
         _config = AppConfig.Load();
         ProcessGuard.Apply(_config.TamperGuardEnabled);
         _overlay = new OverlayManager(this);
-        _overlay.SetStyleAndOpacity(_config.BlurStyle, _config.BlurOpacity);
+        _overlay.SetStyleAndOpacity(_config.BlurStyle, _config.BlurOpacity, _config.BlurRadius);
 
         _exitController = new ContextExitController(() => _config, _overlay);
         _severeNudityService = new SevereNudityService(OnSevereTitleAutoDiscovered);
@@ -661,7 +669,7 @@ public sealed class MainForm : Form
 
         var cardGender = MakeCard(16, 16, 880, 164);
         cardGender.Controls.Add(MakeTitle("Gender filter (PordaV4x3 + NudeNet)", 16, 12));
-        _rbGenderFemale = MakeRadio(cardGender, "Female only — blur female bodies (plus face when face blurring is on)", 16, 40);
+        _rbGenderFemale = MakeRadio(cardGender, "Female only — blur exposed female bodies neck to ankle (plus face when face blurring is on)", 16, 40);
         _rbGenderMale = MakeRadio(cardGender, "Male only — blur male bodies (plus face when face blurring is on)", 16, 68);
         _rbGenderBoth = MakeRadio(cardGender, "Both — blur semi-nude and nude bodies for both genders", 16, 96);
         _rbGenderNone = MakeRadio(cardGender, "Off (no blur) — disable body blur while keeping intimate and domain guards active", 16, 124);
@@ -679,13 +687,15 @@ public sealed class MainForm : Form
             "When off, keeps upper face visible while blurring neck and body up to the jawline",
             16, 40, 848,
             "Disable Face Blurring",
-            v => { _config.BlurFaces = v; SaveAndSync(); });
+            v => { _config.BlurFaces = v; SaveAndSync(); },
+            isProtectedOverride: () => ContentGuardRules.IsBlurProtectionActive(_config.TamperGuardEnabled, _config.GenderFilter));
 
         _lblSensitivityVal = new Label { Text = "Sensitivity threshold: 0.25", Location = new Point(16, 104), Size = new Size(424, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardFace.Controls.Add(_lblSensitivityVal);
         _trkSensitivity = new TrackBar { Minimum = 15, Maximum = 45, TickFrequency = 5, Location = new Point(16, 128), Size = new Size(424, 40) };
         _trkSensitivity.Scroll += (_, _) => _lblSensitivityVal.Text = $"Sensitivity threshold: {_trkSensitivity.Value / 100f:F2} (0.15 stricter blur, 0.45 fewer blurs)";
         _trkSensitivity.MouseUp += (_, _) => OnSensitivityCommitted();
+        _trkSensitivity.KeyUp += (_, _) => OnSensitivityCommitted();
         cardFace.Controls.Add(_trkSensitivity);
 
         _lblIntervalVal = new Label { Text = "Scan interval: 320 ms", Location = new Point(468, 104), Size = new Size(360, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
@@ -693,11 +703,12 @@ public sealed class MainForm : Form
         _trkInterval = new TrackBar { Minimum = 200, Maximum = 800, TickFrequency = 100, Location = new Point(468, 128), Size = new Size(360, 40) };
         _trkInterval.Scroll += (_, _) => _lblIntervalVal.Text = $"Scan interval: {_trkInterval.Value} ms";
         _trkInterval.MouseUp += (_, _) => SaveAiSettings();
+        _trkInterval.KeyUp += (_, _) => SaveAiSettings();
         cardFace.Controls.Add(_trkInterval);
         panel.Controls.Add(cardFace);
 
-        var cardStyle = MakeCard(16, 412, 880, 168);
-        cardStyle.Controls.Add(MakeTitle("Overlay style and opacity", 16, 12));
+        var cardStyle = MakeCard(16, 412, 880, 248);
+        cardStyle.Controls.Add(MakeTitle("Overlay style, opacity, and blur radius", 16, 12));
         _rbStyleBlack = MakeRadio(cardStyle, "Solid black — opaque matte cover", 16, 42);
         _rbStyleFrosted = MakeRadio(cardStyle, "Dark frosted — translucent graphite cover with subtle rim", 16, 70);
         _rbStyleLight = MakeRadio(cardStyle, "Light censor — bright neutral block", 16, 98);
@@ -705,12 +716,49 @@ public sealed class MainForm : Form
         _rbStyleFrosted.CheckedChanged += (_, _) => SaveAiSettings();
         _rbStyleLight.CheckedChanged += (_, _) => SaveAiSettings();
 
-        _lblOpacityVal = new Label { Text = "Blur opacity: 100%", Location = new Point(468, 42), Size = new Size(360, 22), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        _lblOpacityVal = new Label { Text = "Blur opacity: 100%", Location = new Point(468, 36), Size = new Size(388, 20), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         cardStyle.Controls.Add(_lblOpacityVal);
-        _trkOpacity = new TrackBar { Minimum = 50, Maximum = 100, TickFrequency = 10, Location = new Point(468, 68), Size = new Size(360, 40) };
+
+        _btnOpacity100 = MakeSecondaryButton("100%", new Size(56, 24));
+        _btnOpacity100.Location = new Point(468, 58);
+        _btnOpacity100.Click += (_, _) => OnOpacityCommitted(100);
+        cardStyle.Controls.Add(_btnOpacity100);
+
+        _btnOpacity75 = MakeSecondaryButton("75%", new Size(56, 24));
+        _btnOpacity75.Location = new Point(530, 58);
+        _btnOpacity75.Click += (_, _) => OnOpacityCommitted(75);
+        cardStyle.Controls.Add(_btnOpacity75);
+
+        _btnOpacity50 = MakeSecondaryButton("50%", new Size(56, 24));
+        _btnOpacity50.Location = new Point(592, 58);
+        _btnOpacity50.Click += (_, _) => OnOpacityCommitted(50);
+        cardStyle.Controls.Add(_btnOpacity50);
+
+        _btnOpacity25 = MakeSecondaryButton("25%", new Size(56, 24));
+        _btnOpacity25.Location = new Point(654, 58);
+        _btnOpacity25.Click += (_, _) => OnOpacityCommitted(25);
+        cardStyle.Controls.Add(_btnOpacity25);
+
+        _trkOpacity = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, Location = new Point(468, 86), Size = new Size(388, 36) };
         _trkOpacity.Scroll += (_, _) => _lblOpacityVal.Text = $"Blur opacity: {_trkOpacity.Value}%";
-        _trkOpacity.MouseUp += (_, _) => SaveAiSettings();
+        _trkOpacity.MouseUp += (_, _) => OnOpacityCommitted(_trkOpacity.Value);
+        _trkOpacity.KeyUp += (_, _) => OnOpacityCommitted(_trkOpacity.Value);
         cardStyle.Controls.Add(_trkOpacity);
+
+        _lblOpacityHint = new Label { Text = "Values below 50% require unlock", Location = new Point(468, 122), Size = new Size(388, 18), ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.2f) };
+        cardStyle.Controls.Add(_lblOpacityHint);
+
+        _lblBlurRadiusVal = new Label { Text = "Blur radius: 24 px", Location = new Point(468, 148), Size = new Size(388, 20), ForeColor = TextSecondary, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+        cardStyle.Controls.Add(_lblBlurRadiusVal);
+
+        _trkBlurRadius = new TrackBar { Minimum = 0, Maximum = 40, TickFrequency = 5, Location = new Point(468, 170), Size = new Size(388, 36) };
+        _trkBlurRadius.Scroll += (_, _) => _lblBlurRadiusVal.Text = $"Blur radius: {_trkBlurRadius.Value} px";
+        _trkBlurRadius.MouseUp += (_, _) => OnBlurRadiusCommitted(_trkBlurRadius.Value);
+        _trkBlurRadius.KeyUp += (_, _) => OnBlurRadiusCommitted(_trkBlurRadius.Value);
+        cardStyle.Controls.Add(_trkBlurRadius);
+
+        _lblBlurRadiusHint = new Label { Text = "Values below 5 px require unlock", Location = new Point(468, 208), Size = new Size(388, 18), ForeColor = AccentAmber, Font = new Font("Segoe UI", 8.2f) };
+        cardStyle.Controls.Add(_lblBlurRadiusHint);
         panel.Controls.Add(cardStyle);
 
         page.Controls.Add(panel);
@@ -830,7 +878,7 @@ public sealed class MainForm : Form
 
         (_tglWebsiteBlocker, _) = MakeSwitchRow(togglesCard, "Website and domain blocker", "Blocks adult domains and custom sites via hosts and URL rules", 12, 36, 430, "Disable Website Blocker", v => { _config.WebsiteBlockerEnabled = v; SaveAndSync(); });
         (_tglKeywordBlocker, _) = MakeSwitchRow(togglesCard, "Keyword and search blocker", "Blocks adult and custom words in URLs, titles, and search bars", 12, 86, 430, "Disable Keyword Blocker", v => { _config.KeywordBlockerEnabled = v; SaveAndSync(); });
-        (_tglAppBlocker, _) = MakeSwitchRow(togglesCard, "Blocked apps watchdog (.exe)", "Closes custom blocked desktop apps on launch", 12, 136, 430, "Disable App Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
+        (_tglAppBlocker, _) = MakeSwitchRow(togglesCard, "Blocked apps/softwares watchdog", "Closes custom blocked software by display name or .exe on launch", 12, 136, 430, "Disable App/Software Blocker", v => { _config.AppBlockerEnabled = v; SaveAndSync(); });
         (_tglBlockIncognito, _) = MakeSwitchRow(togglesCard, "Block incognito and private mode", "Disables Chrome, Brave, Edge, and Firefox private windows", 12, 186, 430, "Allow Incognito Mode", v =>
         {
             _config.BlockIncognito = v;
@@ -903,10 +951,10 @@ public sealed class MainForm : Form
             });
 
         (_lblAppHeader, _flpApps) = BuildChipListCard(
-            listsPanel, 0, 1, "Blocked Apps (.exe)", "Add app process (e.g. discord)...",
+            listsPanel, 0, 1, "Blocked Apps/Softwares", "Add software name or .exe (e.g. Discord, VLC)...",
             app =>
             {
-                string clean = app.ToLowerInvariant().Replace(".exe", "").Trim();
+                string clean = ContentGuardRules.NormalizeBlockedSoftwareEntry(app);
                 if (!string.IsNullOrEmpty(clean) &&
                     !ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(clean) &&
                     !_config.CustomApps.Contains(clean, StringComparer.OrdinalIgnoreCase))
@@ -917,8 +965,8 @@ public sealed class MainForm : Form
             },
             app =>
             {
-                string raw = app.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
-                if (!RunGatedIfProtected($"Unblock App ({app})")) return;
+                string raw = ContentGuardRules.NormalizeBlockedSoftwareEntry(app);
+                if (!RunGatedIfProtected($"Unblock Software ({app})")) return;
                 _config.CustomApps.RemoveAll(x => string.Equals(x, raw, StringComparison.OrdinalIgnoreCase));
                 SaveAndSync();
             });
@@ -1195,8 +1243,11 @@ public sealed class MainForm : Form
             _rbStyleBlack.Checked = _config.BlurStyle == BlurStyle.SolidBlack;
             _rbStyleFrosted.Checked = _config.BlurStyle == BlurStyle.DarkFrosted;
             _rbStyleLight.Checked = _config.BlurStyle == BlurStyle.LightCensor;
-            _trkOpacity.Value = Math.Clamp(_config.BlurOpacity, 50, 100);
+            _trkOpacity.Value = Math.Clamp(_config.BlurOpacity, 0, 100);
             _lblOpacityVal.Text = $"Blur opacity: {_config.BlurOpacity}%";
+            _trkBlurRadius.Value = Math.Clamp(_config.BlurRadius, 0, 40);
+            _lblBlurRadiusVal.Text = $"Blur radius: {_config.BlurRadius} px";
+            RefreshBlurLockHints();
 
             _tglIntimateGuard.Checked = _config.IntimateGuardEnabled;
             _tglIntimateAudio.Checked = _config.IntimateAudioEnabled;
@@ -1317,12 +1368,12 @@ public sealed class MainForm : Form
                 SaveAndSync();
             });
 
-        _lblAppHeader.Text = $"Blocked Apps ({_config.CustomApps.Count})";
-        PopulateChips(_flpApps, _config.CustomApps.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Select(a => a + ".exe"),
+        _lblAppHeader.Text = $"Blocked Apps/Softwares ({_config.CustomApps.Count})";
+        PopulateChips(_flpApps, _config.CustomApps.OrderBy(x => x, StringComparer.OrdinalIgnoreCase),
             app =>
             {
-                string raw = app.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
-                if (!RunGatedIfProtected($"Unblock App ({app})")) return;
+                string raw = ContentGuardRules.NormalizeBlockedSoftwareEntry(app);
+                if (!RunGatedIfProtected($"Unblock Software ({app})")) return;
                 _config.CustomApps.RemoveAll(x => string.Equals(x, raw, StringComparison.OrdinalIgnoreCase));
                 SaveAndSync();
             });
@@ -1573,6 +1624,17 @@ public sealed class MainForm : Form
         _config.Save();
     }
 
+    private void RefreshBlurLockHints()
+    {
+        bool blurLockActive = ContentGuardRules.IsBlurProtectionActive(_config.TamperGuardEnabled, _config.GenderFilter);
+        _lblOpacityHint.Visible = blurLockActive;
+        _lblBlurRadiusHint.Visible = blurLockActive;
+        StyleQuickChip(_btnOpacity100, _config.BlurOpacity == 100);
+        StyleQuickChip(_btnOpacity75, _config.BlurOpacity == 75);
+        StyleQuickChip(_btnOpacity50, _config.BlurOpacity == 50);
+        StyleQuickChip(_btnOpacity25, _config.BlurOpacity == 25);
+    }
+
     private void SaveAiSettings()
     {
         if (_isBindingUi) return;
@@ -1588,17 +1650,50 @@ public sealed class MainForm : Form
         _config.GenderFilter = nextGender;
         _config.BlurStyle = _rbStyleFrosted.Checked ? BlurStyle.DarkFrosted
             : _rbStyleLight.Checked ? BlurStyle.LightCensor : BlurStyle.SolidBlack;
-        _config.BlurOpacity = _trkOpacity.Value;
         _config.ScanIntervalMs = _trkInterval.Value;
         UpdateGenderQuickChips();
+        RefreshBlurLockHints();
         SaveAndSync();
+    }
+
+    private void OnOpacityCommitted(int targetOpacity)
+    {
+        if (_isBindingUi) return;
+        int clamped = Math.Clamp(targetOpacity, 0, 100);
+        if (clamped == _config.BlurOpacity && _trkOpacity.Value == clamped) return;
+        if (ContentGuardRules.RequiresChallengeForOpacityChange(_config.TamperGuardEnabled, _config.GenderFilter, clamped) &&
+            !VerificationDialogForm.VerifyProtectionChange($"Lower Blur Opacity ({clamped}%)", _config, this))
+        {
+            BindConfigToUi();
+            return;
+        }
+        _config.BlurOpacity = clamped;
+        SaveAndSync();
+        BindConfigToUi();
+    }
+
+    private void OnBlurRadiusCommitted(int targetRadius)
+    {
+        if (_isBindingUi) return;
+        int clamped = Math.Clamp(targetRadius, 0, 40);
+        if (clamped == _config.BlurRadius && _trkBlurRadius.Value == clamped) return;
+        if (ContentGuardRules.RequiresChallengeForBlurRadiusChange(_config.TamperGuardEnabled, _config.GenderFilter, clamped) &&
+            !VerificationDialogForm.VerifyProtectionChange($"Lower Blur Radius ({clamped} px)", _config, this))
+        {
+            BindConfigToUi();
+            return;
+        }
+        _config.BlurRadius = clamped;
+        SaveAndSync();
+        BindConfigToUi();
     }
 
     private void OnSensitivityCommitted()
     {
         if (_isBindingUi) return;
         float target = _trkSensitivity.Value / 100f;
-        if (target > _config.Sensitivity && !RunGatedIfProtected("Loosen Detection Sensitivity"))
+        if (ContentGuardRules.RequiresChallengeForSensitivityChange() && target > _config.Sensitivity &&
+            !RunGatedIfProtected("Loosen Detection Sensitivity"))
         {
             _isBindingUi = true;
             _trkSensitivity.Value = Math.Clamp((int)Math.Round(_config.Sensitivity * 100f), 15, 45);
@@ -2186,7 +2281,8 @@ public sealed class MainForm : Form
         int width,
         string challengeTitle,
         Action<bool> setter,
-        bool isUninstallProtectionToggle = false)
+        bool isUninstallProtectionToggle = false,
+        Func<bool>? isProtectedOverride = null)
     {
         var row = new Panel
         {
@@ -2233,7 +2329,10 @@ public sealed class MainForm : Form
                 _isBindingUi = false;
                 return;
             }
-            if (!sw.Checked && !RunGatedIfProtected(challengeTitle, isUninstallProtectionToggle))
+            bool needsChallenge = isProtectedOverride != null
+                ? isProtectedOverride()
+                : ContentGuardRules.RequiresProtectionChallenge(_config.TamperGuardEnabled, isUninstallProtectionToggle);
+            if (!sw.Checked && needsChallenge && !VerificationDialogForm.VerifyProtectionChange(challengeTitle, _config, this))
             {
                 _isBindingUi = true;
                 sw.Checked = true;

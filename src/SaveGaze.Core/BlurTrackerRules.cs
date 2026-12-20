@@ -120,15 +120,26 @@ public static class BlurTrackerRules
         float maxW = frameW * 0.38f;
         float maxH = frameH * 0.28f;
         var nonFaceBase = baseDetections.Where(d => !d.Label.IsFace()).ToList();
+        var baseFaces = baseDetections.Where(d => d.Label.IsFace()).ToList();
 
         return personBoxes
             .Where(pb =>
-                MatchesTrackingFilter(pb, genderFilter) &&
-                pb.Box.Width >= 70f && pb.Box.Width <= maxW &&
-                pb.Box.Height >= 70f && pb.Box.Height <= maxH &&
-                !nonFaceBase.Any(d =>
+            {
+                if (!MatchesTrackingFilter(pb, genderFilter)) return false;
+                if (pb.Box.Width < 70f || pb.Box.Width > maxW || pb.Box.Height < 70f || pb.Box.Height > maxH) return false;
+                if (nonFaceBase.Any(d =>
                     d.Box.CenterX >= pb.Box.X1 && d.Box.CenterX <= pb.Box.X2 &&
                     d.Box.CenterY >= pb.Box.Y1 && d.Box.CenterY <= pb.Box.Y2))
+                {
+                    return false;
+                }
+                bool hasOppositeFaceInside = baseFaces.Any(f =>
+                    ((pb.Gender == PersonGender.Female && f.Label == NudeLabel.FaceMale) ||
+                     (pb.Gender == PersonGender.Male && f.Label == NudeLabel.FaceFemale)) &&
+                    f.Box.CenterX >= pb.Box.X1 && f.Box.CenterX <= pb.Box.X2 &&
+                    f.Box.CenterY >= pb.Box.Y1 && f.Box.CenterY <= pb.Box.Y2);
+                return !hasOppositeFaceInside;
+            })
             .OrderByDescending(pb => pb.Confidence)
             .Take(6)
             .Select(pb =>

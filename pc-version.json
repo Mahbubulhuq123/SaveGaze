@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181875712,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.4.1: fixes seamless in-app updates from v1.3.0+ with Uninstall Protection ON (fixes stuck ProcessGuard DACL release, modal ExitForUpdate crash, SaveGaze-128.png file lock, and Setup upgrade recovery), includes all Android v5.4-v5.11 detection/clustering/zoom-crop/tracking rules and the refined dark Graphite UI across desktop, installer, and browser extension.",
-    "tagName":  "pc-v1.4.1",
-    "publishedAt":  "2026-12-18T18:00:42Z",
-    "versionName":  "1.4.1",
-    "versionCode":  10401,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.4.1/SaveGaze-Extension.zip"
+    "installerSize":  181889536,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.0/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.0/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.5.0: ports SaveGaze Android v5.12-v5.22 detection, skin/stage-lighting calibration, female neck-to-ankle exposure blur, Male-only full-body blur, mustache/beard facial-hair flip, sheared-face \u0026 tile-seam filtering, letterboxed video center-band scan, refined blur-setting lock rules (Sensitivity free, Blur Radius 0-40 px \u003c5 px gated, Opacity 0-100% \u003c50% gated with 100/75/50/25% presets), and renames Blocked Apps to Blocked Apps/Softwares with display-name software matching.",
+    "tagName":  "pc-v1.5.0",
+    "publishedAt":  "2026-12-20T15:39:37Z",
+    "versionName":  "1.5.0",
+    "versionCode":  10500,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.0/SaveGaze-Extension.zip"
 }

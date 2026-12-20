@@ -16,6 +16,7 @@ public sealed class AppConfig
     public int ScanIntervalMs { get; set; } = 320;
     public BlurStyle BlurStyle { get; set; } = BlurStyle.SolidBlack;
     public int BlurOpacity { get; set; } = 100;
+    public int BlurRadius { get; set; } = 24;
     public bool BlurFaces { get; set; } = false;
 
     // Intimate Video, Scene & Audio Guard (default OFF for new users)
@@ -123,11 +124,16 @@ public sealed class AppConfig
     public void Normalize()
     {
         Sensitivity = Sensitivity > 0.45f ? 0.25f : Math.Clamp(Sensitivity, 0.15f, 0.45f);
-        BlurOpacity = Math.Clamp(BlurOpacity, 50, 100);
+        BlurOpacity = Math.Clamp(BlurOpacity, 0, 100);
+        BlurRadius = Math.Clamp(BlurRadius, 0, 40);
         ScanIntervalMs = Math.Clamp(ScanIntervalMs, 180, 2000);
         CustomKeywords = CustomKeywords.Select(k => k.Trim().ToLowerInvariant()).Where(k => k.Length > 0).Distinct().ToList();
         CustomWebsites = CustomWebsites.Select(ContentGuardRules.NormalizeHost).Where(w => w.Length > 0).Distinct().ToList();
-        CustomApps = CustomApps.Select(a => a.Trim().ToLowerInvariant().Replace(".exe", "")).Where(a => a.Length > 0).Distinct().ToList();
+        CustomApps = CustomApps
+            .Select(ContentGuardRules.NormalizeBlockedSoftwareEntry)
+            .Where(a => a.Length > 0 && !ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(a))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         CustomSkipEntries ??= [];
         SevereNudityTitles ??= [];
         OtpEmail = (OtpEmail ?? "").Trim();

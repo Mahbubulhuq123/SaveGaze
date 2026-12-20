@@ -288,10 +288,16 @@ Object.entries(toggles).forEach(([key, el]) => {
 
 function addListItem(tab) {
   const { input, list, key } = listInputs[tab];
-  const val = input.value.trim().toLowerCase();
+  let val = input.value.trim();
+  if (!val) return;
+  if (tab === "apps") {
+    val = val.replace(/\s+/g, " ").replace(/\.exe$/i, "").trim();
+  } else {
+    val = val.toLowerCase();
+  }
   if (!val) return;
   const arr = settings[key] || [];
-  if (arr.includes(val)) return;
+  if (arr.some((x) => x.toLowerCase() === val.toLowerCase())) return;
   arr.push(val);
   settings[key] = arr;
   input.value = "";

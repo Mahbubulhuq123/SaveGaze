@@ -24,6 +24,8 @@ public sealed class WindowGuardService : IDisposable
 
     private readonly System.Windows.Forms.Timer _tickTimer;
     private readonly HashSet<string> _drmWarnedSession = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, (string FileDesc, string ProductName)> _procMetaCache = new();
+    private readonly Dictionary<string, long> _lastSoftwareBlockLogMs = new(StringComparer.OrdinalIgnoreCase);
     private long _lastBlockMs;
     private long _lastCaptionTriggerMs;
     private long _lastPolicySyncMs;
@@ -86,26 +88,10 @@ public sealed class WindowGuardService : IDisposable
             if (cfg.BlockIncognito) InstallerEngine.EnforceIncognitoPolicies();
         }
 
-        // 3. Kill custom blocked apps (never kill SaveGaze or its updater/installer)
+        // 3. Close custom blocked apps/softwares by display name or .exe (never kill SaveGaze or OS system processes)
         if (cfg.AppBlockerEnabled && cfg.CustomApps.Count > 0)
         {
-            foreach (string app in cfg.CustomApps)
-            {
-                if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(app)) continue;
-                try
-                {
-                    foreach (var p in Process.GetProcessesByName(app))
-                    {
-                        try
-                        {
-                            p.Kill();
-                            RecordBlockAndLockout($"Blocked App: {app}", $"{app}.exe terminated");
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-            }
+            EnforceBlockedSoftwares(cfg, nowMs);
         }
 
         // 4. Browser Extension Removal Dialog Defense
@@ -118,6 +104,21 @@ public sealed class WindowGuardService : IDisposable
         var (hwnd, procName, title, _) = ContextExitController.CaptureForegroundWindowInfo();
         if (hwnd == IntPtr.Zero || string.IsNullOrEmpty(title)) return;
         if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName)) return;
+
+        // 5b. Close matching foreground UWP window (ApplicationFrameHost hosts multiple Store apps under one PID)
+        if (cfg.AppBlockerEnabled && cfg.CustomApps.Count > 0 &&
+            procName.Equals("applicationframehost", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (string entry in cfg.CustomApps)
+            {
+                if (ContentGuardRules.MatchesBlockedSoftware(entry, procName, title))
+                {
+                    NativeMethods.PostMessage(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    RecordSoftwareBlockRateLimited(entry, title, nowMs);
+                    return;
+                }
+            }
+        }
 
         // 6. Registry editor & Windows Uninstall/Task Scheduler tamper shield
         if ((cfg.BlockIncognito || cfg.TamperGuardEnabled) && procName == "regedit")
@@ -371,6 +372,101 @@ public sealed class WindowGuardService : IDisposable
             catch { }
         }
         RecordBlockAndLockout("Severe Nudity Blocked", detail);
+    }
+
+    private void EnforceBlockedSoftwares(AppConfig cfg, long nowMs)
+    {
+        Process[] procs;
+        try { procs = Process.GetProcesses(); }
+        catch { return; }
+
+        var livePids = new HashSet<int>(procs.Length);
+        try
+        {
+            foreach (var p in procs)
+            {
+                try
+                {
+                    int pid = p.Id;
+                    livePids.Add(pid);
+                    string procName = p.ProcessName;
+                    if (ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(procName)) continue;
+
+                    string winTitle = "";
+                    try { winTitle = p.MainWindowTitle ?? ""; } catch { }
+
+                    var (fileDesc, productName) = GetProcessDisplayMeta(p, pid);
+
+                    foreach (string entry in cfg.CustomApps)
+                    {
+                        if (!ContentGuardRules.MatchesBlockedSoftware(entry, procName, winTitle, fileDesc, productName))
+                            continue;
+
+                        if (procName.Equals("applicationframehost", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (p.MainWindowHandle != IntPtr.Zero)
+                            {
+                                NativeMethods.PostMessage(p.MainWindowHandle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                                RecordSoftwareBlockRateLimited(entry, string.IsNullOrWhiteSpace(winTitle) ? procName : winTitle, nowMs);
+                            }
+                        }
+                        else
+                        {
+                            p.Kill();
+                            RecordSoftwareBlockRateLimited(entry, $"{procName}.exe closed", nowMs);
+                        }
+                        break;
+                    }
+                }
+                catch { }
+            }
+        }
+        finally
+        {
+            foreach (var p in procs)
+            {
+                try { p.Dispose(); } catch { }
+            }
+        }
+
+        if (_procMetaCache.Count > livePids.Count + 32)
+        {
+            foreach (int stalePid in _procMetaCache.Keys.Where(id => !livePids.Contains(id)).ToList())
+            {
+                _procMetaCache.Remove(stalePid);
+            }
+        }
+    }
+
+    private (string FileDesc, string ProductName) GetProcessDisplayMeta(Process p, int pid)
+    {
+        if (_procMetaCache.TryGetValue(pid, out var cached)) return cached;
+        string fileDesc = "";
+        string productName = "";
+        try
+        {
+            var info = p.MainModule?.FileVersionInfo;
+            if (info != null)
+            {
+                fileDesc = info.FileDescription?.Trim() ?? "";
+                productName = info.ProductName?.Trim() ?? "";
+            }
+        }
+        catch { }
+
+        var meta = (fileDesc, productName);
+        _procMetaCache[pid] = meta;
+        return meta;
+    }
+
+    private void RecordSoftwareBlockRateLimited(string entry, string detail, long nowMs)
+    {
+        if (_lastSoftwareBlockLogMs.TryGetValue(entry, out long lastMs) && nowMs - lastMs < 3000)
+        {
+            return;
+        }
+        _lastSoftwareBlockLogMs[entry] = nowMs;
+        RecordBlockAndLockout($"Blocked Software: {entry}", detail);
     }
 
     public void RecordBlockAndLockout(string reason, string detail)

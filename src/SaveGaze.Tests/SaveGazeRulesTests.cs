@@ -617,19 +617,24 @@ public sealed class SaveGazeRulesTests
         Assert.True(both.HasNsfwContent);
         Assert.Single(both.MergedBlurBoxes);
 
-        // Case 2: Tight-shirt muscular male (Porda MALE 0.90 / opp 0.06 + biased FACE_FEMALE + dual FEMALE_BREAST_COVERED 0.72) -> 0 blur in all 3 modes (v5.6)
+        // Case 2: Tight-shirt muscular male (Porda MALE 0.90 / opp 0.06 + biased FACE_FEMALE + dual FEMALE_BREAST_COVERED 0.72)
+        // Stays clear in FemaleOnly & Both (v5.6), and blurs neck-to-ankle in MaleOnly (v5.16 full male body blur)
         var muscularMan = new PersonGenderBox(PersonGender.Male, 0.90f, new BoundingBox(300, 120, 680, 960), OppositeConfidence: 0.06f);
         var biasedFace = new Detection(NudeLabel.FaceFemale, 0.42f, new BoundingBox(420, 150, 560, 300));
         var pecLeft = new Detection(NudeLabel.FemaleBreastCovered, 0.72f, new BoundingBox(360, 360, 480, 490));
         var pecRight = new Detection(NudeLabel.FemaleBreastCovered, 0.72f, new BoundingBox(490, 360, 610, 490));
 
-        foreach (var gf in new[] { GenderFilter.FemaleOnly, GenderFilter.MaleOnly, GenderFilter.Both })
+        foreach (var gf in new[] { GenderFilter.FemaleOnly, GenderFilter.Both })
         {
             var res = NudeNetFilterEngine.FilterDetectionsPure(
                 [biasedFace, pecLeft, pecRight], [muscularMan], gf, blurFaces: false);
             Assert.False(res.HasNsfwContent, $"Expected 0 blur for tight-shirt muscular male in {gf}");
             Assert.Empty(res.MergedBlurBoxes);
         }
+        var muscularMaleOnly = NudeNetFilterEngine.FilterDetectionsPure(
+            [biasedFace, pecLeft, pecRight], [muscularMan], GenderFilter.MaleOnly, blurFaces: false);
+        Assert.True(muscularMaleOnly.HasNsfwContent);
+        Assert.Single(muscularMaleOnly.MergedBlurBoxes);
 
         // Case 3: All male semi-nude & full-nude labels blur in MaleOnly & Both, stay clear in FemaleOnly (v5.4)
         var semiAndFullMaleLabels = new[]
@@ -863,6 +868,238 @@ public sealed class SaveGazeRulesTests
         var remaining = Assert.IsType<CommonAce>(restoredSd.DiscretionaryAcl[0]);
         Assert.Equal(AceQualifier.AccessAllowed, remaining.AceQualifier);
         Assert.Equal(userSid, remaining.SecurityIdentifier);
+    }
+
+    [Fact]
+    public void ExposureFacialHairAndPortraitLetterboxRulesMatchV522()
+    {
+        // Facial-hair flip thresholds: mustache+beard triggers, dark collar without mustache stays false
+        Assert.True(ExposureAndFacialHairRules.HasLikelyMaleFacialHair(0.55f, mustacheHairRatio: 0.18f, beardHairRatio: 0.15f));
+        Assert.True(ExposureAndFacialHairRules.HasLikelyMaleFacialHair(0.70f, mustacheHairRatio: 0.12f, beardHairRatio: 0.30f));
+        Assert.False(ExposureAndFacialHairRules.HasLikelyMaleFacialHair(0.55f, mustacheHairRatio: 0.02f, beardHairRatio: 0.35f));
+        Assert.False(ExposureAndFacialHairRules.HasLikelyMaleFacialHair(0.80f, mustacheHairRatio: 0.25f, beardHairRatio: 0.40f));
+
+        // Neck-to-ankle exposure thresholds
+        Assert.True(ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(0.25f, 0.38f, 0.18f, 0.05f, 0.00f));
+        Assert.True(ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(0.24f, 0.52f, 0.05f, 0.00f, 0.00f));
+        Assert.True(ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(0.05f, 0.05f, 0.00f, 0.36f, 0.00f));
+        Assert.True(ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(0.05f, 0.05f, 0.00f, 0.00f, 0.20f));
+        Assert.False(ExposureAndFacialHairRules.IsFemaleExposedNeckToAnkle(0.25f, 0.30f, 0.10f, 0.20f, 0.10f));
+
+        // Synthetic sampler: warm skin face + exposed V-neck skin triggers HasExposedFemaleNeckToAnkle
+        var skinSampler = new SolidRegionSampler(
+            width: 600, height: 1000,
+            defaultRgb: (30, 35, 42),
+            regions:
+            [
+                (new BoundingBox(220, 100, 340, 220), (218, 168, 138)), // warm face skin
+                (new BoundingBox(245, 228, 315, 360), (214, 164, 134))  // contiguous neck + V-neck skin
+            ]);
+        Assert.True(skinSampler.HasExposedFemaleNeckToAnkle(
+            new BoundingBox(220, 100, 340, 220),
+            new BoundingBox(150, 90, 410, 750),
+            []));
+
+        // Synthetic sampler: male mustache + beard under warm cheeks flips FACE_FEMALE -> FACE_MALE
+        var beardSampler = new SolidRegionSampler(
+            width: 400, height: 400,
+            defaultRgb: (215, 165, 135),
+            regions:
+            [
+                (new BoundingBox(120, 155, 280, 196), (48, 42, 38)), // dark mustache
+                (new BoundingBox(115, 190, 285, 240), (45, 40, 36))  // dark beard
+            ]);
+        Assert.True(beardSampler.HasLikelyMaleFacialHair(new BoundingBox(100, 100, 220, 220), faceConfidence: 0.55f));
+
+        // Portrait letterboxed video detector (dark top & bottom bars, bright center video)
+        var letterboxSampler = new SolidRegionSampler(
+            width: 540, height: 1080,
+            defaultRgb: (12, 12, 14),
+            regions: [(new BoundingBox(0, 280, 540, 760), (190, 145, 120))]);
+        Assert.True(letterboxSampler.IsPortraitLetterboxed());
+
+        var fullPortraitSampler = new SolidRegionSampler(
+            width: 540, height: 1080,
+            defaultRgb: (180, 140, 115),
+            regions: []);
+        Assert.False(fullPortraitSampler.IsPortraitLetterboxed());
+    }
+
+    [Fact]
+    public void SuppressContainedSameGenderFacesAndTileSeamClippingWork()
+    {
+        // Sheared top-tile half-face (>= 65% contained) dropped in favor of fuller face even with slightly higher score
+        var shearedHalf = new Detection(NudeLabel.FaceFemale, 0.78f, new BoundingBox(200, 100, 300, 160));
+        var fullFace = new Detection(NudeLabel.FaceFemale, 0.70f, new BoundingBox(195, 100, 305, 225));
+        var deduped = NudeNetFilterEngine.SuppressContainedSameGenderFaces([shearedHalf, fullFace]);
+        Assert.Single(deduped);
+        Assert.Equal(fullFace.Box, deduped[0].Box);
+
+        // Two distinct side-by-side faces both survive
+        var leftFace = new Detection(NudeLabel.FaceFemale, 0.82f, new BoundingBox(100, 100, 200, 220));
+        var rightFace = new Detection(NudeLabel.FaceFemale, 0.79f, new BoundingBox(320, 100, 420, 220));
+        Assert.Equal(2, NudeNetFilterEngine.SuppressContainedSameGenderFaces([leftFace, rightFace]).Count);
+
+        // Seam-sheared box inside partner tile overlap band dropped; genuine box outside overlap band kept
+        var seamSheared = new BoundingBox(200, 480, 340, 575);
+        Assert.True(NudeNetFilterEngine.IsTileSeamClipped(
+            seamSheared, tileX: 0, tileY: 0, tileW: 600, tileH: 580, fullW: 600, fullH: 1000,
+            overlapMinY: 420, overlapMaxY: 580));
+
+        var genuineBox = new BoundingBox(200, 180, 340, 320);
+        Assert.False(NudeNetFilterEngine.IsTileSeamClipped(
+            genuineBox, tileX: 0, tileY: 0, tileW: 600, tileH: 580, fullW: 600, fullH: 1000,
+            overlapMinY: 420, overlapMaxY: 580));
+    }
+
+    [Fact]
+    public void BellyFloorHeadlessMascotLongHairedMaleAndMaleOnlyBodyBlurWork()
+    {
+        // BELLY_EXPOSED at max sensitivity 0.15: 0.22 conf shirt hallucination rejected by PostProcessScaled & FilterDetectionsPure
+        var rawOut = Enumerable.Range(0, 4 + NudeNetFilterEngine.NumClasses)
+            .Select(_ => new float[NudeNetFilterEngine.NumPredictions])
+            .ToArray();
+        rawOut[0][0] = 160f;
+        rawOut[1][0] = 160f;
+        rawOut[2][0] = 80f;
+        rawOut[3][0] = 80f;
+        rawOut[4 + (int)NudeLabel.BellyExposed][0] = 0.22f;
+        var post = NudeNetFilterEngine.PostProcessScaled(rawOut, 1f, 1f, 0f, 0f, confidenceThreshold: 0.15f);
+        Assert.Empty(post);
+
+        var woman = new PersonGenderBox(PersonGender.Female, 0.85f, new BoundingBox(100, 80, 380, 900));
+        var lowBelly = new Detection(NudeLabel.BellyExposed, 0.22f, new BoundingBox(170, 380, 300, 480));
+        var bellyFiltered = NudeNetFilterEngine.FilterDetectionsPure([lowBelly], [woman], GenderFilter.FemaleOnly, blurFaces: false);
+        Assert.Empty(bellyFiltered.MergedBlurBoxes);
+
+        // Headless dressed mascot/prop with single weak FEMALE_BREAST_COVERED (0.45 < 0.60) rejected in FemaleOnly
+        var mascotPerson = new PersonGenderBox(PersonGender.Female, 0.68f, new BoundingBox(200, 150, 450, 720), OppositeConfidence: 0.05f);
+        var weakCovered = new Detection(NudeLabel.FemaleBreastCovered, 0.45f, new BoundingBox(260, 300, 390, 410));
+        var mascotFiltered = NudeNetFilterEngine.FilterDetectionsPure([weakCovered], [mascotPerson], GenderFilter.FemaleOnly, blurFaces: false);
+        Assert.Empty(mascotFiltered.MergedBlurBoxes);
+
+        // Long-haired male with FACE_MALE (0.32) + misclassified strong Porda FEMALE (0.84) stays clear in FemaleOnly
+        var misclassifiedFemaleBox = new PersonGenderBox(PersonGender.Female, 0.84f, new BoundingBox(200, 100, 500, 900), OppositeConfidence: 0.04f);
+        var maleFace = new Detection(NudeLabel.FaceMale, 0.32f, new BoundingBox(290, 130, 410, 260));
+        var shirtCue = new Detection(NudeLabel.FemaleBreastCovered, 0.50f, new BoundingBox(270, 330, 420, 440));
+        var longHairFiltered = NudeNetFilterEngine.FilterDetectionsPure([maleFace, shirtCue], [misclassifiedFemaleBox], GenderFilter.FemaleOnly, blurFaces: false);
+        Assert.Empty(longHairFiltered.MergedBlurBoxes);
+
+        // MaleOnly blurs confirmed male body neck-to-ankle even without exposed anatomy, while keeping female clear
+        var dressedMan = new PersonGenderBox(PersonGender.Male, 0.78f, new BoundingBox(100, 100, 360, 860), OppositeConfidence: 0.04f);
+        var dressedManFace = new Detection(NudeLabel.FaceMale, 0.80f, new BoundingBox(175, 120, 285, 240));
+        var dressedWoman = new PersonGenderBox(PersonGender.Female, 0.82f, new BoundingBox(520, 100, 780, 860), OppositeConfidence: 0.04f);
+        var dressedWomanFace = new Detection(NudeLabel.FaceFemale, 0.85f, new BoundingBox(595, 120, 705, 240));
+        var maleOnly = NudeNetFilterEngine.FilterDetectionsPure(
+            [dressedManFace, dressedWomanFace], [dressedMan, dressedWoman], GenderFilter.MaleOnly, blurFaces: false);
+        Assert.Single(maleOnly.MergedBlurBoxes);
+        Assert.True(maleOnly.MergedBlurBoxes[0].X2 < 520f);
+    }
+
+    [Fact]
+    public void TinyPipInsetAndFlatSeamSliversDoNotTruncateFullLengthPortrait()
+    {
+        // Standing full-length woman (face width 120px) + tiny circular PiP male inset face (< 45% width = 44px, high conf 0.79) below her
+        var bgSampler = new SolidRegionSampler(1080, 1920, defaultRgb: (90, 95, 102), regions: []);
+        var womanBox = new PersonGenderBox(PersonGender.Female, 0.90f, new BoundingBox(300, 140, 720, 1500), OppositeConfidence: 0.02f);
+        var womanFace = new Detection(NudeLabel.FaceFemale, 0.88f, new BoundingBox(450, 180, 570, 310));
+        var cleavage = new Detection(NudeLabel.FemaleBreastExposed, 0.75f, new BoundingBox(430, 440, 590, 580));
+        var tinyPipMaleFace = new Detection(NudeLabel.FaceMale, 0.79f, new BoundingBox(490, 860, 534, 904));
+        // Flat cropped-tile male seam sliver (height < width * 0.55) directly below must also be ignored
+        var flatSliver = new PersonGenderBox(PersonGender.Male, 0.62f, new BoundingBox(350, 920, 650, 1020), OppositeConfidence: 0.05f, FromCroppedTile: true);
+
+        var filtered = NudeNetFilterEngine.FilterDetectionsPure(
+            [womanFace, cleavage, tinyPipMaleFace],
+            [womanBox, flatSliver],
+            GenderFilter.FemaleOnly,
+            blurFaces: false,
+            frame: bgSampler);
+
+        Assert.Single(filtered.MergedBlurBoxes);
+        Assert.True(filtered.MergedBlurBoxes[0].Y2 >= 1200f, $"Expected full-length reach past tiny PiP inset, got Y2={filtered.MergedBlurBoxes[0].Y2}");
+    }
+
+    [Fact]
+    public void SceneCutDropsStaleTrackedBoxesImmediatelyInBothCaptureModes()
+    {
+        // Non-clean fallback capture with empty candidates on scene cut clears immediately
+        var trackedFallbackEmpty = new List<TrackedBoxState> { new(new BoundingBox(100, 100, 300, 500), lastSeenMs: 1000L) };
+        var resEmpty = BlurTrackerRules.UpdateTrackedBoxes(
+            trackedFallbackEmpty, [], [], [], [], 0, 0, 1920, 1080,
+            nowMs: 1050L, isStaticScreen: false, isSceneCut: true, didScroll: false, isCleanCapture: false);
+        Assert.Empty(resEmpty);
+
+        // Non-clean fallback capture with new candidate on scene cut drops unmatched old box immediately
+        var trackedFallbackNew = new List<TrackedBoxState> { new(new BoundingBox(100, 100, 300, 500), lastSeenMs: 1000L) };
+        var resNew = BlurTrackerRules.UpdateTrackedBoxes(
+            trackedFallbackNew, [new BoundingBox(800, 120, 1050, 620)], [], [], [], 0, 0, 1920, 1080,
+            nowMs: 1050L, isStaticScreen: false, isSceneCut: true, didScroll: false, isCleanCapture: false);
+        Assert.Single(resNew);
+        Assert.Equal(800f, resNew[0].X1);
+    }
+
+    [Fact]
+    public void RefinedBlurLockRulesAndBlockedSoftwareDisplayNameMatchingWork()
+    {
+        // v5.22 blur lock rules: Sensitivity always free; radius < 5 and opacity < 50 gated iff tamper && filter != None
+        Assert.False(ContentGuardRules.RequiresChallengeForSensitivityChange());
+
+        Assert.False(ContentGuardRules.IsBlurProtectionActive(tamperEnabled: false, GenderFilter.FemaleOnly));
+        Assert.False(ContentGuardRules.IsBlurProtectionActive(tamperEnabled: true, GenderFilter.None));
+        Assert.True(ContentGuardRules.IsBlurProtectionActive(tamperEnabled: true, GenderFilter.FemaleOnly));
+        Assert.True(ContentGuardRules.IsBlurProtectionActive(tamperEnabled: true, GenderFilter.MaleOnly));
+        Assert.True(ContentGuardRules.IsBlurProtectionActive(tamperEnabled: true, GenderFilter.Both));
+
+        Assert.True(ContentGuardRules.RequiresChallengeForBlurRadiusChange(true, GenderFilter.FemaleOnly, 4));
+        Assert.False(ContentGuardRules.RequiresChallengeForBlurRadiusChange(true, GenderFilter.FemaleOnly, 5));
+        Assert.False(ContentGuardRules.RequiresChallengeForBlurRadiusChange(true, GenderFilter.None, 0));
+        Assert.False(ContentGuardRules.RequiresChallengeForBlurRadiusChange(false, GenderFilter.Both, 0));
+
+        Assert.True(ContentGuardRules.RequiresChallengeForOpacityChange(true, GenderFilter.Both, 49));
+        Assert.True(ContentGuardRules.RequiresChallengeForOpacityChange(true, GenderFilter.Both, 25));
+        Assert.False(ContentGuardRules.RequiresChallengeForOpacityChange(true, GenderFilter.Both, 50));
+        Assert.False(ContentGuardRules.RequiresChallengeForOpacityChange(true, GenderFilter.None, 10));
+        Assert.False(ContentGuardRules.RequiresChallengeForOpacityChange(false, GenderFilter.FemaleOnly, 10));
+
+        // Blocked Apps/Softwares display-name matching
+        Assert.Equal("VLC media player", ContentGuardRules.NormalizeBlockedSoftwareEntry("  VLC   media player  "));
+        Assert.Equal("discord", ContentGuardRules.NormalizeBlockedSoftwareEntry("discord.exe"));
+
+        Assert.True(ContentGuardRules.MatchesBlockedSoftware("VLC media player", "vlc", "Movie.mkv - VLC media player", "VLC media player", "VLC media player"));
+        Assert.True(ContentGuardRules.MatchesBlockedSoftware("Telegram Desktop", "Telegram", "Telegram (3)", "Telegram Desktop", "Telegram Desktop"));
+        Assert.True(ContentGuardRules.MatchesBlockedSoftware("Google Chrome", "chrome", "New Tab - Google Chrome", "Google Chrome", "Google Chrome"));
+        Assert.True(ContentGuardRules.MatchesBlockedSoftware("discord.exe", "Discord", "Discord", "Discord", "Discord"));
+        Assert.True(ContentGuardRules.MatchesBlockedSoftware("WhatsApp", "ApplicationFrameHost", "WhatsApp"));
+
+        // Browser tab title mentioning a blocked app must NOT kill the browser
+        Assert.False(ContentGuardRules.MatchesBlockedSoftware("Discord", "chrome", "Discord - Google Chrome", "Google Chrome", "Google Chrome"));
+        // SaveGaze self and Windows critical system processes must NEVER be matched
+        Assert.False(ContentGuardRules.MatchesBlockedSoftware("SaveGaze PC", "SaveGaze", "SaveGaze PC", "SaveGaze", "SaveGaze"));
+        Assert.False(ContentGuardRules.MatchesBlockedSoftware("Windows Explorer", "explorer", "Windows Explorer", "Windows Explorer", "Microsoft Windows"));
+        Assert.False(ContentGuardRules.MatchesBlockedSoftware("svchost", "svchost", "", "Host Process for Windows Services", "Microsoft Windows"));
+    }
+
+    private sealed class SolidRegionSampler(
+        int width,
+        int height,
+        (byte R, byte G, byte B) defaultRgb,
+        IReadOnlyList<(BoundingBox Box, (byte R, byte G, byte B) Color)> regions) : ISkinImageSampler
+    {
+        public int Width => width;
+        public int Height => height;
+
+        public (byte R, byte G, byte B) GetRgb(int x, int y)
+        {
+            for (int i = regions.Count - 1; i >= 0; i--)
+            {
+                var (box, color) = regions[i];
+                if (x >= box.X1 && x <= box.X2 && y >= box.Y1 && y <= box.Y2)
+                {
+                    return color;
+                }
+            }
+            return defaultRgb;
+        }
     }
 
     private sealed class SyntheticStudioSampler(int width, int height) : ISkinImageSampler

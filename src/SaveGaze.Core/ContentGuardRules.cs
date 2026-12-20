@@ -255,7 +255,32 @@ public static class ContentGuardRules
         bool isDisablingUninstallProtection = false) =>
         isDisablingUninstallProtection || uninstallProtectionEnabled;
 
+    public static bool IsBlurProtectionActive(bool tamperEnabled, GenderFilter genderFilter) =>
+        tamperEnabled && genderFilter != GenderFilter.None;
+
+    public static bool RequiresChallengeForSensitivityChange() => false;
+
+    public static bool RequiresChallengeForBlurRadiusChange(
+        bool tamperEnabled,
+        GenderFilter genderFilter,
+        int targetRadiusPx) =>
+        IsBlurProtectionActive(tamperEnabled, genderFilter) && targetRadiusPx < 5;
+
+    public static bool RequiresChallengeForOpacityChange(
+        bool tamperEnabled,
+        GenderFilter genderFilter,
+        int targetOpacityPercent) =>
+        IsBlurProtectionActive(tamperEnabled, genderFilter) && targetOpacityPercent < 50;
+
     public static bool CanUninstallApp(bool uninstallProtectionEnabled) => !uninstallProtectionEnabled;
+
+    private static readonly HashSet<string> ProtectedSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "dwm", "csrss", "winlogon", "services", "lsass", "svchost",
+        "smss", "wininit", "system", "idle", "taskmgr", "conhost", "sihost",
+        "ctfmon", "runtimebroker", "searchhost", "shellexperiencehost",
+        "startmenuexperiencehost", "lockapp", "logonui", "dllhost", "fontdrvhost", "audiodg"
+    };
 
     public static bool IsSaveGazeSelfOrUpdaterProcess(string? processName)
     {
@@ -263,6 +288,71 @@ public static class ContentGuardRules
         string p = processName.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
         return p.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) ||
                p.StartsWith("savegaze", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string NormalizeBlockedSoftwareEntry(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string cleaned = Regex.Replace(raw.Trim(), @"\s+", " ");
+        if (cleaned.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned[..^4].Trim();
+        }
+        return cleaned;
+    }
+
+    /// <summary>
+    /// Matches a user's Blocked Apps/Softwares entry (display name like "VLC media player" or "Discord",
+    /// or process name like "vlc" / "discord.exe") against a running process, its FileVersionInfo metadata,
+    /// and (for non-browser apps including UWP ApplicationFrameHost) its window title.
+    /// Never matches SaveGaze or Windows OS critical system processes.
+    /// </summary>
+    public static bool MatchesBlockedSoftware(
+        string entry,
+        string processName,
+        string? windowTitle = null,
+        string? fileDescription = null,
+        string? productName = null)
+    {
+        string clean = NormalizeBlockedSoftwareEntry(entry);
+        if (string.IsNullOrEmpty(clean) || IsSaveGazeSelfOrUpdaterProcess(clean)) return false;
+
+        string proc = (processName ?? "").Trim();
+        if (proc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            proc = proc[..^4].Trim();
+        }
+        if (string.IsNullOrEmpty(proc) ||
+            IsSaveGazeSelfOrUpdaterProcess(proc) ||
+            ProtectedSystemProcesses.Contains(proc))
+        {
+            return false;
+        }
+
+        if (proc.Equals(clean, StringComparison.OrdinalIgnoreCase)) return true;
+
+        if (!string.IsNullOrWhiteSpace(productName) &&
+            (productName.Trim().Equals(clean, StringComparison.OrdinalIgnoreCase) ||
+             MatchesWholeWordKeyword(productName, clean)))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(fileDescription) &&
+            (fileDescription.Trim().Equals(clean, StringComparison.OrdinalIgnoreCase) ||
+             MatchesWholeWordKeyword(fileDescription, clean)))
+        {
+            return true;
+        }
+
+        if (!ContentGuardLists.DesktopBrowserProcesses.Contains(proc) &&
+            !string.IsNullOrWhiteSpace(windowTitle) &&
+            MatchesWholeWordKeyword(windowTitle, clean))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
