@@ -1,8 +1,8 @@
 {
-  "versionCode": 52100,
-  "versionName": "5.21",
-  "publishedAt": "2026-12-20T13:31:00Z",
-  "releaseNotes": "• New: Face-calibrated female neck-to-ankle exposure detection blurs any woman with light neck, V-neck, scoop-neck, shoulder, or bare-leg exposure from neck down to ankles (+ face if Blur Faces is ON).\n• New: Male Only mode blurs any detected male body from neck to ankle (+ face if Blur Faces is ON) while keeping females clear.\n• Fix: Facial-hair correction and improved chest attachment prevent false blurs on bearded/long-haired men in Female Only mode without misflipping dark collars under women's chins.\n• Fix: Full-length portrait blur extends cleanly past floating caption banners and tiny circular picture-in-picture insets.\n• Fix: Letterboxed 16:9/4:3 Reels now run a fast center-band scan, and scene cuts immediately clear stale grid blur boxes.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.21/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110461066
+  "versionCode": 52200,
+  "versionName": "5.22",
+  "publishedAt": "2026-12-20T14:58:00Z",
+  "releaseNotes": "• Fix: Expanded golden and cool-pink stage-lighting skin detection plus banner-cropped shoulder reach so bare female shoulders, upper arms, and backs are reliably blurred while keeping men clear.\n• Fix: Deduplicated sheared top-tile partial faces contained inside fuller same-gender faces so large foreground portraits keep accurate jawline and shoulder alignment.\n• Settings: Removed Uninstall lock from Sensitivity; Blur radius is freely editable at 5 px or above (unlock required only below 5 px), and Opacity is freely editable at 50% or above (unlock required only below 50%).\n• Settings: Blur locks (Blur faces, Blur radius < 5 px, Opacity < 50%) activate only when both Uninstall lock is ON and Gender filter is not None (in either order).",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.22/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110463754
 }
