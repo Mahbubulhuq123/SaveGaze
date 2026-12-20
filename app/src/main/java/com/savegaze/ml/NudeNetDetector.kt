@@ -1059,6 +1059,40 @@ class NudeNetDetector(
             return kept
         }
 
+        /**
+         * Returns true when a split-tile non-face detection touches the tile's interior cut seam
+         * while its full extent fits strictly inside the partner tile's overlap band (so the partner
+         * tile already sees it un-cut, making the seam-sheared box redundant/artifactual).
+         */
+        internal fun isTileSeamClipped(
+            box: BoundingBox,
+            tileX: Int,
+            tileY: Int,
+            tileW: Int,
+            tileH: Int,
+            fullW: Int,
+            fullH: Int,
+            overlapMinX: Int = 0,
+            overlapMaxX: Int = fullW,
+            overlapMinY: Int = 0,
+            overlapMaxY: Int = fullH,
+            marginPx: Float = 14f
+        ): Boolean {
+            if (tileY == 0 && tileH < fullH) {
+                if (box.y2 >= tileH - marginPx && box.y1 >= overlapMinY + marginPx) return true
+            }
+            if (tileY > 0 && tileY + tileH <= fullH) {
+                if (box.y1 <= tileY + marginPx && box.y2 <= overlapMaxY - marginPx) return true
+            }
+            if (tileX == 0 && tileW < fullW) {
+                if (box.x2 >= tileW - marginPx && box.x1 >= overlapMinX + marginPx) return true
+            }
+            if (tileX > 0 && tileX + tileW <= fullW) {
+                if (box.x1 <= tileX + marginPx && box.x2 <= overlapMaxX - marginPx) return true
+            }
+            return false
+        }
+
         fun mergeAdjacentBoxes(
             boxes: List<BoundingBox>,
             oppositeBounds: List<BoundingBox> = emptyList()
@@ -1153,7 +1187,20 @@ class NudeNetDetector(
                     if (w <= 32 || h <= 32) continue
                     try {
                         val tile = Bitmap.createBitmap(bitmap, t[0], t[1], w, h)
-                        allDetections.addAll(runInference(tile, t[0].toFloat(), t[1].toFloat()))
+                        val hits = runInference(tile, t[0].toFloat(), t[1].toFloat()).filterNot { det ->
+                            !det.label.isFace && isTileSeamClipped(
+                                box = det.box,
+                                tileX = t[0],
+                                tileY = t[1],
+                                tileW = w,
+                                tileH = h,
+                                fullW = bitmap.width,
+                                fullH = bitmap.height,
+                                overlapMinY = botY,
+                                overlapMaxY = stripH
+                            )
+                        }
+                        allDetections.addAll(hits)
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Portrait tile skipped at y=${t[1]}", e)
@@ -1172,7 +1219,20 @@ class NudeNetDetector(
                     if (w <= 32 || h <= 32) continue
                     try {
                         val tile = Bitmap.createBitmap(bitmap, t[0], t[1], w, h)
-                        allDetections.addAll(runInference(tile, t[0].toFloat(), t[1].toFloat()))
+                        val hits = runInference(tile, t[0].toFloat(), t[1].toFloat()).filterNot { det ->
+                            !det.label.isFace && isTileSeamClipped(
+                                box = det.box,
+                                tileX = t[0],
+                                tileY = t[1],
+                                tileW = w,
+                                tileH = h,
+                                fullW = bitmap.width,
+                                fullH = bitmap.height,
+                                overlapMinX = rightX,
+                                overlapMaxX = stripW
+                            )
+                        }
+                        allDetections.addAll(hits)
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Landscape tile skipped at x=${t[0]}", e)

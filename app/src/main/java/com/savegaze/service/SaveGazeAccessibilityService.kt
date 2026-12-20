@@ -1525,14 +1525,18 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             return
         }
         if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(pkg)) {
-            if (pkg == packageName || pkg in ContentGuardLists.BROWSER_PACKAGES) {
+            val activePkg = activeWindowPackage()
+            if (activePkg != null && ContentGuardRules.shouldKeepFinanceVpnPause(activePkg)) {
+                return
+            }
+            if ((pkg == packageName && activePkg == packageName) || pkg in ContentGuardLists.BROWSER_PACKAGES) {
                 financeVpnResumeJob?.cancel()
                 financeVpnResumeJob = null
                 SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
             } else if (financeVpnResumeJob?.isActive != true) {
                 financeVpnResumeJob = serviceScope.launch {
                     delay(900L)
-                    val curr = activeWindowPackage() ?: lastForegroundPackage
+                    val curr = activeWindowPackage() ?: pkg
                     if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(curr)) {
                         SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
                     }

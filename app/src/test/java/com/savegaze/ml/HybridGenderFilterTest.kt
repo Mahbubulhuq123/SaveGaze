@@ -760,4 +760,74 @@ class HybridGenderFilterTest {
         )
         assertFalse("Headless dressed prop with single weak covered cue must NOT blur", monkeyRes.hasNsfwContent)
     }
+
+    @Test
+    fun portraitAndLandscapeTileSeamClippedSliversAreDroppedLosslessly() {
+        val fullW = 1080
+        val fullH = 2340
+        val stripH = 1357
+        val botY = 982
+
+        // BOT58 seam-sheared white T-shirt sliver [87, 982, 220, 1023] sits inside TOP58 overlap band -> drop
+        assertTrue(
+            "BOT58 seam sliver must be dropped because TOP58 covers it un-cut",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(87f, 982f, 220f, 1023f),
+                tileX = 0, tileY = botY, tileW = fullW, tileH = fullH - botY,
+                fullW = fullW, fullH = fullH, overlapMinY = botY, overlapMaxY = stripH
+            )
+        )
+
+        // TOP58 bottom-seam-clipped box [716, 1136, 951, 1355] sits inside BOT58 overlap band -> drop
+        assertTrue(
+            "TOP58 bottom-seam clipped box must be dropped because BOT58 covers it un-cut",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(716f, 1136f, 951f, 1355f),
+                tileX = 0, tileY = 0, tileW = fullW, tileH = stripH,
+                fullW = fullW, fullH = fullH, overlapMinY = botY, overlapMaxY = stripH
+            )
+        )
+
+        // Un-cut BOT58 detections (including 4of4 F_BR) must NEVER be dropped
+        assertFalse(
+            "Un-cut BOT58 box away from top seam must be kept",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(696f, 1121f, 944f, 1352f),
+                tileX = 0, tileY = botY, tileW = fullW, tileH = fullH - botY,
+                fullW = fullW, fullH = fullH, overlapMinY = botY, overlapMaxY = stripH
+            )
+        )
+        assertFalse(
+            "4of4 F_BR box below overlap band must be kept",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(640f, 1440f, 810f, 1590f),
+                tileX = 0, tileY = botY, tileW = fullW, tileH = fullH - botY,
+                fullW = fullW, fullH = fullH, overlapMinY = botY, overlapMaxY = stripH
+            )
+        )
+
+        // Huge box spanning the entire overlap band must NOT be dropped
+        assertFalse(
+            "Large box spanning full overlap band must be kept",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(100f, 950f, 300f, 1390f),
+                tileX = 0, tileY = botY, tileW = fullW, tileH = fullH - botY,
+                fullW = fullW, fullH = fullH, overlapMinY = botY, overlapMaxY = stripH
+            )
+        )
+
+        // Landscape horizontal split seam guard
+        val lw = 2340
+        val lh = 1080
+        val stripW = 1357
+        val rightX = 982
+        assertTrue(
+            "Right-tile left-seam sliver in landscape split must be dropped",
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(984f, 200f, 1040f, 400f),
+                tileX = rightX, tileY = 0, tileW = lw - rightX, tileH = lh,
+                fullW = lw, fullH = lh, overlapMinX = rightX, overlapMaxX = stripW
+            )
+        )
+    }
 }
