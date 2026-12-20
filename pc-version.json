@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  181890560,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.1/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.1/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.5.1: polishes desktop UI layout (borderless dark Graphite tab bar replacing white WinForms tab chrome, responsive full-width cards on maximized windows, and unclipped opacity/radius unlock hints) plus all v1.5.0 Android v5.12-v5.22 detection/clustering/blur-lock updates and display-name Blocked Apps/Softwares.",
-    "tagName":  "pc-v1.5.1",
-    "publishedAt":  "2026-12-20T15:59:13Z",
-    "versionName":  "1.5.1",
-    "versionCode":  10501,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.1/SaveGaze-Extension.zip"
+    "installerSize":  182452736,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.2/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.2/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.5.2: updates the app, installer, tray, header, and browser extension icons to the new circular SaveGaze (حفظ البصر) shield emblem.",
+    "tagName":  "pc-v1.5.2",
+    "publishedAt":  "2026-12-20T20:01:03Z",
+    "versionName":  "1.5.2",
+    "versionCode":  10502,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.2/SaveGaze-Extension.zip"
 }
