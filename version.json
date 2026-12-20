@@ -1,8 +1,8 @@
 {
-  "versionCode": 51800,
-  "versionName": "5.18",
-  "publishedAt": "2026-12-20T12:27:00Z",
-  "releaseNotes": "• Fix: Improved female V-neck exposure detection so subtle V-necks on dark tops are reliably caught without false blurs on modest outfits.\n• Fix: Full-length portrait blur now extends past floating white caption cards and ignores headless cropped-tile seam artifacts.\n• Fix: Letterboxed 16:9/4:3 Reels and inline videos now run a fast center-band scan so subjects are detected accurately without slowing down vertical Reels.\n• Fix: Scene cuts immediately clear stale blur boxes even during display-capture fallback when opening videos/Reels from a grid.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.18/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110459790
+  "versionCode": 51900,
+  "versionName": "5.19",
+  "publishedAt": "2026-12-20T12:49:00Z",
+  "releaseNotes": "• New: Face-calibrated female neck-to-ankle exposure detection blurs any woman with light neck, V-neck, scoop-neck, shoulder, or bare-leg exposure from neck down to ankles (+ face if Blur Faces is ON).\n• New: Male Only mode blurs any detected male body from neck to ankle (+ face if Blur Faces is ON) while keeping females clear.\n• Fix: Facial-hair correction and improved chest attachment prevent false blurs on bearded/long-haired men in Female Only mode.\n• Fix: Full-length portrait blur extends cleanly past floating caption banners and inset photos without cropped-tile truncation.\n• Fix: Letterboxed 16:9/4:3 Reels now run a fast center-band scan, and scene cuts immediately clear stale grid blur boxes.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.19/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110459942
 }
