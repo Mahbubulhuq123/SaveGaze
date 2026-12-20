@@ -851,6 +851,8 @@ class NudeNetDetector(
                         else -> emptyList()
                     }
 
+                    val isWideSplitScreenSubject = pBox != null && bitmap != null && pBox.width >= bitmap.width * 0.55f
+
                     fun findNextFaceBelowTopY(colLeft: Float, colRight: Float, refBottomY: Float): Float {
                         var limit = Float.MAX_VALUE
                         for (of in correctedFaces) {
@@ -861,7 +863,7 @@ class NudeNetDetector(
                             val isBelowThreshold = if (isOpposite) {
                                 of.box.y1 > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f
                             } else {
-                                outsidePBox && of.box.y1 >= refBottomY - 20f
+                                isWideSplitScreenSubject && outsidePBox && of.box.y1 >= refBottomY - 20f
                             }
                             if (isBelowThreshold) {
                                 limit = minOf(limit, (of.box.y1 - 6f).coerceAtLeast(refBottomY))
@@ -870,6 +872,14 @@ class NudeNetDetector(
                         for (oc in oppositeGenderClusters) {
                             if (oc.centerX in colLeft..colRight && oc.minY > (face?.box?.y2 ?: refBottomY) + (face?.box?.height ?: 0f) * 0.4f) {
                                 limit = minOf(limit, (oc.minY - 6f).coerceAtLeast(refBottomY))
+                            }
+                        }
+                        if (isWideSplitScreenSubject && pBox != null) {
+                            for (c2 in clusters) {
+                                if (c2 === c || c2.primaryPersonBox == null) continue
+                                if (c2.minY >= pBox.y2 - 20f && c2.maxX > colLeft && c2.minX < colRight) {
+                                    limit = minOf(limit, (c2.minY - 6f).coerceAtLeast(refBottomY))
+                                }
                             }
                         }
                         return limit
@@ -909,7 +919,7 @@ class NudeNetDetector(
                         }
                         val faceReachY = face.box.y2 + faceH * 7.2f
                         val hasTorsoPBox = pBox != null && pBox.y2 > face.box.y2 + faceH * 0.5f
-                        val naturalBottomY = if (hasTorsoPBox && !hasLower) {
+                        val naturalBottomY = if ((isWideSplitScreenSubject || (bitmap == null && hasFullPersonWidth)) && hasTorsoPBox && !hasLower) {
                             maxOf(partMaxY + 25f, pBox!!.y2 + 12f)
                         } else {
                             maxOf(partMaxY + 25f, pBox?.y2 ?: 0f, faceReachY)
@@ -1077,7 +1087,9 @@ class NudeNetDetector(
             var x2 = box.x2
             val oppBarriers = mutableListOf<Triple<Float, Float, Float>>()
             for (oc in oppositeClusters) {
-                if (oc.maxY >= box.y1 && oc.minY <= box.y2 && abs(oc.centerX - subjectCenterX) > 25f) {
+                val vertOverlap = minOf(oc.maxY, box.y2) - maxOf(oc.minY, box.y1)
+                val minSideBySideOverlap = minOf(box.height, oc.height) * 0.25f
+                if (vertOverlap >= minSideBySideOverlap && abs(oc.centerX - subjectCenterX) > 25f) {
                     val oppFace = oc.faces.minByOrNull { it.box.y1 }?.box
                     val leftHardStop = minOf(oppFace?.x1?.minus(4f) ?: Float.MAX_VALUE, oc.centerX - maxOf(oc.width * 0.18f, 16f))
                     val rightHardStop = maxOf(oppFace?.x2?.plus(4f) ?: 0f, oc.centerX + maxOf(oc.width * 0.18f, 16f))
@@ -1085,7 +1097,10 @@ class NudeNetDetector(
                 }
             }
             for (of in oppositeFaces) {
-                if (of.box.y2 + of.box.height * 5f >= box.y1 && of.box.y1 <= box.y2 && abs(of.box.centerX - subjectCenterX) > 25f) {
+                val oppBodyBottom = of.box.y2 + of.box.height * 5f
+                val vertOverlap = minOf(oppBodyBottom, box.y2) - maxOf(of.box.y1, box.y1)
+                val minSideBySideOverlap = minOf(box.height, of.box.height * 2.5f) * 0.25f
+                if (vertOverlap >= minSideBySideOverlap && of.box.y1 < box.y2 - 24f && abs(of.box.centerX - subjectCenterX) > 25f) {
                     oppBarriers.add(Triple(of.box.centerX, of.box.x1 - 4f, of.box.x2 + 4f))
                 }
             }

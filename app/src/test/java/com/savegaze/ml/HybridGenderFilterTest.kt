@@ -939,4 +939,25 @@ class HybridGenderFilterTest {
         assertTrue("MALE_ONLY with blurFaces=true must blur male face too", resWithFaces.faceBlurBoxes.any { it.centerX < 500f })
         assertFalse("MALE_ONLY with blurFaces=true must NOT blur female face", resWithFaces.faceBlurBoxes.any { it.centerX > 540f })
     }
+
+    @Test
+    fun oppositeGenderBelowSplitScreenVideoDoesNotClampUpperWomanHorizontally() {
+        // Reel 2 (Telly talkies): talking-head woman [80, 193, 1023, 1353] directly above a Bigg Boss banner man [663, 1400, 878, 1650]
+        val womanPerson = PersonGenderBox(PersonGender.FEMALE, 0.98f, BoundingBox(80f, 193f, 1023f, 1353f), 0.0f)
+        val womanFace = Detection(NudeLabel.FACE_FEMALE, 0.88f, BoundingBox(314f, 504f, 786f, 1010f))
+        val womanChest = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.55f, BoundingBox(380f, 1050f, 740f, 1330f))
+        val manBelow = PersonGenderBox(PersonGender.MALE, 0.72f, BoundingBox(663f, 1400f, 878f, 1650f), 0.01f)
+        val manFaceBelow = Detection(NudeLabel.FACE_MALE, 0.65f, BoundingBox(710f, 1410f, 830f, 1520f))
+
+        val res = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(womanFace, womanChest, manFaceBelow),
+            personDetections = listOf(womanPerson, manBelow),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Woman above split-screen banner must be blurred", res.hasNsfwContent)
+        val box = res.mergedBlurBoxes.first()
+        assertTrue("Woman's blur box must cover full chest width (not chopped by man below): $box", box.x1 <= 150f && box.x2 >= 950f)
+        assertTrue("Woman's blur box must not bleed down into man below: $box", box.y2 <= 1400f)
+    }
 }

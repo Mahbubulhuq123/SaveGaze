@@ -520,8 +520,8 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
-                        if (kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 18f &&
-                            kotlin.math.abs(yLuma - refY) <= 55f
+                        if (kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 22f &&
+                            kotlin.math.abs(yLuma - refY) <= 62f
                         ) {
                             matched++
                         }
@@ -536,8 +536,8 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     }
 
     val neck = zoneMatchFrac(fcx - fw * 0.25f, fy2 + fh * 0.10f, fcx + fw * 0.25f, fy2 + fh * 0.38f, torsoBottom)
-    val vneck = zoneMatchFrac(fcx - fw * 0.35f, fy2 + fh * 0.38f, fcx + fw * 0.35f, fy2 + fh * 1.15f, torsoBottom)
-    val deepv = zoneMatchFrac(fcx - fw * 0.32f, fy2 + fh * 0.56f, fcx + fw * 0.32f, fy2 + fh * 1.30f, torsoBottom)
+    val vneck = zoneMatchFrac(fcx - fw * 0.22f, fy2 + fh * 0.38f, fcx + fw * 0.22f, fy2 + fh * 1.05f, torsoBottom)
+    val deepv = zoneMatchFrac(fcx - fw * 0.20f, fy2 + fh * 0.58f, fcx + fw * 0.20f, fy2 + fh * 1.10f, torsoBottom)
     val shldr = if (fh >= 42f) {
         maxOf(
             zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom),
@@ -674,6 +674,7 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
 
     for (y in checkYStart until bHeight - 4 step 3) {
         var uiBgCount = 0
+        var lightUiCount = 0
         var actionBtnCount = 0
         var total = 0
         var minR = 255; var maxR = 0
@@ -701,6 +702,9 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
             if (isPureBlackBar || isDarkUi || isLightUi) {
                 uiBgCount++
             }
+            if (isLightUi) {
+                lightUiCount++
+            }
             if (isActionBtn) {
                 actionBtnCount++
             }
@@ -709,7 +713,17 @@ fun Bitmap.findMediaContainerBottom(minBottomY: Float, anchorBox: BoundingBox): 
         }
 
         val isUniformRow = (maxR - minR <= 8) && (maxG - minG <= 8) && (maxB - minB <= 8)
-        val matchesBoundary = total > 0 && ((isUniformRow && uiBgCount.toFloat() / total >= 0.80f) || actionBtnCount.toFloat() / total >= 0.80f)
+        var matchesBoundary = total > 0 && ((isUniformRow && uiBgCount.toFloat() / total >= 0.80f) || actionBtnCount.toFloat() / total >= 0.80f)
+        // A white headline/caption banner pasted inside a photo does not span to the screen edges in dark-mode feeds
+        if (matchesBoundary && lightUiCount > uiBgCount / 2 && bWidth > 20) {
+            val lp = this.getPixel(6, y)
+            val rp = this.getPixel(bWidth - 7, y)
+            val leftIsLight = ((lp shr 16) and 0xFF) >= 235 && ((lp shr 8) and 0xFF) >= 235 && (lp and 0xFF) >= 235
+            val rightIsLight = ((rp shr 16) and 0xFF) >= 235 && ((rp shr 8) and 0xFF) >= 235 && (rp and 0xFF) >= 235
+            if (!leftIsLight && !rightIsLight) {
+                matchesBoundary = false
+            }
+        }
         if (matchesBoundary) {
             if (consecutiveUiRows == 0) firstBandY = y
             consecutiveUiRows++
