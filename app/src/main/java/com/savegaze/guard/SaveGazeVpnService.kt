@@ -65,9 +65,49 @@ class SaveGazeVpnService : VpnService() {
         )
         const val ACTION_START = "com.savegaze.guard.START_VPN"
         const val ACTION_STOP = "com.savegaze.guard.STOP_VPN"
+        const val ACTION_PAUSE_FOR_FINANCE = "com.savegaze.guard.PAUSE_VPN_FINANCE"
+        const val ACTION_RESUME_FROM_FINANCE = "com.savegaze.guard.RESUME_VPN_FINANCE"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        private val _isPausedForFinance = MutableStateFlow(false)
+        val isPausedForFinanceFlow: StateFlow<Boolean> = _isPausedForFinance.asStateFlow()
+
+        @Volatile
+        private var activeInstance: SaveGazeVpnService? = null
+
+        fun isPausedForFinance(): Boolean = _isPausedForFinance.value
+
+        fun pauseForFinanceApp(context: Context) {
+            val inst = activeInstance
+            if (inst != null) {
+                inst.pauseTunForFinance()
+                return
+            }
+            if (!_isRunning.value) return
+            try {
+                val intent = Intent(context, SaveGazeVpnService::class.java).apply {
+                    action = ACTION_PAUSE_FOR_FINANCE
+                }
+                context.startService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "pauseForFinanceApp fallback failed", e)
+            }
+        }
+
+        fun resumeFromFinanceApp(context: Context) {
+            if (!_isPausedForFinance.value) return
+            val inst = activeInstance
+            if (inst != null) {
+                inst.resumeTunFromFinanceAsync()
+                return
+            }
+            _isPausedForFinance.value = false
+            if (prepare(context) == null) {
+                start(context)
+            }
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, SaveGazeVpnService::class.java).apply {
@@ -110,6 +150,11 @@ class SaveGazeVpnService : VpnService() {
     )
 
     private var vpnScope: CoroutineScope? = null
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tunLifecycleLock = Any()
+    @Volatile
+    private var financePauseRequested = false
+    @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
     private val tunOutLock = Any()
     private lateinit var preferencesManager: PreferencesManager
@@ -130,17 +175,31 @@ class SaveGazeVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         preferencesManager = PreferencesManager(applicationContext)
         connectivityManager = getSystemService(ConnectivityManager::class.java)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopVpn()
-            return START_NOT_STICKY
+        return when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn()
+                START_NOT_STICKY
+            }
+            ACTION_PAUSE_FOR_FINANCE -> {
+                pauseTunForFinance()
+                START_STICKY
+            }
+            ACTION_RESUME_FROM_FINANCE -> {
+                resumeTunFromFinanceAsync()
+                START_STICKY
+            }
+            else -> {
+                financePauseRequested = false
+                startVpn()
+                START_STICKY
+            }
         }
-        startVpn()
-        return START_STICKY
     }
 
     private fun refreshPhysicalNetwork() {
@@ -209,10 +268,11 @@ class SaveGazeVpnService : VpnService() {
     }
 
     private fun startVpn() {
+        if (financePauseRequested) return
         if (_isRunning.value && tunInterface != null) return
 
         createChannel()
-        val notification = buildNotification()
+        val notification = buildNotification(pausedForFinance = false)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -250,23 +310,43 @@ class SaveGazeVpnService : VpnService() {
         } catch (e: Exception) {
             Log.w(TAG, "addDisallowedApplication failed", e)
         }
-
-        tunInterface = try {
-            builder.establish()
-        } catch (e: Exception) {
-            Log.e(TAG, "builder.establish() threw", e)
-            null
-        }
-        if (tunInterface == null) {
-            // Brief retry for Samsung VPN teardown race when switching from another VPN
+        for (finPkg in ContentGuardLists.TRUSTED_FINANCE_PACKAGES) {
             try {
-                Thread.sleep(250)
-                tunInterface = builder.establish()
-            } catch (e: Exception) {
-                Log.e(TAG, "builder.establish() retry threw", e)
+                builder.addDisallowedApplication(finPkg)
+            } catch (_: Exception) {
+                // App not installed on this device
             }
         }
-        if (tunInterface == null) {
+
+        if (financePauseRequested) return
+
+        val established = synchronized(tunLifecycleLock) {
+            if (financePauseRequested) return
+            var pfd = try {
+                builder.establish()
+            } catch (e: Exception) {
+                Log.e(TAG, "builder.establish() threw", e)
+                null
+            }
+            if (pfd == null && !financePauseRequested) {
+                // Brief retry for Samsung VPN teardown race when switching from another VPN
+                try {
+                    Thread.sleep(250)
+                    if (!financePauseRequested) {
+                        pfd = builder.establish()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "builder.establish() retry threw", e)
+                }
+            }
+            if (financePauseRequested) {
+                try { pfd?.close() } catch (_: Exception) {}
+                return
+            }
+            tunInterface = pfd
+            pfd
+        }
+        if (established == null) {
             Log.e(TAG, "VpnService permission missing or blocked; cannot establish TUN")
             Handler(Looper.getMainLooper()).post {
                 Toast.makeText(
@@ -280,7 +360,13 @@ class SaveGazeVpnService : VpnService() {
             return
         }
 
+        _isPausedForFinance.value = false
         _isRunning.value = true
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(pausedForFinance = false))
+        } catch (_: Exception) {
+        }
         registerPhysicalNetworkCallback()
         vpnScope?.cancel()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -470,17 +556,60 @@ class SaveGazeVpnService : VpnService() {
         return null
     }
 
-    private fun stopVpn() {
-        _isRunning.value = false
-        unregisterPhysicalNetworkCallback()
-        vpnScope?.cancel()
-        vpnScope = null
-        dnsCache.clear()
+    private fun pauseTunForFinance() {
+        synchronized(tunLifecycleLock) {
+            if (!_isRunning.value && tunInterface == null) return
+            financePauseRequested = true
+            _isPausedForFinance.value = true
+            _isRunning.value = false
+            unregisterPhysicalNetworkCallback()
+            vpnScope?.cancel()
+            vpnScope = null
+            dnsCache.clear()
+            val pfd = tunInterface
+            tunInterface = null
+            try {
+                pfd?.close()
+            } catch (_: Exception) {
+            }
+        }
         try {
-            tunInterface?.close()
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(pausedForFinance = true))
         } catch (_: Exception) {
         }
-        tunInterface = null
+        Log.i(TAG, "Temporarily closed VPN TUN for trusted banking/payment app")
+    }
+
+    private fun resumeTunFromFinanceAsync() {
+        financePauseRequested = false
+        lifecycleScope.launch {
+            if (!_isPausedForFinance.value || financePauseRequested) return@launch
+            if (prepare(applicationContext) != null) {
+                stopVpn()
+                return@launch
+            }
+            Log.i(TAG, "Resuming VPN TUN after leaving banking/payment app")
+            startVpn()
+        }
+    }
+
+    private fun stopVpn() {
+        synchronized(tunLifecycleLock) {
+            financePauseRequested = false
+            _isPausedForFinance.value = false
+            _isRunning.value = false
+            unregisterPhysicalNetworkCallback()
+            vpnScope?.cancel()
+            vpnScope = null
+            dnsCache.clear()
+            val pfd = tunInterface
+            tunInterface = null
+            try {
+                pfd?.close()
+            } catch (_: Exception) {
+            }
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -491,7 +620,9 @@ class SaveGazeVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         stopVpn()
+        lifecycleScope.cancel()
         super.onDestroy()
     }
 
@@ -508,7 +639,7 @@ class SaveGazeVpnService : VpnService() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(pausedForFinance: Boolean = false): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -517,8 +648,16 @@ class SaveGazeVpnService : VpnService() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SaveGaze Website Blocker Active")
-            .setContentText("Filtering adult & blocked domains system-wide")
+            .setContentTitle(
+                if (pausedForFinance) "SaveGaze VPN Paused" else "SaveGaze Website Blocker Active"
+            )
+            .setContentText(
+                if (pausedForFinance) {
+                    "Paused for payment/banking app — resumes automatically"
+                } else {
+                    "Filtering adult & blocked domains system-wide"
+                }
+            )
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

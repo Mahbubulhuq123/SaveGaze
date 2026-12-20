@@ -185,4 +185,39 @@ object ContentGuardLists {
         "com.chorki",
         "com.banglalink.toffee"
     )
+
+    val TRUSTED_FINANCE_PACKAGES: Set<String> = setOf(
+        // Bangladesh MFS & Mobile Banking
+        "com.bKash.customerapp",
+        "com.konasl.nagad",
+        "com.dbbl.mbs.apps.main",
+        "com.dbbl.nexus.pay",
+        "com.ucb.upay",
+        "com.thecitybank.citytouch",
+        "com.ibbl.cellfin",
+        "com.islamibank.cellfin",
+        "com.bracbank.astha",
+        "com.ebl.skybanking",
+        "com.mtb.mtbsmartbanking",
+        "com.primebank.myprime",
+        "com.abbl.abdirect",
+        "com.trustbank.tap",
+        "com.tap.customer",
+        "com.onebank.okwallet",
+        "com.islamicbank.mcash",
+        "com.bankasia.smartapp",
+        "com.pubalibank.pi",
+        "com.sonalibank.ewallet",
+        "com.ucb.unet",
+        "com.sc.mobile.bd",
+        "com.sc.scmobile",
+        // Major global wallets / payment apps
+        "com.google.android.apps.walletnfcrel",
+        "com.google.android.apps.nbu.paisa.user",
+        "com.paypal.android.p2pmobile",
+        "com.samsung.android.spay",
+        "com.phonepe.app",
+        "net.one97.paytm",
+        "in.org.npci.upiapp"
+    )
 }

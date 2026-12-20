@@ -48,6 +48,7 @@ import com.savegaze.guard.ChallengeActivity
 import com.savegaze.guard.ContentGuardLists
 import com.savegaze.guard.ContentGuardRules
 import com.savegaze.guard.DeviceAdminHelper
+import com.savegaze.guard.SaveGazeVpnService
 import com.savegaze.guard.SevereCheckState
 import com.savegaze.guard.SevereNudityRepository
 import com.savegaze.guard.SevereNudityRules
@@ -595,6 +596,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastCastExitMs = 0L
     @Volatile private var lastCastGrantedMs = 0L
     private var stopCastDebounceJob: Job? = null
+    private var financeVpnResumeJob: Job? = null
     @Volatile private var intimateActionMode = IntimateActionMode.SMART_CONTEXT
     @Volatile private var drmAppPolicy = DrmAppPolicy.WARN_ONLY
     @Volatile private var lastTreeHints: Set<String> = emptySet()
@@ -868,6 +870,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: ""
+        if (pkg.isNotBlank()) {
+            syncFinanceVpnState(pkg)
+        }
 
         // Keep Auto-Lockout enforced across everything except our ChallengeActivity
         if (cgLockoutUntilMs > System.currentTimeMillis() && pkg != packageName) {
@@ -1503,12 +1508,47 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         null
     }
 
+    private fun syncFinanceVpnState(pkg: String) {
+        if (ContentGuardRules.isTrustedFinanceApp(pkg)) {
+            financeVpnResumeJob?.cancel()
+            financeVpnResumeJob = null
+            if (SaveGazeVpnService.isRunningFlow.value) {
+                SaveGazeVpnService.pauseForFinanceApp(applicationContext)
+            }
+            if (activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty()) {
+                scanGeneration.incrementAndGet()
+                trackedBoxes.clear()
+                activeBlurBoxes = emptyList()
+                lastScreenSignature = null
+                overlayManager?.clearBlurRegionsNow()
+            }
+            return
+        }
+        if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(pkg)) {
+            if (pkg == packageName || pkg in ContentGuardLists.BROWSER_PACKAGES) {
+                financeVpnResumeJob?.cancel()
+                financeVpnResumeJob = null
+                SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
+            } else {
+                financeVpnResumeJob?.cancel()
+                financeVpnResumeJob = serviceScope.launch {
+                    delay(900L)
+                    val curr = activeWindowPackage() ?: lastForegroundPackage
+                    if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(curr)) {
+                        SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
+                    }
+                }
+            }
+        }
+    }
+
     private fun isIdleOrSystemPackage(pkg: String?): Boolean {
         if (pkg.isNullOrBlank()) return false
         return pkg == packageName ||
             pkg == "com.android.systemui" ||
             pkg in ContentGuardLists.SETTINGS_PACKAGES ||
             pkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
+            ContentGuardRules.isTrustedFinanceApp(pkg) ||
             pkg.contains("launcher", ignoreCase = true) ||
             pkg.contains("inputmethod", ignoreCase = true) ||
             pkg.contains("keyboard", ignoreCase = true) ||
@@ -1595,6 +1635,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             while (isActive) {
                 try {
                     if (!isScreenAwakeAndUnlocked()) {
+                        if (SaveGazeVpnService.isPausedForFinance()) {
+                            financeVpnResumeJob?.cancel()
+                            financeVpnResumeJob = null
+                            SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
+                        }
                         if (activeBlurBoxes.isNotEmpty()) {
                             trackedBoxes.clear()
                             activeBlurBoxes = emptyList()
@@ -1606,6 +1651,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
                     val enabled = isProtectionEnabled
                     val activeRootPkg = activeWindowPackage()
+                    if (!activeRootPkg.isNullOrBlank()) {
+                        syncFinanceVpnState(activeRootPkg)
+                    }
                     if (activeRootPkg == packageName) {
                         if (!projectionPromptOpen) {
                             lastForegroundPackage = packageName
@@ -2177,7 +2225,25 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             GenderFilter.BOTH -> true
                             GenderFilter.NONE -> false
                         }
+                        val hasOppositeFaceInside = when (genderFilter) {
+                            GenderFilter.FEMALE_ONLY -> baseDetections.any { d ->
+                                d.label == com.savegaze.ml.NudeLabel.FACE_MALE && (
+                                    d.box.iou(pb.box) > 0.05f ||
+                                        (d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                            d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
+                                    )
+                            }
+                            GenderFilter.MALE_ONLY -> baseDetections.any { d ->
+                                d.label == com.savegaze.ml.NudeLabel.FACE_FEMALE && (
+                                    d.box.iou(pb.box) > 0.05f ||
+                                        (d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                            d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
+                                    )
+                            }
+                            else -> false
+                        }
                         matchesGender &&
+                            !hasOppositeFaceInside &&
                             pb.confidence >= 0.25f &&
                             pb.confidence > pb.oppositeConfidence * 2.0f &&
                             pb.box.width in 70f..(bWidth * 0.38f) &&
@@ -2951,6 +3017,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         isRunning = false
         scanJob?.cancel()
         scanJob = null
+        financeVpnResumeJob?.cancel()
+        financeVpnResumeJob = null
+        if (SaveGazeVpnService.isPausedForFinance()) {
+            SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
+        }
         scanGeneration.incrementAndGet()
         trackedBoxes.clear()
         activeBlurBoxes = emptyList()

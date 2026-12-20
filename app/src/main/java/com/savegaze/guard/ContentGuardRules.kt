@@ -288,4 +288,29 @@ object ContentGuardRules {
         return effective == "com.android.systemui" ||
             effective.contains("permissioncontroller", ignoreCase = true)
     }
+
+    fun isTrustedFinanceApp(pkg: String?): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty()) return false
+        return ContentGuardLists.TRUSTED_FINANCE_PACKAGES.any { it.equals(p, ignoreCase = true) }
+    }
+
+    /**
+     * Keeps the temporary VPN pause active while transient payment overlays (IME keyboard,
+     * biometric prompt, permission dialog, SMS OTP autofill) appear over a banking app.
+     */
+    fun shouldKeepFinanceVpnPause(pkg: String?): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty()) return true
+        if (isTrustedFinanceApp(p)) return true
+        val lower = p.lowercase()
+        return lower == "com.android.systemui" ||
+            lower.contains("inputmethod") ||
+            lower.contains("keyboard") ||
+            lower.contains("gboard") ||
+            lower.contains("honeyboard") ||
+            lower.contains("biometrics") ||
+            lower.contains("permissioncontroller") ||
+            lower == "com.google.android.gms"
+    }
 }

@@ -111,11 +111,11 @@ class NudeNetDetector(
                     }
                     if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && (
                         hasAnyClearMalePerson ||
-                            (!hasStrongFemaleSwimwear && (
+                            (!hasStrongFemaleSwimwear && !hasBareFemaleBreast && (
                                 isCloseTie ||
-                                    bestPerson.confidence < 0.72f ||
+                                    bestPerson.confidence < 0.78f ||
                                     bestPerson.fromCroppedTile ||
-                                    (maxMaleFaceConf >= 0.28f && bestPerson.confidence < 0.85f)
+                                    (maxMaleFaceConf >= 0.25f && bestPerson.confidence < 0.90f)
                                 ))
                         )
                     ) {
@@ -294,14 +294,15 @@ class NudeNetDetector(
                 }
             }
 
-            // 2. Attach NudeNet faces to nearest matching person box (preferring strict X containment), or create orphan face clusters
+            // 2. Attach NudeNet faces to nearest matching person box (preferring strict X containment, never merging two distinct opposite-gender faces)
             for (face in allFaces) {
                 val candidates = clusters.filter { c ->
-                    c.personBoxes.any { pb ->
-                        val insideX = face.box.centerX in (pb.box.x1 - pb.box.width * 0.15f)..(pb.box.x2 + pb.box.width * 0.15f)
-                        val insideTop = face.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..(pb.box.y2)
-                        face.box.iou(pb.box) > 0.05f || (insideX && insideTop)
-                    }
+                    c.faces.none { f -> f.label != face.label && f.box.iou(face.box) < 0.20f } &&
+                        c.personBoxes.any { pb ->
+                            val insideX = face.box.centerX in (pb.box.x1 - pb.box.width * 0.15f)..(pb.box.x2 + pb.box.width * 0.15f)
+                            val insideTop = face.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..(pb.box.y2)
+                            face.box.iou(pb.box) > 0.05f || (insideX && insideTop)
+                        }
                 }
                 val strictX = candidates.filter { c ->
                     c.personBoxes.any { pb -> face.box.centerX in pb.box.x1..pb.box.x2 }
@@ -621,6 +622,23 @@ class NudeNetDetector(
                                     !closerFemale && horizAligned && vertGap in (-mf.box.height * 0.60f)..(mf.box.height * 1.40f)
                                 }
                                 if (directlyUnderMaleFace) return@filter false
+
+                                // Require real swimwear/nudity evidence on headless clusters (prevents dressed props/mascots/mannequins from blurring)
+                                val hasHeadlessNudityEvidence = c.intimateDetections.any {
+                                    (it.label == NudeLabel.FEMALE_BREAST_EXPOSED && it.confidence >= 0.34f) ||
+                                        (it.label == NudeLabel.BUTTOCKS_EXPOSED && it.confidence >= 0.42f) ||
+                                        (it.label == NudeLabel.FEMALE_BREAST_COVERED && it.confidence >= 0.60f) ||
+                                        (it.label == NudeLabel.FEMALE_GENITALIA_COVERED && it.confidence >= 0.55f) ||
+                                        (it.label == NudeLabel.BUTTOCKS_COVERED && it.confidence >= 0.55f) ||
+                                        (it.label == NudeLabel.BELLY_EXPOSED && it.confidence >= 0.50f)
+                                } || c.intimateDetections.count {
+                                    it.label == NudeLabel.FEMALE_BREAST_COVERED ||
+                                        it.label == NudeLabel.FEMALE_GENITALIA_COVERED ||
+                                        it.label == NudeLabel.BELLY_EXPOSED ||
+                                        it.label == NudeLabel.BUTTOCKS_COVERED ||
+                                        it.label == NudeLabel.BUTTOCKS_EXPOSED
+                                } >= 2
+                                if (!hasHeadlessNudityEvidence) return@filter false
                             }
                             return@filter c.intimateDetections.any {
                                 it.label != NudeLabel.MALE_BREAST_EXPOSED &&
@@ -1012,7 +1030,19 @@ class NudeNetDetector(
             val sorted = faces.sortedByDescending { it.confidence }
             val kept = mutableListOf<Detection>()
             for (cand in sorted) {
-                val overlapIdx = kept.indexOfFirst { it.box.iou(cand.box) > 0.40f }
+                val overlapIdx = kept.indexOfFirst { ex ->
+                    val a = ex.box
+                    val b = cand.box
+                    if (a.iou(b) > 0.40f) {
+                        true
+                    } else {
+                        val ix = (minOf(a.x2, b.x2) - maxOf(a.x1, b.x1)).coerceAtLeast(0f)
+                        val iy = (minOf(a.y2, b.y2) - maxOf(a.y1, b.y1)).coerceAtLeast(0f)
+                        val minArea = minOf(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+                        val minDim = minOf(maxOf(a.width, a.height), maxOf(b.width, b.height)).coerceAtLeast(1f)
+                        (ix * iy) / minArea > 0.65f && hypot(a.centerX - b.centerX, a.centerY - b.centerY) < minDim * 0.45f
+                    }
+                }
                 if (overlapIdx < 0) {
                     kept.add(cand)
                 } else {
@@ -1176,7 +1206,18 @@ class NudeNetDetector(
                     val hits = runInference(crop, left.toFloat(), top.toFloat())
                     crop.recycle()
                     for (det in hits) {
-                        if (det.label.isFace || det.label.isExposed || det.confidence >= minCoveredConfidence) {
+                        if (det.label.isFace) {
+                            val contradictsExistingFace = existingDetections.any { ex ->
+                                ex.label.isFace && ex.label != det.label && (
+                                    ex.box.iou(det.box) > 0.20f ||
+                                        (det.box.centerX in ex.box.x1..ex.box.x2 && det.box.centerY in ex.box.y1..ex.box.y2) ||
+                                        (ex.box.centerX in det.box.x1..det.box.x2 && ex.box.centerY in det.box.y1..det.box.y2)
+                                    )
+                            }
+                            if (!contradictsExistingFace) {
+                                extraDetections.add(det)
+                            }
+                        } else if (det.label.isExposed || det.confidence >= minCoveredConfidence) {
                             extraDetections.add(det)
                         }
                     }

@@ -291,26 +291,28 @@ private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
 
-    // 1. Standard warm human skin cluster (light, olive, tan, South Asian, deep skin)
+    // 1. Standard warm human skin cluster (rejects burgundy/magenta fabrics where B far exceeds G)
     val isWarmSkin = (r > 32 && g > 20 && b > 14) &&
         chroma >= 14 &&
-        (r > g && r > b && (r - g) >= 6) &&
-        (cb in 74..132) &&
-        (cr in 131..178)
+        (r > g && r > b && (r - g) >= 6 && b <= g + 12) &&
+        (cb in 74..130) &&
+        (cr in 132..176)
 
     // 2. Deep melanin / low-light skin cluster (indoor mirror / dim ambient lighting)
     val isDeepSkin = (r in 24..75 && g in 14..55 && b in 10..45) &&
         chroma >= 8 &&
-        (r > g && r > b && (r - g) >= 4 && (r - b) >= 8) &&
-        (cb in 78..134) &&
+        (r > g && r > b && (r - g) >= 4 && (r - b) >= 8 && b <= g + 6) &&
+        (cb in 78..132) &&
         (cr in 131..176)
 
-    // 3. Cool / neon / ambient lit human skin (strict chroma + non-green/non-gray guard)
-    val isCoolSkin = (r > 32 && g > 20 && b > 20) &&
+    // 3. Cool / neon / ambient lit human skin (rejects navy, indigo, blue, and lavender fabrics)
+    val isCoolSkin = (r > 40 && g > 28 && b > 24) &&
         chroma >= 14 &&
-        (cb in 82..156) &&
-        (cr in 122..170) &&
-        (r >= g * 0.88f) &&
+        (cb in 84..138) &&
+        (cr in 128..168) &&
+        (r >= g * 0.90f) &&
+        (b <= r + 14) &&
+        (b <= g + 18) &&
         !(g > r + 8 && g > b + 8)
 
     return isWarmSkin || isDeepSkin || isCoolSkin

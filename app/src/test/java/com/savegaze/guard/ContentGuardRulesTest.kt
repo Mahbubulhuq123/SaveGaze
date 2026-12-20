@@ -300,4 +300,48 @@ class ContentGuardRulesTest {
             ContentGuardRules.resolveEffectiveWindowPackage("com.android.settings", null)
         )
     }
+
+    @Test
+    fun trustedFinanceAppsPauseVpnWhileBrowsersAndSocialAppsNeverDo() {
+        val financeApps = listOf(
+            "com.bKash.customerapp",
+            "com.konasl.nagad",
+            "com.dbbl.mbs.apps.main",
+            "com.dbbl.nexus.pay",
+            "com.thecitybank.citytouch",
+            "com.ucb.upay"
+        )
+        for (pkg in financeApps) {
+            assertTrue("Expected $pkg to be recognized as trusted finance app", ContentGuardRules.isTrustedFinanceApp(pkg))
+            assertTrue("Expected $pkg to keep finance VPN pause active", ContentGuardRules.shouldKeepFinanceVpnPause(pkg))
+        }
+
+        // Transient payment overlays keep the pause active without themselves triggering pause
+        val transientOverlays = listOf(
+            "com.android.systemui",
+            "com.samsung.android.honeyboard",
+            "com.google.android.inputmethod.latin",
+            "com.samsung.android.biometrics.app.setting",
+            "com.google.android.permissioncontroller",
+            "com.google.android.gms"
+        )
+        for (pkg in transientOverlays) {
+            assertFalse("Transient overlay $pkg must not trigger finance pause on its own", ContentGuardRules.isTrustedFinanceApp(pkg))
+            assertTrue("Transient overlay $pkg must keep an active finance pause alive", ContentGuardRules.shouldKeepFinanceVpnPause(pkg))
+        }
+
+        // Browsers, social apps, and launchers must never be treated as finance apps
+        val nonFinanceApps = listOf(
+            "com.android.chrome",
+            "com.brave.browser",
+            "com.facebook.katana",
+            "com.instagram.android",
+            "com.sec.android.app.launcher",
+            "com.savegaze"
+        )
+        for (pkg in nonFinanceApps) {
+            assertFalse("$pkg must NOT be trusted finance app", ContentGuardRules.isTrustedFinanceApp(pkg))
+            assertFalse("$pkg must NOT keep finance VPN pause alive", ContentGuardRules.shouldKeepFinanceVpnPause(pkg))
+        }
+    }
 }

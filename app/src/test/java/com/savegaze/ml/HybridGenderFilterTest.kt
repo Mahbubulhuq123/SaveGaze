@@ -712,4 +712,52 @@ class HybridGenderFilterTest {
         assertTrue("Blur box must start below her face (got y1=${box.y1})", box.y1 >= 1410f)
         assertTrue("Blur box must stay above footer area (got y2=${box.y2})", box.y2 <= 1760f)
     }
+
+    @Test
+    fun longHairedManInFrontOfWomanAndHeadlessMonkeyPropDoNotFalseBlurInFemaleOnly() {
+        // Case A (IMG1 poster man): Porda F 0.472 + inner FACE_MALE 0.376 + wider hair FACE_FEMALE 0.248 + covered chest cue
+        val posterManPerson = PersonGenderBox(PersonGender.FEMALE, 0.472f, BoundingBox(642f, 744f, 768f, 846f), 0.027f)
+        val posterManDets = listOf(
+            Detection(NudeLabel.FACE_MALE, 0.376f, BoundingBox(662f, 782f, 740f, 848f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.248f, BoundingBox(635f, 755f, 768f, 862f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.450f, BoundingBox(655f, 890f, 760f, 1010f))
+        )
+        val posterRes = NudeNetDetector.filterDetectionsPure(
+            detections = posterManDets,
+            personDetections = listOf(posterManPerson),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Long-haired poster man with FACE_MALE must NOT blur in FEMALE_ONLY", posterRes.hasNsfwContent)
+        assertTrue("Poster man face must stay FACE_MALE", posterRes.faces.any { it.label == NudeLabel.FACE_MALE })
+
+        // Case B (IMG3 Qazi standing directly in front of woman inside one Porda F box)
+        val sharedBox = PersonGenderBox(PersonGender.FEMALE, 0.651f, BoundingBox(222f, 770f, 383f, 921f), 0.005f)
+        val overlapDets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.290f, BoundingBox(279f, 796f, 327f, 842f)),
+            Detection(NudeLabel.FACE_MALE, 0.184f, BoundingBox(239f, 862f, 299f, 920f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.420f, BoundingBox(200f, 960f, 350f, 1120f))
+        )
+        val overlapRes = NudeNetDetector.filterDetectionsPure(
+            detections = overlapDets,
+            personDetections = listOf(sharedBox),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Clothed man standing in front of woman must NOT blur in FEMALE_ONLY", overlapRes.hasNsfwContent)
+        assertTrue(
+            "Man's FACE_MALE must not be overwritten to FACE_FEMALE by woman behind him",
+            overlapRes.faces.any { it.label == NudeLabel.FACE_MALE && it.box.y1 >= 850f }
+        )
+
+        // Case C (IMG2 headless monkey prop): headless Porda F 0.62 + single weak covered hallucination must NOT blur
+        val monkeyProp = PersonGenderBox(PersonGender.FEMALE, 0.620f, BoundingBox(80f, 560f, 780f, 1700f), 0.010f)
+        val monkeyRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.450f, BoundingBox(250f, 980f, 520f, 1220f))),
+            personDetections = listOf(monkeyProp),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Headless dressed prop with single weak covered cue must NOT blur", monkeyRes.hasNsfwContent)
+    }
 }
