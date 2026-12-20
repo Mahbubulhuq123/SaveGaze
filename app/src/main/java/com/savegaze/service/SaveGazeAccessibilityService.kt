@@ -1529,8 +1529,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 financeVpnResumeJob?.cancel()
                 financeVpnResumeJob = null
                 SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
-            } else {
-                financeVpnResumeJob?.cancel()
+            } else if (financeVpnResumeJob?.isActive != true) {
                 financeVpnResumeJob = serviceScope.launch {
                     delay(900L)
                     val curr = activeWindowPackage() ?: lastForegroundPackage
