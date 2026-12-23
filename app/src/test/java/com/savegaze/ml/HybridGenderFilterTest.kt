@@ -1073,4 +1073,65 @@ class HybridGenderFilterTest {
         assertTrue(pair.any { it.box == leftFace.box })
         assertTrue(pair.any { it.box == fullFace.box })
     }
+
+    @Test
+    fun decisiveMaleBoxBeatsAmbiguousGlobalFemaleAndCoveredBlazerStaysClear() {
+        // Exact Saved Post #4 (News18 Qazi Touqeer) regression:
+        // GLOBAL F 0.598 (opp=0.305) vs BOT56 M 0.622 (opp=0.037)
+        val ambigGlobalF = PersonGenderBox(PersonGender.FEMALE, 0.598f, BoundingBox(270f, 1280f, 728f, 1866f), 0.305f)
+        val decisiveTileM = PersonGenderBox(PersonGender.MALE, 0.622f, BoundingBox(263f, 1296f, 719f, 1876f), 0.037f)
+        val nmsRes = GenderPersonDetector.applyNms(listOf(ambigGlobalF, decisiveTileM))
+        assertEquals(1, nmsRes.size)
+        assertEquals(PersonGender.MALE, nmsRes.first().gender)
+
+        // Even if ambiguous GLOBAL F had slightly higher raw confidence (0.630 vs 0.622), decisive M still wins
+        val higherAmbigGlobalF = ambigGlobalF.copy(confidence = 0.630f)
+        val nmsRes2 = GenderPersonDetector.applyNms(listOf(higherAmbigGlobalF, decisiveTileM))
+        assertEquals(1, nmsRes2.size)
+        assertEquals(PersonGender.MALE, nmsRes2.first().gender)
+
+        // Clear non-cropped Porda M with dual covered blazer folds + FACE_FEMALE must remain MALE (zero blur)
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.751f, BoundingBox(362f, 1374f, 529f, 1537f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.464f, BoundingBox(407f, 1657f, 593f, 1883f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.580f, BoundingBox(573f, 1678f, 767f, 1878f))
+            ),
+            personDetections = listOf(decisiveTileM),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Qazi in pink blazer must NOT be blurred in FEMALE_ONLY", filtered.hasNsfwContent)
+    }
+
+    @Test
+    fun facialHairFlipUpTo086AndGhostWatermarkDetectionWork() {
+        // Saved Post #5 Right Qazi (white tux): FACE_FEMALE 0.785, st=0.146, bd=0.316
+        assertTrue(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.785f, 0.146f, 0.316f))
+        // Real woman with chin shadow / hair (low mustache) must NOT flip
+        assertFalse(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.80f, 0.05f, 0.35f))
+
+        // Saved Post #2 faded Yung DSA watermark over bright sky: P05=149.4, P90=208.7 (span=59.3)
+        assertTrue(ExposureAndFacialHairRules.isWashedOutWatermarkFace(149.4f, 208.7f))
+        // Real portrait (Mahhi): P05=46.9, P90=188.1 (span=141.2)
+        assertFalse(ExposureAndFacialHairRules.isWashedOutWatermarkFace(46.9f, 188.1f))
+    }
+
+    @Test
+    fun shiftedPersonBoxStillCoversAngledFemaleChestLeftOfPersonBox() {
+        // User screenshot 3 (Hayley Atwell) regression: pBox shifted right onto her arm while face sat left
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.773f, BoundingBox(524f, 838f, 581f, 892f))
+        val shiftedPBox = PersonGenderBox(PersonGender.FEMALE, 0.85f, BoundingBox(537f, 830f, 719f, 1300f), 0.02f)
+        val breast = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.55f, BoundingBox(545f, 940f, 650f, 1080f))
+
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, breast),
+            personDetections = listOf(shiftedPBox),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Angled woman must be blurred", filtered.hasNsfwContent)
+        val box = filtered.mergedBlurBoxes.first()
+        assertTrue("Blur box left edge must reach <= 485 to cover angled chest: $box", box.x1 <= 485f)
+    }
 }

@@ -133,7 +133,10 @@ class GenderPersonDetector(
         fun applyNms(detections: List<PersonGenderBox>, iouThreshold: Float = 0.45f): List<PersonGenderBox> {
             if (detections.isEmpty()) return emptyList()
             // Prefer full-frame boxes over edge-truncated portrait half-tiles so a chest-cropped tile never discards full-body context.
-            val sorted = detections.sortedByDescending { if (it.fromCroppedTile) it.confidence * 0.75f else it.confidence }
+            val sorted = detections.sortedByDescending {
+                val decisive = (it.confidence - it.oppositeConfidence * 0.85f).coerceAtLeast(0.01f)
+                if (it.fromCroppedTile) decisive * 0.75f else decisive
+            }
             val kept = mutableListOf<PersonGenderBox>()
             for (cand in sorted) {
                 val suppressed = kept.any { existing ->

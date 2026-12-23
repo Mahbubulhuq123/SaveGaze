@@ -349,8 +349,12 @@ object ExposureAndFacialHairRules {
     ): Boolean {
         return (faceConfidence < 0.65f && mustacheHairRatio >= 0.14f && beardHairRatio >= 0.08f) ||
             (faceConfidence < 0.75f && mustacheHairRatio >= 0.24f && beardHairRatio >= 0.04f) ||
-            (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f)
+            (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f) ||
+            (faceConfidence < 0.86f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.12f)
     }
+
+    fun isWashedOutWatermarkFace(p05Luma: Float, p90Luma: Float): Boolean =
+        p05Luma > 110f && (p90Luma - p05Luma) < 85f
 
     fun isFemaleExposedNeckToAnkle(
         neckRatio: Float,
@@ -370,7 +374,7 @@ object ExposureAndFacialHairRules {
  * relative to its own upper cheeks (separates long-haired mustached/bearded men from women).
  */
 fun Bitmap.hasLikelyMaleFacialHair(faceBox: BoundingBox, faceConfidence: Float): Boolean {
-    if (faceConfidence >= 0.75f || faceBox.width < 36f || faceBox.height < 36f) return false
+    if (faceConfidence >= 0.86f || faceBox.width < 36f || faceBox.height < 36f) return false
     val bW = this.width
     val bH = this.height
     val x1 = faceBox.x1
@@ -443,6 +447,14 @@ fun Bitmap.hasLikelyMaleFacialHair(faceBox: BoundingBox, faceConfidence: Float):
     return ExposureAndFacialHairRules.hasLikelyMaleFacialHair(faceConfidence, stHair, bdHair)
 }
 
+private fun isStageLitFaceSkinPixel(r: Int, g: Int, b: Int): Boolean {
+    val chroma = maxOf(r, g, b) - minOf(r, g, b)
+    if (chroma < 12 || r <= 70 || g <= 45 || b <= 50) return false
+    val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
+    val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
+    return (r >= g + 10) && (r >= b - 8) && (cb in 70..158) && (cr in 130..185)
+}
+
 /**
  * Self-calibrated neck-to-ankle exposure detector for confirmed female clusters.
  * Samples the woman's own face skin tone (warm/deep YCbCr) and checks for contiguous V-neck/scoop-neck
@@ -460,6 +472,36 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val fcx = faceBox.centerX
     val fy2 = faceBox.y2
 
+    // Reject translucent/faded ghost watermark faces overlaid on bright skies or walls
+    val wl = faceBox.x1.toInt().coerceIn(0, bW - 1)
+    val wr = faceBox.x2.toInt().coerceIn(wl + 1, bW)
+    val wt = faceBox.y1.toInt().coerceIn(0, bH - 1)
+    val wb = faceBox.y2.toInt().coerceIn(wt + 1, bH)
+    if (wr - wl >= 6 && wb - wt >= 6) {
+        val wStepX = maxOf(1, (wr - wl) / 14)
+        val wStepY = maxOf(1, (wb - wt) / 14)
+        val faceLumas = ArrayList<Float>(196)
+        var wy = wt
+        while (wy < wb) {
+            var wx = wl
+            while (wx < wr) {
+                val p = this.getPixel(wx, wy)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                faceLumas.add(0.299f * r + 0.587f * g + 0.114f * b)
+                wx += wStepX
+            }
+            wy += wStepY
+        }
+        if (faceLumas.size >= 16) {
+            faceLumas.sort()
+            val p05 = faceLumas[((faceLumas.size - 1) * 0.05f).toInt()]
+            val p90 = faceLumas[((faceLumas.size - 1) * 0.90f).toInt()]
+            if (ExposureAndFacialHairRules.isWashedOutWatermarkFace(p05, p90)) return false
+        }
+    }
+
     val fl = (faceBox.x1 + fw * 0.22f).toInt().coerceIn(0, bW - 1)
     val fr = (faceBox.x2 - fw * 0.22f).toInt().coerceIn(fl + 1, bW)
     val ft = (faceBox.y1 + fh * 0.22f).toInt().coerceIn(0, bH - 1)
@@ -471,6 +513,7 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val refYs = ArrayList<Float>(196)
     val refCbs = ArrayList<Float>(196)
     val refCrs = ArrayList<Float>(196)
+    var totalFaceSamples = 0
     var fy = ft
     while (fy < fb) {
         var fx = fl
@@ -479,6 +522,7 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
+            totalFaceSamples++
             if (isWarmOrDeepSkinPixel(r, g, b)) {
                 refYs.add(0.299f * r + 0.587f * g + 0.114f * b)
                 refCbs.add(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f)
@@ -487,6 +531,30 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
             fx += fStepX
         }
         fy += fStepY
+    }
+    var useStageLit = false
+    if (refYs.size < 8 || refYs.size < totalFaceSamples * 0.25f) {
+        refYs.clear()
+        refCbs.clear()
+        refCrs.clear()
+        useStageLit = true
+        var sfy = ft
+        while (sfy < fb) {
+            var sfx = fl
+            while (sfx < fr) {
+                val p = this.getPixel(sfx, sfy)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                if (isStageLitFaceSkinPixel(r, g, b)) {
+                    refYs.add(0.299f * r + 0.587f * g + 0.114f * b)
+                    refCbs.add(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f)
+                    refCrs.add(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f)
+                }
+                sfx += fStepX
+            }
+            sfy += fStepY
+        }
     }
     if (refYs.size < 8) return false
     refYs.sort(); refCbs.sort(); refCrs.sort()
@@ -502,12 +570,20 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
         minOf(bH.toFloat(), fy2 + fh * 1.5f)
     }
 
-    fun zoneMatchFrac(zx1: Float, zy1: Float, zx2: Float, zy2: Float, maxY: Float): Float {
+    fun zoneMatchFrac(
+        zx1: Float,
+        zy1: Float,
+        zx2: Float,
+        zy2: Float,
+        maxY: Float,
+        minW: Int = 6,
+        minH: Int = 6
+    ): Float {
         val zl = maxOf(zx1, clampLeft).toInt().coerceIn(0, bW - 1)
         val zr = minOf(zx2, clampRight).toInt().coerceIn(0, bW)
         val zt = zy1.toInt().coerceIn(0, bH - 1)
         val zb = minOf(zy2, maxY).toInt().coerceIn(0, bH)
-        if (zr - zl < 6 || zb - zt < 6) return 0f
+        if (zr - zl < minW || zb - zt < minH) return 0f
 
         val sx = maxOf(1, (zr - zl) / 16)
         val sy = maxOf(1, (zb - zt) / 16)
@@ -525,7 +601,7 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                     val r = (p shr 16) and 0xFF
                     val g = (p shr 8) and 0xFF
                     val b = p and 0xFF
-                    if (isWarmOrDeepSkinPixel(r, g, b)) {
+                    if (if (useStageLit) isStageLitFaceSkinPixel(r, g, b) else isWarmOrDeepSkinPixel(r, g, b)) {
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
@@ -547,18 +623,20 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val neck = zoneMatchFrac(fcx - fw * 0.25f, fy2 + fh * 0.10f, fcx + fw * 0.25f, fy2 + fh * 0.38f, torsoBottom)
     val vneck = zoneMatchFrac(fcx - fw * 0.22f, fy2 + fh * 0.38f, fcx + fw * 0.22f, fy2 + fh * 1.05f, torsoBottom)
     val deepv = zoneMatchFrac(fcx - fw * 0.20f, fy2 + fh * 0.58f, fcx + fw * 0.20f, fy2 + fh * 1.10f, torsoBottom)
+    val shMinW = minOf(24, maxOf(12, (fw * 0.32f).toInt()))
+    val shMinH = maxOf(14, (fh * 0.35f).toInt())
     val shldrBase = if (fh >= 42f) {
         maxOf(
-            zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom),
-            zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom)
+            zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH),
+            zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH)
         )
     } else 0f
     // For large foreground portraits where a headline banner crops personBox.y2, scan past the banner for bare arms/back
     val shldrExt = if (fh >= 120f) {
         val extBottom = maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f))
         maxOf(
-            zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom),
-            zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom)
+            zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH),
+            zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
         )
     } else 0f
     val shldr = maxOf(shldrBase, shldrExt)

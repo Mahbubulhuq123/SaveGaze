@@ -105,7 +105,7 @@ class NudeNetDetector(
                                         (bestPerson.oppositeConfidence >= 0.08f || hasBareFemaleBreast || hasStrongFemaleSwimwear || maxBreastCov >= 0.40f))
                                 )) ||
                             (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace)) ||
-                            (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.confidence < 0.70f || bestPerson.fromCroppedTile))
+                            (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.fromCroppedTile || bestPerson.confidence < 0.48f || bestPerson.oppositeConfidence >= 0.08f))
                     if (!contradictedByFemale) {
                         return ClusterGender.MALE
                     }
@@ -579,10 +579,12 @@ class NudeNetDetector(
                     val topFemaleFace = c.faces
                         .filter { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.24f }
                         .minByOrNull { it.box.y1 } ?: continue
-                    val hasConfidentFemaleGender = c.faces.any { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.45f } ||
-                        (c.primaryPersonBox?.let {
-                            it.gender == PersonGender.FEMALE && it.confidence >= 0.42f && it.oppositeConfidence < 0.12f
-                        } == true)
+                    val pBoxGender = c.primaryPersonBox
+                    val hasConfidentFemaleGender = pBoxGender != null &&
+                        pBoxGender.gender == PersonGender.FEMALE &&
+                        pBoxGender.confidence >= 0.35f &&
+                        pBoxGender.oppositeConfidence < 0.10f &&
+                        (pBoxGender.confidence >= 0.42f || c.faces.any { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.45f })
                     if (!hasConfidentFemaleGender) continue
                     val clusterBounds = BoundingBox(c.minX, c.minY, c.maxX, c.maxY)
                     val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f }
@@ -920,8 +922,10 @@ class NudeNetDetector(
                         } else {
                             maxOf(faceW * 1.50f, (pBox?.width ?: clusterBounds.width) * 0.54f, (partMaxX - partMinX) * 0.62f)
                         }
-                        val left = minOf((personCenterX - halfW).coerceAtLeast(0f), pBox?.x1 ?: Float.MAX_VALUE, partMinX - 10f).coerceAtLeast(0f)
-                        val right = maxOf(personCenterX + halfW, pBox?.x2 ?: 0f, partMaxX + 10f)
+                        val faceLeftMin = (face.box.centerX - faceW * 1.25f).coerceAtLeast(0f)
+                        val faceRightMax = face.box.centerX + faceW * 1.25f
+                        val left = minOf((personCenterX - halfW).coerceAtLeast(0f), pBox?.x1 ?: Float.MAX_VALUE, faceLeftMin, partMinX - 10f).coerceAtLeast(0f)
+                        val right = maxOf(personCenterX + halfW, pBox?.x2 ?: 0f, faceRightMax, partMaxX + 10f)
 
                         // A4: When face blurring is ON, cover head & face; otherwise reach smoothly up through the throat/neck to the jaw line
                         val topY = if (blurFaces) {
