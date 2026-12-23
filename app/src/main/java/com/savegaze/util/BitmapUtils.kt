@@ -347,7 +347,8 @@ object ExposureAndFacialHairRules {
         mustacheHairRatio: Float,
         beardHairRatio: Float
     ): Boolean {
-        return (faceConfidence < 0.65f && mustacheHairRatio >= 0.16f && beardHairRatio >= 0.12f) ||
+        return (faceConfidence < 0.65f && mustacheHairRatio >= 0.14f && beardHairRatio >= 0.08f) ||
+            (faceConfidence < 0.75f && mustacheHairRatio >= 0.24f && beardHairRatio >= 0.04f) ||
             (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f)
     }
 

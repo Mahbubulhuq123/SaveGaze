@@ -920,8 +920,8 @@ class NudeNetDetector(
                         } else {
                             maxOf(faceW * 1.50f, (pBox?.width ?: clusterBounds.width) * 0.54f, (partMaxX - partMinX) * 0.62f)
                         }
-                        val left = minOf((personCenterX - halfW).coerceAtLeast(0f), partMinX - 10f).coerceAtLeast(0f)
-                        val right = maxOf(personCenterX + halfW, partMaxX + 10f)
+                        val left = minOf((personCenterX - halfW).coerceAtLeast(0f), pBox?.x1 ?: Float.MAX_VALUE, partMinX - 10f).coerceAtLeast(0f)
+                        val right = maxOf(personCenterX + halfW, pBox?.x2 ?: 0f, partMaxX + 10f)
 
                         // A4: When face blurring is ON, cover head & face; otherwise reach smoothly up through the throat/neck to the jaw line
                         val topY = if (blurFaces) {
