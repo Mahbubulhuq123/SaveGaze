@@ -1,8 +1,8 @@
 {
-  "versionCode": 52500,
-  "versionName": "5.25",
-  "publishedAt": "2026-12-23T16:30:00Z",
-  "releaseNotes": "• Fix: Expanded mustache/profile facial-hair detection so clean-shaven-chin mustached men and side-profile bearded men are not misclassified as female in Female Only mode.\n• Fix: Included full person-box horizontal bounds when sizing body blur boxes so angled female chests/cleavage stay completely covered.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.25/SaveGaze-arm64-v8a.apk",
-  "apkSize": 110994934
+  "versionCode": 52600,
+  "versionName": "5.26",
+  "publishedAt": "2026-12-23T17:40:00Z",
+  "releaseNotes": "• Fix: Ranked Porda person detections by decisive margin (confidence minus opposite score) and tightened covered-blazer override so ambiguous global predictions no longer hide clear male detections.\n• Fix: Added ghost-watermark contrast guard (stops faded translucent portraits over skies from false-blurring) and self-calibrated magenta/cool stage-light skin fallback so plunging necklines under colored stage lighting are blurred reliably.\n• Fix: Extended facial-hair flip ceiling to 0.86 when strong mustache + beard cues are present, required clear Porda female backing for neck-to-ankle exposure (stops floating avatars/ambiguous males from false-blurring), and guarded small shoulder slivers.\n• Fix: Anchored horizontal body-box bounds to face center ±1.25× face width so angled female chests stay covered even when the person box shifts sideways.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.26/SaveGaze-arm64-v8a.apk",
+  "apkSize": 110996522
 }
