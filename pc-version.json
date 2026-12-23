@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  182352384,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.3/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.3/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.5.3: updates the app, installer, tray, header, and browser extension icons to the final rounded-square emerald and gold SaveGaze (حفظ البصر) shield emblem.",
-    "tagName":  "pc-v1.5.3",
-    "publishedAt":  "2026-12-21T06:13:39Z",
-    "versionName":  "1.5.3",
-    "versionCode":  10503,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.3/SaveGaze-Extension.zip"
+    "installerSize":  182255616,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.5.4: removes the dark background from the emerald and gold SaveGaze (حفظ البصر) shield icon so it renders cleanly with full transparency across desktop, taskbar, tray, header, installer, and browser extension.",
+    "tagName":  "pc-v1.5.4",
+    "publishedAt":  "2026-12-23T13:38:40Z",
+    "versionName":  "1.5.4",
+    "versionCode":  10504,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-Extension.zip"
 }
