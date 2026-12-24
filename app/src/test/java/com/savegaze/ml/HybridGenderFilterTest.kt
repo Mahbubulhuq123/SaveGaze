@@ -1167,4 +1167,69 @@ class HybridGenderFilterTest {
         )
         assertTrue("Clear female detection must still blur", filteredClear.hasNsfwContent)
     }
+
+    @Test
+    fun applyNmsPropagatesSuppressedOppositeGenderConfidenceAndBlocksWeakCues() {
+        val fullFemale = PersonGenderBox(
+            gender = PersonGender.FEMALE,
+            confidence = 0.833f,
+            box = BoundingBox(88f, 480f, 586f, 949f),
+            oppositeConfidence = 0.055f,
+            fromCroppedTile = false
+        )
+        val tileMale = PersonGenderBox(
+            gender = PersonGender.MALE,
+            confidence = 0.699f,
+            box = BoundingBox(103f, 568f, 588f, 961f),
+            oppositeConfidence = 0.069f,
+            fromCroppedTile = true
+        )
+        val nms = GenderPersonDetector.applyNms(listOf(fullFemale, tileMale))
+        assertEquals(1, nms.size)
+        assertEquals(PersonGender.FEMALE, nms[0].gender)
+        assertEquals(0.699f, nms[0].oppositeConfidence, 0.0001f)
+
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.75f, BoundingBox(229f, 564f, 567f, 901f))
+        val cov1 = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.35f, BoundingBox(200f, 950f, 380f, 1120f))
+        val cov2 = Detection(NudeLabel.BELLY_EXPOSED, 0.35f, BoundingBox(220f, 1130f, 400f, 1260f))
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, cov1, cov2),
+            personDetections = nms,
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Opposite tile MALE>=0.30 must block weak covered cues", filtered.hasNsfwContent)
+    }
+
+    @Test
+    fun faceToPersonAnatomyAndHighP10RejectQaziPocketAndSentryHeadOnly() {
+        // Qazi cream jacket pocket hallucination
+        assertFalse(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(237f, 738f, 508f, 1013f),
+                BoundingBox(17f, 519f, 610f, 1257f)
+            )
+        )
+        assertTrue(ExposureAndFacialHairRules.isWashedOutWatermarkFace(92f, 222f, 171f))
+        // Sentry head-only top split-screen panel
+        assertFalse(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(229f, 564f, 567f, 901f),
+                BoundingBox(88f, 480f, 586f, 949f)
+            )
+        )
+        // Real exposed female subjects (Mahhi-Amrapali p2_fs & Mampi sp3_fs)
+        assertTrue(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(689f, 694f, 919f, 923f),
+                BoundingBox(545f, 540f, 1067f, 1430f)
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(306f, 895f, 420f, 1008f),
+                BoundingBox(131f, 827f, 495f, 1312f)
+            )
+        )
+    }
 }

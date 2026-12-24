@@ -491,4 +491,15 @@ class ContentGuardRulesTest {
             )
         )
     }
+
+    @Test
+    fun trustedFinanceAppsSkipGuardWindowAndMatchGalaxyFinderClicks() {
+        val own = "com.savegaze"
+        assertTrue(ContentGuardRules.shouldSkipGuardWindow("com.dbbl.mbs.apps.main", "com.dbbl.mbs.apps.main", own))
+        assertTrue(ContentGuardRules.shouldSkipGuardWindow("com.samsung.android.honeyboard", "com.dbbl.mbs.apps.main", own))
+        assertTrue(ContentGuardRules.shouldSkipGuardWindow("com.dbbl.nexus.pay", "com.dbbl.nexus.pay", own))
+        assertTrue(ContentGuardRules.shouldSkipGuardWindow("com.bKash.customerapp", "com.bKash.customerapp", own))
+        assertFalse(ContentGuardRules.shouldSkipGuardWindow("com.facebook.katana", "com.facebook.katana", own))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.samsung.android.app.galaxyfinder", "Rocket"))
+    }
 }

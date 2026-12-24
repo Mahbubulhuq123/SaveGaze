@@ -305,7 +305,8 @@ object ContentGuardRules {
         if (active == ownPkg || eventPkg == ownPkg) return true
         val effective = resolveEffectiveWindowPackage(eventPkg, activeWindowPkg)
         return effective == "com.android.systemui" ||
-            effective.contains("permissioncontroller", ignoreCase = true)
+            effective.contains("permissioncontroller", ignoreCase = true) ||
+            isTrustedFinanceApp(effective)
     }
 
     fun isTrustedFinanceApp(pkg: String?): Boolean {
@@ -336,7 +337,8 @@ object ContentGuardRules {
     fun isLauncherFinanceIconClick(eventPkg: String?, labelText: String?): Boolean {
         val pkg = eventPkg?.trim()?.lowercase().orEmpty()
         val isLauncher = pkg.contains("launcher") || pkg == "com.miui.home" ||
-            pkg.contains("trebuchet") || pkg.endsWith(".home")
+            pkg.contains("trebuchet") || pkg.endsWith(".home") ||
+            pkg.contains("galaxyfinder") || pkg.contains("finder") || pkg.contains("quicksearchbox")
         if (!isLauncher) return false
         val raw = labelText?.trim()?.lowercase().orEmpty()
         if (raw.isEmpty() || raw.length > 64) return false

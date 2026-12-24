@@ -137,6 +137,8 @@ class SaveGazeVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            _isPausedForFinance.value = false
+            if (!_isRunning.value && activeInstance == null) return
             val intent = Intent(context, SaveGazeVpnService::class.java).apply {
                 action = ACTION_STOP
             }
@@ -572,13 +574,11 @@ class SaveGazeVpnService : VpnService() {
                 pfd?.close()
             } catch (_: Exception) {
             }
+            if (activeInstance === this) activeInstance = null
         }
-        try {
-            getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, buildNotification(pausedForFinance = true))
-        } catch (_: Exception) {
-        }
-        Log.i(TAG, "Temporarily closed VPN TUN for trusted banking/payment app")
+        Log.i(TAG, "Temporarily unbound VPN service for trusted banking/payment app")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun resumeTunFromFinanceAsync() {
@@ -594,10 +594,12 @@ class SaveGazeVpnService : VpnService() {
         }
     }
 
-    private fun stopVpn() {
+    private fun stopVpn(preserveFinancePause: Boolean = false) {
         synchronized(tunLifecycleLock) {
-            financePauseRequested = false
-            _isPausedForFinance.value = false
+            if (!preserveFinancePause) {
+                financePauseRequested = false
+                _isPausedForFinance.value = false
+            }
             _isRunning.value = false
             unregisterPhysicalNetworkCallback()
             vpnScope?.cancel()
@@ -621,7 +623,7 @@ class SaveGazeVpnService : VpnService() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
-        stopVpn()
+        stopVpn(preserveFinancePause = _isPausedForFinance.value)
         lifecycleScope.cancel()
         super.onDestroy()
     }

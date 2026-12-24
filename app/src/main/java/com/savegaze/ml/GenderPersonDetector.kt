@@ -139,15 +139,26 @@ class GenderPersonDetector(
             }
             val kept = mutableListOf<PersonGenderBox>()
             for (cand in sorted) {
-                val suppressed = kept.any { existing ->
+                var suppressed = false
+                for (i in kept.indices) {
+                    val existing = kept[i]
                     val iou = cand.box.iou(existing.box)
                     if (existing.gender == cand.gender) {
-                        iou > iouThreshold
+                        if (iou > iouThreshold) {
+                            suppressed = true
+                            break
+                        }
                     } else {
                         val candInsideExisting = cand.box.centerX in existing.box.x1..existing.box.x2 &&
                             cand.box.centerY in existing.box.y1..existing.box.y2 &&
                             existing.confidence >= cand.confidence * 1.35f
-                        iou > 0.42f || candInsideExisting
+                        if (iou > 0.42f || candInsideExisting) {
+                            if (cand.confidence > existing.oppositeConfidence) {
+                                kept[i] = existing.copy(oppositeConfidence = cand.confidence)
+                            }
+                            suppressed = true
+                            break
+                        }
                     }
                 }
                 if (!suppressed) {

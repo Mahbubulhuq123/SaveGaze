@@ -880,10 +880,21 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: ""
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg.isNotBlank()) {
-            val clickedLabel = buildString {
+            var clickedLabel = buildString {
                 event.contentDescription?.let { append(it).append(' ') }
                 event.text?.forEach { append(it).append(' ') }
             }.trim()
+            if (clickedLabel.isEmpty()) {
+                val src = try { event.source } catch (_: Exception) { null }
+                if (src != null) {
+                    try {
+                        clickedLabel = (src.contentDescription ?: src.text)?.toString()?.trim().orEmpty()
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        try { src.recycle() } catch (_: Exception) {}
+                    }
+                }
+            }
             if (ContentGuardRules.isLauncherFinanceIconClick(pkg, clickedLabel)) {
                 preemptivelyPauseVpnForFinanceLaunch()
             }
@@ -895,6 +906,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         // Keep Auto-Lockout enforced across everything except our ChallengeActivity
         if (cgLockoutUntilMs > System.currentTimeMillis() && pkg != packageName) {
             syncLockoutOverlay()
+        }
+
+        if (ContentGuardRules.isTrustedFinanceApp(pkg) && !(cgAppEnabled && pkg in cgBlockedApps)) {
+            if (pkg != lastForegroundPackage) {
+                scanGeneration.incrementAndGet()
+                lastForegroundPackage = pkg
+                trackedBoxes.clear()
+                activeBlurBoxes = emptyList()
+                lastScreenSignature = null
+                consecutiveIntimateHits = 0
+                resetIntimateVideoState()
+                overlayManager?.clearBlurRegionsNow()
+            }
+            return
         }
 
         val now = System.currentTimeMillis()
@@ -1685,6 +1710,45 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (ContentGuardRules.isFinanceLoginReadyText(currText)) {
                 Log.i(TAG, "Skipping $pkg relaunch — login screen already active")
                 return@launch
+            }
+            if (ContentGuardRules.isFinanceVpnWarningText(currText)) {
+                val root = try { rootInActiveWindow } catch (_: Exception) { null }
+                if (root != null) {
+                    var clicked = false
+                    try {
+                        val okNodes = root.findAccessibilityNodeInfosByText("OK").orEmpty()
+                        for (n in okNodes) {
+                            try {
+                                if (!clicked) {
+                                    if (n.isClickable) {
+                                        clicked = n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                    } else {
+                                        val parent = try { n.parent } catch (_: Exception) { null }
+                                        if (parent != null) {
+                                            try {
+                                                if (parent.isClickable) {
+                                                    clicked = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                                }
+                                            } finally {
+                                                @Suppress("DEPRECATION")
+                                                try { parent.recycle() } catch (_: Exception) {}
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                @Suppress("DEPRECATION")
+                                try { n.recycle() } catch (_: Exception) {}
+                            }
+                        }
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        try { root.recycle() } catch (_: Exception) {}
+                    }
+                    if (clicked) {
+                        delay(250L)
+                    }
+                }
             }
             val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

@@ -578,15 +578,16 @@ class NudeNetDetector(
                     if (clusterGenderMap[c] != ClusterGender.FEMALE) continue
                     if (c.faces.any { it.label == NudeLabel.FACE_MALE }) continue
                     val topFemaleFace = c.faces
-                        .filter { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.24f }
+                        .filter { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.40f }
                         .minByOrNull { it.box.y1 } ?: continue
                     val pBoxGender = c.primaryPersonBox
                     val hasConfidentFemaleGender = pBoxGender != null &&
                         pBoxGender.gender == PersonGender.FEMALE &&
-                        pBoxGender.confidence >= 0.35f &&
-                        pBoxGender.oppositeConfidence < 0.10f &&
-                        (pBoxGender.confidence >= 0.42f || c.faces.any { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.45f })
+                        pBoxGender.confidence >= 0.48f &&
+                        pBoxGender.oppositeConfidence < 0.08f &&
+                        (pBoxGender.confidence >= 0.60f || c.faces.any { it.label == NudeLabel.FACE_FEMALE && it.confidence >= 0.52f })
                     if (!hasConfidentFemaleGender) continue
+                    if (bitmap.hasLikelyMaleFacialHair(topFemaleFace.box, topFemaleFace.confidence)) continue
                     if (!bitmap.isRealHumanSkinFace(topFemaleFace.box)) continue
                     val clusterBounds = BoundingBox(c.minX, c.minY, c.maxX, c.maxY)
                     val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box) }
@@ -733,12 +734,12 @@ class NudeNetDetector(
                                         (it.label == NudeLabel.BUTTOCKS_EXPOSED && it.confidence >= 0.42f) ||
                                         (it.label == NudeLabel.FEMALE_BREAST_COVERED && it.confidence >= 0.58f) ||
                                         (it.label == NudeLabel.FEMALE_GENITALIA_COVERED && it.confidence >= 0.50f)
-                                } || c.intimateDetections.count {
+                                } || ((c.primaryPersonBox?.oppositeConfidence ?: 0f) < 0.30f && c.intimateDetections.count {
                                     it.label == NudeLabel.FEMALE_BREAST_COVERED ||
                                         it.label == NudeLabel.FEMALE_GENITALIA_COVERED ||
                                         it.label == NudeLabel.BELLY_EXPOSED ||
                                         it.label == NudeLabel.BUTTOCKS_COVERED
-                                } >= 2
+                                } >= 2)
                                 if (!hasStrongFemaleCue) return@filter false
                             }
                             return@filter c.intimateDetections.any {
@@ -989,7 +990,7 @@ class NudeNetDetector(
                             minOf(partMaxY + 15f, verticalCap),
                             minOf(naturalBottomY, verticalCap)
                         )
-                        if (bitmap != null) {
+                        if (bitmap != null && !(isWideSplitScreenSubject && !hasLower)) {
                             val prelimBox = BoundingBox(finalLeft, topY, finalRight, bottomY)
                             val legLimit = minOf(face.box.y2 + faceH * 7.4f, verticalCap)
                             val legExtent = bitmap.findExposedLegExtent(prelimBox, legLimit)
@@ -1005,7 +1006,9 @@ class NudeNetDetector(
                             try {
                                 Log.d(
                                     TAG,
-                                    "bodyBox face=${face.box} pBox=$pBox parts=${partsInCluster.size} wide=$isWideSplitScreenSubject " +
+                                    "bodyBox face=${face.box} fConf=${"%.2f".format(face.confidence)} " +
+                                        "pGen=${c.primaryPersonBox?.gender}:${"%.2f".format(c.primaryPersonBox?.confidence ?: 0f)}/${"%.2f".format(c.primaryPersonBox?.oppositeConfidence ?: 0f)} " +
+                                        "neck=${c in neckToAnkleExposedClusters} pBox=$pBox parts=${partsInCluster.size} wide=$isWideSplitScreenSubject " +
                                         "natY=$naturalBottomY contY=$containerBottom nextY=$nextFaceTopY " +
                                         "oppC=${oppositeGenderClusters.size} oppF=${oppositeFacesForClamp.size} " +
                                         "out=(${finalLeft.toInt()},${topY.toInt()},${finalRight.toInt()},${bottomY.toInt()})"
