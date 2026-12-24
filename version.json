@@ -1,8 +1,8 @@
 {
-  "versionCode": 52800,
-  "versionName": "5.28",
-  "publishedAt": "2026-12-24T09:03:39Z",
-  "releaseNotes": "• Fix: Added automatic one-shot post-VPN-pause relaunch for strict DBBL banking apps (Rocket & NexusPay) and any trusted finance app showing a VPN warning dialog, eliminating the startup VPN race on Samsung One UI and resuming the VPN automatically after exit.\n• Fix: Retained v5.27 human-skin face validation (stops false blurs on masked/metallic figures like Dr. Doom and green 2D cartoons while keeping B&W photos) and warm-lit pale-cloth rejection for cream/white jackets in Female Only mode.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.28/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111003510
+  "versionCode": 52900,
+  "versionName": "5.29",
+  "publishedAt": "2026-12-24T09:26:32Z",
+  "releaseNotes": "• Fix: Synchronized native OrtSession inference and close() across all 5 ONNX detectors (NudeNet, GenderPerson, IntimateScene, MobileCLIP, AudioIntimate) to eliminate SIGSEGV crashes during service rebind/cleanup, and skipped Samsung Finder scanning.\n• Fix: Automatic one-shot post-VPN-pause relaunch for DBBL banking apps (Rocket & NexusPay) and any trusted finance app showing a VPN warning dialog, resuming the VPN automatically after exit.\n• Fix: Retained v5.27 human-skin face validation (stops false blurs on masked/metallic figures like Dr. Doom and green 2D cartoons while keeping B&W photos) and warm-lit pale-cloth rejection for cream/white jackets in Female Only mode.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.29/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111005562
 }
