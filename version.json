@@ -1,8 +1,8 @@
 {
-  "versionCode": 52700,
-  "versionName": "5.27",
-  "publishedAt": "2026-12-24T08:34:00Z",
-  "releaseNotes": "• Fix: Added human-skin face validation (preserving monochrome/B&W photos) so masked/metallic figures (e.g. Dr. Doom) and green 2D workout cartoons stop false-blurring in Female Only mode.\n• Fix: Added warm-lit pale-cloth rejection and asymmetric upper luma bounds to neck-to-ankle exposure checks plus ambiguous Porda female covered-cue gating so cream/white jackets no longer false-blur.\n• Fix: Enabled pre-emptive VPN pause the instant a banking/payment app icon (Rocket, NexusPay, bKash, Nagad, etc.) is tapped from the launcher with faster 50ms accessibility timeout and 2.5s leave debounce, eliminating DBBL Rocket's startup VPN race.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.27/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111000022
+  "versionCode": 52800,
+  "versionName": "5.28",
+  "publishedAt": "2026-12-24T09:03:39Z",
+  "releaseNotes": "• Fix: Added automatic one-shot post-VPN-pause relaunch for strict DBBL banking apps (Rocket & NexusPay) and any trusted finance app showing a VPN warning dialog, eliminating the startup VPN race on Samsung One UI and resuming the VPN automatically after exit.\n• Fix: Retained v5.27 human-skin face validation (stops false blurs on masked/metallic figures like Dr. Doom and green 2D cartoons while keeping B&W photos) and warm-lit pale-cloth rejection for cream/white jackets in Female Only mode.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.28/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111003510
 }
