@@ -267,21 +267,23 @@
     const style = res.style || settings?.blurStyle || "SolidBlack";
     const opacity = typeof res.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
     const radius = Math.max(12, typeof res.radius === "number" ? res.radius : (settings?.blurRadius ?? 24));
+    let filterVal;
     if (style === "SolidBlack" && opacity >= 90) {
-      img.style.filter = "brightness(0)";
+      filterVal = "brightness(0)";
     } else if (style === "SolidBlack") {
-      img.style.filter = `blur(${radius}px) brightness(${Math.max(0.08, 1 - opacity / 100).toFixed(2)})`;
+      filterVal = `blur(${radius}px) brightness(${Math.max(0.08, 1 - opacity / 100).toFixed(2)})`;
     } else if (style === "LightCensor") {
-      img.style.filter = `blur(${radius}px) brightness(1.35)`;
+      filterVal = `blur(${radius}px) brightness(1.35)`;
     } else {
-      img.style.filter = `blur(${radius}px) brightness(0.45)`;
+      filterVal = `blur(${radius}px) brightness(0.45)`;
     }
+    img.style.setProperty("filter", filterVal, "important");
     img.dataset.sgBlurred = "1";
   }
 
   function clearImgBlurFilter(img) {
     if (img.dataset.sgBlurred === "1") {
-      img.style.filter = "";
+      img.style.removeProperty("filter");
       delete img.dataset.sgBlurred;
     }
   }
@@ -306,7 +308,10 @@
 
       const dataUrl = src.startsWith("data:image/") ? src : "";
       chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
-        if (chrome.runtime.lastError || !res) return;
+        if (chrome.runtime.lastError || !res || res.status !== "ok") {
+          if (img.dataset.sgSrc === src) delete img.dataset.sgSrc;
+          return;
+        }
         if ((img.currentSrc || img.src || "") !== src) return;
         if (res.blur) {
           applyImgBlurFilter(img, res);

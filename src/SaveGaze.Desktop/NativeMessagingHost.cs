@@ -221,15 +221,15 @@ public static class NativeMessagingHost
         try
         {
             using var client = new NamedPipeClientStream(".", BrandConfig.ScanPipeName, PipeDirection.InOut);
-            client.Connect(2500);
+            client.Connect(5000);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), 65536, leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, Encoding.UTF8, false, 4096, leaveOpen: true);
             writer.WriteLine(imageBase64);
-            return reader.ReadLine() ?? """{"status":"ok","blur":false,"boxes":[]}""";
+            return reader.ReadLine() ?? """{"status":"error","blur":false,"boxes":[]}""";
         }
-        catch
+        catch (Exception ex)
         {
-            return """{"status":"ok","blur":false,"boxes":[]}""";
+            return JsonSerializer.Serialize(new { status = "error", blur = false, boxes = Array.Empty<object>(), error = ex.Message });
         }
     }
 

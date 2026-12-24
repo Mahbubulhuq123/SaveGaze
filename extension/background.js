@@ -440,12 +440,16 @@ function sendScanOverPort(imageBase64) {
     const timer = setTimeout(() => {
       if (pendingScanResolve === done) {
         pendingScanResolve = null;
+        // Reset port on timeout so a late native reply cannot desync the next queued request
+        const stalePort = scanPort;
+        scanPort = null;
+        try { stalePort?.disconnect(); } catch {}
         resolve({ status: "timeout", blur: false, boxes: [] });
       }
-    }, 6000);
+    }, 10000);
     const done = (msg) => {
       clearTimeout(timer);
-      resolve(msg || { status: "ok", blur: false, boxes: [] });
+      resolve(msg || { status: "error", blur: false, boxes: [] });
     };
     pendingScanResolve = done;
     try {
@@ -468,23 +472,57 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+// Re-encode WebP/AVIF/oversized images to <=512px JPEG so desktop GDI+ always decodes them quickly
+async function blobToJpegBase64(blob) {
+  if (typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function") {
+    const bmp = await createImageBitmap(blob);
+    try {
+      const maxDim = 512;
+      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const jpegBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.72 });
+      const buf = await jpegBlob.arrayBuffer();
+      return bytesToBase64(new Uint8Array(buf));
+    } finally {
+      bmp.close();
+    }
+  }
+  const buf = await blob.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buf));
+}
+
 async function resolveImageBase64(src, dataUrl) {
-  if (dataUrl && dataUrl.startsWith("data:image/") && !dataUrl.startsWith("data:image/svg")) {
-    return dataUrl;
+  const inline =
+    dataUrl && dataUrl.startsWith("data:image/") && !dataUrl.startsWith("data:image/svg")
+      ? dataUrl
+      : src && src.startsWith("data:image/") && !src.startsWith("data:image/svg")
+        ? src
+        : null;
+
+  if (inline) {
+    try {
+      const resp = await fetch(inline);
+      const blob = await resp.blob();
+      if (blob.size < 64 || blob.size > 5000000) return null;
+      return await blobToJpegBase64(blob);
+    } catch {
+      return inline;
+    }
   }
-  if (!src) return null;
-  if (src.startsWith("data:image/") && !src.startsWith("data:image/svg")) {
-    return src;
-  }
-  if (!/^https?:\/\//i.test(src)) return null;
+
+  if (!src || !/^https?:\/\//i.test(src)) return null;
   try {
     const resp = await fetch(src, { credentials: "omit" });
     if (!resp.ok) return null;
     const ct = (resp.headers.get("content-type") || "").toLowerCase();
-    if (!ct.startsWith("image/") || ct.includes("svg")) return null;
-    const buf = await resp.arrayBuffer();
-    if (buf.byteLength < 64 || buf.byteLength > 1500000) return null;
-    return bytesToBase64(new Uint8Array(buf));
+    if (ct.includes("svg") || (ct && !ct.startsWith("image/") && !ct.includes("octet-stream"))) return null;
+    const blob = await resp.blob();
+    if (blob.size < 64 || blob.size > 5000000) return null;
+    return await blobToJpegBase64(blob);
   } catch {
     return null;
   }

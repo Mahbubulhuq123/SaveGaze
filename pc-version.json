@@ -1,11 +1,11 @@
 ﻿{
     "installerSize":  182262784,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.0/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.0/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.6.0: adds native browser-extension DOM image blurring synced over a local SaveGazeScanPipe_v1 to the already-running SaveGaze desktop ONNX engines (zero duplicate models, smooth 60fps scrolling, works on Google Images/Wikipedia/social sites, and protected by Uninstall Protection).",
-    "tagName":  "pc-v1.6.0",
-    "publishedAt":  "2026-12-24T16:16:22Z",
-    "versionName":  "1.6.0",
-    "versionCode":  10600,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.0/SaveGaze-Extension.zip"
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.6.1: fixes browser-extension DOM image blurring (WebP/AVIF/data-URL images are re-encoded to JPEG, scan timeouts no longer desync or get cached as clean, faster parallel scan, failed scans retry).",
+    "tagName":  "pc-v1.6.1",
+    "publishedAt":  "2026-12-25T00:00:00Z",
+    "versionName":  "1.6.1",
+    "versionCode":  10601,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-Extension.zip"
 }

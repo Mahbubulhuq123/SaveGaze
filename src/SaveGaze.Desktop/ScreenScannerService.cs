@@ -189,7 +189,16 @@ public sealed class ScreenScannerService : IDisposable
         }
 
         using var ms = new MemoryStream(bytes);
-        using var loaded = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
+        Image loaded;
+        try
+        {
+            loaded = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
+        }
+        catch (Exception ex) when (ex is ArgumentException or OutOfMemoryException)
+        {
+            return """{"status":"error","blur":false,"boxes":[],"error":"unsupported image format"}""";
+        }
+        using var _ = loaded;
         using var bmp = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(bmp))
         {
@@ -206,8 +215,11 @@ public sealed class ScreenScannerService : IDisposable
         _genderDetector.ConfidenceThreshold = Math.Clamp(cfg.Sensitivity + 0.02f, 0.22f, 0.45f);
 
         using var genderBmp = new Bitmap(bmp);
-        var detections = _nudeDetector.Detect(bmp, sampler, includeQuadrants: false);
-        var personBoxes = _genderDetector.Detect(genderBmp, includeTiles: false, sampler: sampler);
+        var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: false));
+        var genderTask = Task.Run(() => _genderDetector.Detect(genderBmp, includeTiles: false, sampler: sampler));
+        Task.WaitAll(nudeTask, genderTask);
+        var detections = nudeTask.Result;
+        var personBoxes = genderTask.Result;
         var filtered = NudeNetFilterEngine.FilterDetectionsPure(
             detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler);
 
@@ -222,6 +234,11 @@ public sealed class ScreenScannerService : IDisposable
                 y2 = Math.Clamp(b.Y2 * invH, 0f, 1f)
             })
             .ToArray();
+
+        if (normBoxes.Length > 0)
+        {
+            DiagLog.Write($"EXT SCAN BLUR boxes={normBoxes.Length} dets={detections.Count} persons={personBoxes.Count} size={bmp.Width}x{bmp.Height}");
+        }
 
         return System.Text.Json.JsonSerializer.Serialize(new
         {
