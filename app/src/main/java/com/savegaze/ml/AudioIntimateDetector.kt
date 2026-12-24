@@ -134,6 +134,8 @@ class AudioIntimateDetector(private val appContext: Context) {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     private val mutex = Mutex()
+    private val sessionLock = Any()
+    @Volatile private var isClosed = false
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -294,18 +296,24 @@ class AudioIntimateDetector(private val appContext: Context) {
     }
 
     private suspend fun runInference(waveform: FloatArray): FloatArray? {
+        if (isClosed) return null
         return try {
             mutex.withLock {
-                val inputName = session.inputNames.firstOrNull() ?: "waveform"
-                val shape = longArrayOf(waveform.size.toLong())
-                val tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(waveform), shape)
-                val out = session.run(mapOf(inputName to tensor))
-                try {
-                    val scores = out[0].value as? Array<*> ?: return@withLock null
-                    scores.firstOrNull() as? FloatArray
-                } finally {
-                    out.close()
-                    tensor.close()
+                synchronized(sessionLock) {
+                    if (isClosed) return@synchronized null
+                    var tensor: OnnxTensor? = null
+                    var out: OrtSession.Result? = null
+                    try {
+                        val inputName = session.inputNames.firstOrNull() ?: "waveform"
+                        val shape = longArrayOf(waveform.size.toLong())
+                        tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(waveform), shape)
+                        out = session.run(mapOf(inputName to tensor))
+                        val scores = out[0].value as? Array<*> ?: return@synchronized null
+                        scores.firstOrNull() as? FloatArray
+                    } finally {
+                        try { out?.close() } catch (_: Exception) {}
+                        try { tensor?.close() } catch (_: Exception) {}
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -331,10 +339,16 @@ class AudioIntimateDetector(private val appContext: Context) {
 
     fun close() {
         stop()
-        try {
-            session.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing YAMNet session", e)
-        }
+        if (isClosed) return
+        isClosed = true
+        Thread({
+            synchronized(sessionLock) {
+                try {
+                    session.close()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing YAMNet session", e)
+                }
+            }
+        }, "AudioIntimateClose").apply { isDaemon = true }.start()
     }
 }

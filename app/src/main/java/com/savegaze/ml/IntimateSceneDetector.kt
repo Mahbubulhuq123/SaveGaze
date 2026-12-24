@@ -471,6 +471,8 @@ class IntimateSceneDetector(context: Context) {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     private val mutex = Mutex()
+    private val sessionLock = Any()
+    @Volatile private var isClosed = false
 
     init {
         val modelBytes = context.assets.open(MODEL_FILE).use { it.readBytes() }
@@ -482,20 +484,26 @@ class IntimateSceneDetector(context: Context) {
     }
 
     suspend fun classify(bitmap: Bitmap): SceneSafetyScores? = withContext(Dispatchers.Default) {
+        if (isClosed) return@withContext null
         try {
             val tensorBuffer = bitmap.toImageNetBuffer()
             val shape = longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
             val probs = mutex.withLock {
-                val inputName = session.inputNames.firstOrNull() ?: "image"
-                val tensor = OnnxTensor.createTensor(env, tensorBuffer, shape)
-                val result = session.run(mapOf(inputName to tensor))
-                try {
-                    val out = result[0].value as? Array<*> ?: return@withLock null
-                    val row = out.firstOrNull() as? FloatArray ?: return@withLock null
-                    if (row.size >= 3) SceneSafetyScores(row[0], row[1], row[2]) else null
-                } finally {
-                    result.close()
-                    tensor.close()
+                synchronized(sessionLock) {
+                    if (isClosed) return@synchronized null
+                    var tensor: OnnxTensor? = null
+                    var result: OrtSession.Result? = null
+                    try {
+                        val inputName = session.inputNames.firstOrNull() ?: "image"
+                        tensor = OnnxTensor.createTensor(env, tensorBuffer, shape)
+                        result = session.run(mapOf(inputName to tensor))
+                        val out = result[0].value as? Array<*> ?: return@synchronized null
+                        val row = out.firstOrNull() as? FloatArray ?: return@synchronized null
+                        if (row.size >= 3) SceneSafetyScores(row[0], row[1], row[2]) else null
+                    } finally {
+                        try { result?.close() } catch (_: Exception) {}
+                        try { tensor?.close() } catch (_: Exception) {}
+                    }
                 }
             }
             probs
@@ -535,10 +543,16 @@ class IntimateSceneDetector(context: Context) {
     }
 
     fun close() {
-        try {
-            session.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing session", e)
-        }
+        if (isClosed) return
+        isClosed = true
+        Thread({
+            synchronized(sessionLock) {
+                try {
+                    session.close()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing session", e)
+                }
+            }
+        }, "IntimateSceneClose").apply { isDaemon = true }.start()
     }
 }

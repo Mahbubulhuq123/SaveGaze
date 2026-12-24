@@ -124,6 +124,8 @@ class MobileClipIntimateDetector(context: Context) {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     private val mutex = Mutex()
+    private val sessionLock = Any()
+    @Volatile private var isClosed = false
     private val promptEmbeddings: Array<FloatArray>
     private val positiveCount: Int
 
@@ -147,6 +149,7 @@ class MobileClipIntimateDetector(context: Context) {
     }
 
     suspend fun classify(bitmap: Bitmap): ClipIntimateScore? = withContext(Dispatchers.Default) {
+        if (isClosed) return@withContext null
         try {
             // Center square crop prevents 21:9 widescreen cinema movies from squashing or including black letterbox bars
             val cropSize = min(bitmap.width, bitmap.height).coerceAtLeast(1)
@@ -173,15 +176,20 @@ class MobileClipIntimateDetector(context: Context) {
 
             val shape = longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
             val embedding = mutex.withLock {
-                val inputName = session.inputNames.firstOrNull() ?: "pixel_values"
-                val tensor = OnnxTensor.createTensor(env, buffer, shape)
-                val out = session.run(mapOf(inputName to tensor))
-                try {
-                    val arr = out[0].value as? Array<*> ?: return@withLock null
-                    arr.firstOrNull() as? FloatArray
-                } finally {
-                    out.close()
-                    tensor.close()
+                synchronized(sessionLock) {
+                    if (isClosed) return@synchronized null
+                    var tensor: OnnxTensor? = null
+                    var out: OrtSession.Result? = null
+                    try {
+                        val inputName = session.inputNames.firstOrNull() ?: "pixel_values"
+                        tensor = OnnxTensor.createTensor(env, buffer, shape)
+                        out = session.run(mapOf(inputName to tensor))
+                        val arr = out[0].value as? Array<*> ?: return@synchronized null
+                        arr.firstOrNull() as? FloatArray
+                    } finally {
+                        try { out?.close() } catch (_: Exception) {}
+                        try { tensor?.close() } catch (_: Exception) {}
+                    }
                 }
             } ?: return@withContext null
 
@@ -242,10 +250,16 @@ class MobileClipIntimateDetector(context: Context) {
     }
 
     fun close() {
-        try {
-            session.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing MobileCLIP session", e)
-        }
+        if (isClosed) return
+        isClosed = true
+        Thread({
+            synchronized(sessionLock) {
+                try {
+                    session.close()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing MobileCLIP session", e)
+                }
+            }
+        }, "MobileClipClose").apply { isDaemon = true }.start()
     }
 }

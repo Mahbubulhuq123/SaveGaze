@@ -1706,6 +1706,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             pkg in ContentGuardLists.SKIP_TEXT_GUARD_PACKAGES ||
             ContentGuardRules.isTrustedFinanceApp(pkg) ||
             pkg.contains("launcher", ignoreCase = true) ||
+            pkg.contains("galaxyfinder", ignoreCase = true) ||
             pkg.contains("inputmethod", ignoreCase = true) ||
             pkg.contains("keyboard", ignoreCase = true) ||
             pkg.contains("gboard", ignoreCase = true)

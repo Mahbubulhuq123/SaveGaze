@@ -1371,7 +1371,8 @@ class NudeNetDetector(
     private val ortEnvironment: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val ortSession: OrtSession
     private val mutex = Mutex()
-    private var isClosed = false
+    private val sessionLock = Any()
+    @Volatile private var isClosed = false
 
     init {
         val modelBytes = context.assets.open(MODEL_FILE).use { it.readBytes() }
@@ -1560,29 +1561,29 @@ class NudeNetDetector(
         offsetX: Float,
         offsetY: Float
     ): List<Detection> {
+        if (isClosed) return emptyList()
         val (floatBuffer, scaleX, scaleY) = tileBitmap.toTopLeftLetterboxFloatBuffer(MODEL_WIDTH, MODEL_HEIGHT)
         val shape = longArrayOf(1, NUM_CHANNELS.toLong(), MODEL_HEIGHT.toLong(), MODEL_WIDTH.toLong())
-        var inputTensor: OnnxTensor? = null
-        return try {
-            inputTensor = OnnxTensor.createTensor(ortEnvironment, floatBuffer, shape)
-            val results = ortSession.run(mapOf(INPUT_NAME to inputTensor))
-            val outputTensor = results.get(OUTPUT_NAME)
-            if (!outputTensor.isPresent) {
-                results.close()
-                return emptyList()
+        val rawOutput: Array<FloatArray>? = synchronized(sessionLock) {
+            if (isClosed) return@synchronized null
+            var inputTensor: OnnxTensor? = null
+            var results: OrtSession.Result? = null
+            try {
+                inputTensor = OnnxTensor.createTensor(ortEnvironment, floatBuffer, shape)
+                results = ortSession.run(mapOf(INPUT_NAME to inputTensor))
+                val outputTensor = results.get(OUTPUT_NAME)
+                if (!outputTensor.isPresent) return@synchronized null
+                @Suppress("UNCHECKED_CAST")
+                (outputTensor.get().value as Array<Array<FloatArray>>)[0]
+            } catch (e: Exception) {
+                Log.e(TAG, "Inference pass failed", e)
+                null
+            } finally {
+                try { results?.close() } catch (_: Exception) {}
+                try { inputTensor?.close() } catch (_: Exception) {}
             }
-
-            @Suppress("UNCHECKED_CAST")
-            val rawOutput = outputTensor.get().value as Array<Array<FloatArray>>
-            val detections = postProcess(rawOutput[0], scaleX, scaleY, offsetX, offsetY)
-            results.close()
-            detections
-        } catch (e: Exception) {
-            Log.e(TAG, "Inference pass failed", e)
-            emptyList()
-        } finally {
-            inputTensor?.close()
         }
+        return if (rawOutput != null) postProcess(rawOutput, scaleX, scaleY, offsetX, offsetY) else emptyList()
     }
 
     private fun postProcess(
@@ -1723,11 +1724,16 @@ class NudeNetDetector(
     }
 
     fun close() {
+        if (isClosed) return
         isClosed = true
-        try {
-            ortSession.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error closing OrtSession", e)
-        }
+        Thread({
+            synchronized(sessionLock) {
+                try {
+                    ortSession.close()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error closing OrtSession", e)
+                }
+            }
+        }, "NudeNetClose").apply { isDaemon = true }.start()
     }
 }

@@ -161,7 +161,8 @@ class GenderPersonDetector(
     private val ortEnvironment: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val ortSession: OrtSession
     private val mutex = Mutex()
-    private var isClosed = false
+    private val sessionLock = Any()
+    @Volatile private var isClosed = false
 
     init {
         val modelBytes = context.assets.open(MODEL_FILE).use { it.readBytes() }
@@ -244,60 +245,70 @@ class GenderPersonDetector(
         fullW: Float,
         fullH: Float
     ): List<PersonGenderBox> {
+        if (isClosed) return emptyList()
         val (floatBuffer, scaleX, scaleY) = tile.toTopLeftLetterboxFloatBuffer(MODEL_WIDTH, MODEL_HEIGHT)
         val shape = longArrayOf(1, 3, MODEL_HEIGHT.toLong(), MODEL_WIDTH.toLong())
-        var inputTensor: OnnxTensor? = null
-        return try {
-            inputTensor = OnnxTensor.createTensor(ortEnvironment, floatBuffer, shape)
-            val results = ortSession.run(mapOf(INPUT_NAME to inputTensor))
-            val parsed = mutableListOf<PersonGenderBox>()
+        return synchronized(sessionLock) {
+            if (isClosed) return@synchronized emptyList()
+            var inputTensor: OnnxTensor? = null
+            var results: OrtSession.Result? = null
+            try {
+                inputTensor = OnnxTensor.createTensor(ortEnvironment, floatBuffer, shape)
+                results = ortSession.run(mapOf(INPUT_NAME to inputTensor))
+                val parsed = mutableListOf<PersonGenderBox>()
 
-            HEAD_NAMES.forEachIndexed { headIndex, outputName ->
-                val tensorOpt = results.get(outputName)
-                if (tensorOpt.isPresent) {
-                    @Suppress("UNCHECKED_CAST")
-                    val raw = (tensorOpt.get().value as Array<Array<Array<FloatArray>>>)[0]
-                    val gridH = raw[0].size
-                    val gridW = raw[0][0].size
-                    val flattened = Array(raw.size) { c ->
-                        val flat = FloatArray(gridH * gridW)
-                        for (y in 0 until gridH) {
-                            System.arraycopy(raw[c][y], 0, flat, y * gridW, gridW)
+                HEAD_NAMES.forEachIndexed { headIndex, outputName ->
+                    val tensorOpt = results.get(outputName)
+                    if (tensorOpt.isPresent) {
+                        @Suppress("UNCHECKED_CAST")
+                        val raw = (tensorOpt.get().value as Array<Array<Array<FloatArray>>>)[0]
+                        val gridH = raw[0].size
+                        val gridW = raw[0][0].size
+                        val flattened = Array(raw.size) { c ->
+                            val flat = FloatArray(gridH * gridW)
+                            for (y in 0 until gridH) {
+                                System.arraycopy(raw[c][y], 0, flat, y * gridW, gridW)
+                            }
+                            flat
                         }
-                        flat
-                    }
-                    parsed.addAll(
-                        decodeHead(
-                            headTensor = flattened,
-                            gridH = gridH,
-                            gridW = gridW,
-                            headIndex = headIndex,
-                            scaleX = scaleX,
-                            scaleY = scaleY,
-                            offsetY = offsetY,
-                            maxWidth = fullW,
-                            maxHeight = fullH,
-                            threshold = confidenceThreshold
+                        parsed.addAll(
+                            decodeHead(
+                                headTensor = flattened,
+                                gridH = gridH,
+                                gridW = gridW,
+                                headIndex = headIndex,
+                                scaleX = scaleX,
+                                scaleY = scaleY,
+                                offsetY = offsetY,
+                                maxWidth = fullW,
+                                maxHeight = fullH,
+                                threshold = confidenceThreshold
+                            )
                         )
-                    )
+                    }
                 }
+                parsed
+            } catch (e: Exception) {
+                Log.e(TAG, "PordaV4x3 inference failed", e)
+                emptyList()
+            } finally {
+                try { results?.close() } catch (_: Exception) {}
+                try { inputTensor?.close() } catch (_: Exception) {}
             }
-            results.close()
-            parsed
-        } catch (e: Exception) {
-            Log.e(TAG, "PordaV4x3 inference failed", e)
-            emptyList()
-        } finally {
-            inputTensor?.close()
         }
     }
 
     fun close() {
+        if (isClosed) return
         isClosed = true
-        try {
-            ortSession.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error closing GenderPersonDetector session", e)
-        }
+        Thread({
+            synchronized(sessionLock) {
+                try {
+                    ortSession.close()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error closing GenderPersonDetector session", e)
+                }
+            }
+        }, "GenderPersonClose").apply { isDaemon = true }.start()
     }
 }
