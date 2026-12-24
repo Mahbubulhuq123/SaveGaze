@@ -1,11 +1,11 @@
 ﻿{
     "installerSize":  182256640,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.5.5: re-asserts HWND_TOPMOST + immediate Update() on the blur overlay so maximized browsers cannot cover blur boxes, adds a 1.5s timeout on Windows MediaSession polling to prevent scan-loop stalls, and logs scan errors and blur counts to savegaze-diag.log and Home \u0026 Health.",
-    "tagName":  "pc-v1.5.5",
-    "publishedAt":  "2026-12-24T15:26:29Z",
-    "versionName":  "1.5.5",
-    "versionCode":  10505,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-Extension.zip"
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.6/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.6/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.5.6: fixes the live screen-blur crash (InvalidOperationException: Object is currently in use elsewhere) caused by concurrent NudeNet, PordaV4x3, and SwiftFormer threads sharing a single GDI+ Bitmap handle.",
+    "tagName":  "pc-v1.5.6",
+    "publishedAt":  "2026-12-24T15:54:51Z",
+    "versionName":  "1.5.6",
+    "versionCode":  10506,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.6/SaveGaze-Extension.zip"
 }

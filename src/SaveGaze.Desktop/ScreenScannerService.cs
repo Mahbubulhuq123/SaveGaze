@@ -641,9 +641,13 @@ public sealed class ScreenScannerService : IDisposable
             }
         }
 
+        // GDI+ Bitmap is not thread-safe: give each concurrent ONNX task its own Bitmap handle to avoid InvalidOperationException
+        using var genderBmp = new Bitmap(bmp);
+        using var sceneBmp = runSceneClassifier ? new Bitmap(bmp) : null;
+
         var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: runTiles));
-        var genderTask = Task.Run(() => _genderDetector.Detect(bmp, includeTiles: runTiles, sampler: sampler));
-        var sceneTask = Task.Run(() => runSceneClassifier ? _sceneDetector.Classify(bmp, fgLocalBounds) : null);
+        var genderTask = Task.Run(() => _genderDetector.Detect(genderBmp, includeTiles: runTiles, sampler: sampler));
+        var sceneTask = Task.Run(() => sceneBmp != null ? _sceneDetector.Classify(sceneBmp, fgLocalBounds) : null);
         await Task.WhenAll(nudeTask, genderTask, sceneTask);
 
         var detections = nudeTask.Result;
