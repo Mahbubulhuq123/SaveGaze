@@ -298,7 +298,15 @@ public sealed class OverlayManager : IDisposable
             var prev = Region;
             Region = newRegion;
             prev?.Dispose();
+
+            // Re-assert topmost Z-order so maximized browsers/players cannot cover the blur overlay
+            NativeMethods.SetWindowPos(
+                Handle,
+                NativeMethods.HWND_TOPMOST,
+                0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
             Invalidate();
+            Update();
         }
 
         protected override void OnPaint(PaintEventArgs e)

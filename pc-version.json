@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  182255616,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.5.4: removes the dark background from the emerald and gold SaveGaze (حفظ البصر) shield icon so it renders cleanly with full transparency across desktop, taskbar, tray, header, installer, and browser extension.",
-    "tagName":  "pc-v1.5.4",
-    "publishedAt":  "2026-12-23T13:38:40Z",
-    "versionName":  "1.5.4",
-    "versionCode":  10504,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.4/SaveGaze-Extension.zip"
+    "installerSize":  182256640,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.5.5: re-asserts HWND_TOPMOST + immediate Update() on the blur overlay so maximized browsers cannot cover blur boxes, adds a 1.5s timeout on Windows MediaSession polling to prevent scan-loop stalls, and logs scan errors and blur counts to savegaze-diag.log and Home \u0026 Health.",
+    "tagName":  "pc-v1.5.5",
+    "publishedAt":  "2026-12-24T15:26:29Z",
+    "versionName":  "1.5.5",
+    "versionCode":  10505,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.5.5/SaveGaze-Extension.zip"
 }

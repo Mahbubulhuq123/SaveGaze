@@ -1707,8 +1707,16 @@ public sealed class MainForm : Form
             _lblHealthSkip.ForeColor = snap.ActiveSkipMatchInfo != null ? AccentEmerald : TextMuted;
             _lblSkipLiveInfo.Text = snap.ActiveSkipMatchInfo ?? "Windows MediaSession sync ready (Chrome, Brave, Edge, Firefox, VLC, Stremio)";
             long ageMs = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - snap.LastFrameAtMs);
-            _lblHealthScan.Text = snap.LastFrameAtMs == 0 ? "Waiting..." : (ageMs < 2000 ? $"Just now ({snap.ActiveBlurBoxCount} blur regions)" : $"{ageMs / 1000}s ago");
-            _lblHealthScan.ForeColor = TextPrimary;
+            if (!string.IsNullOrWhiteSpace(snap.LastError))
+            {
+                _lblHealthScan.Text = $"Scan error: {snap.LastError}";
+                _lblHealthScan.ForeColor = AccentCrimson;
+            }
+            else
+            {
+                _lblHealthScan.Text = snap.LastFrameAtMs == 0 ? "Waiting..." : (ageMs < 2000 ? $"Just now ({snap.ActiveBlurBoxCount} blur regions)" : $"{ageMs / 1000}s ago");
+                _lblHealthScan.ForeColor = TextPrimary;
+            }
             _trayStatusItem.Text = _config.ProtectionEnabled ? $"Status: Active ({snap.ActiveBlurBoxCount} blurs)" : "Status: Paused";
         }
         _lblHealthBlocks.Text = $"{_config.TotalBlockedCount} blocked · {_config.CustomKeywords.Count} keywords · {_config.CustomWebsites.Count} sites · {_config.CustomSkipEntries.Count} skips · {_config.SevereNudityTitles.Count + SevereNudityRules.DefaultSevereNudityTitles.Count} severe titles";

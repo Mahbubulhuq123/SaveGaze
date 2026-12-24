@@ -103,6 +103,9 @@ public sealed class ScreenScannerService : IDisposable
     private string? _lastPublishedSkipInfo;
     private volatile bool _hasTimestampMatchActive;
     private volatile bool _lastBrowserHasActiveMedia;
+    private int _lastLoggedBlurCount = -1;
+    private string _lastLoggedErr = "";
+    private long _lastLoggedErrMs;
 
     private readonly List<TrackedBoxState> _trackedBoxes = [];
 
@@ -353,7 +356,7 @@ public sealed class ScreenScannerService : IDisposable
                 }
 
                 PlaybackSnapshot? browserMediaSnap = ContentGuardLists.DesktopBrowserProcesses.Contains(fgProc)
-                    ? await WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(fgProc, fgTitle)
+                    ? await GetMediaSnapshotWithTimeoutAsync(fgProc, fgTitle)
                     : null;
                 bool hasActiveBrowserMedia = browserMediaSnap is { FromMediaSession: true, MatchesProcess: true, IsPlaying: true } &&
                     (browserMediaSnap.DurationMs == 0L || browserMediaSnap.DurationMs >= 60_000L);
@@ -386,9 +389,30 @@ public sealed class ScreenScannerService : IDisposable
             }
             catch (Exception ex)
             {
+                long errNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (!string.Equals(ex.Message, _lastLoggedErr, StringComparison.Ordinal) || errNow - _lastLoggedErrMs >= 5000)
+                {
+                    _lastLoggedErr = ex.Message;
+                    _lastLoggedErrMs = errNow;
+                    DiagLog.Write($"SCAN ERROR proc={_lastForegroundProc}: {ex.GetType().Name}: {ex.Message}");
+                }
                 PublishHealth(_activeBlurBoxes.Count, ex.Message);
                 await Task.Delay(500, ct);
             }
+        }
+    }
+
+    private static async Task<PlaybackSnapshot?> GetMediaSnapshotWithTimeoutAsync(string fgProc, string fgTitle)
+    {
+        try
+        {
+            var task = WindowsMediaSessionBridge.GetActivePlaybackSnapshotAsync(fgProc, fgTitle);
+            var completed = await Task.WhenAny(task, Task.Delay(1500));
+            return completed == task ? await task : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -758,6 +782,12 @@ public sealed class ScreenScannerService : IDisposable
         {
             _settledTilePassDone = true;
             _staticCleanConfirmed = boxesToApply.Count == 0;
+        }
+
+        if (boxesToApply.Count != _lastLoggedBlurCount)
+        {
+            _lastLoggedBlurCount = boxesToApply.Count;
+            DiagLog.Write($"BLUR count={boxesToApply.Count} raw={filtered.MergedBlurBoxes.Count} dets={detections.Count} persons={personBoxes.Count} proc={fgProc} static={isStatic} cut={isSceneCut} cleanCap={_overlay.IsCleanCapture}");
         }
 
         if (boxesToApply.Count > 0)
