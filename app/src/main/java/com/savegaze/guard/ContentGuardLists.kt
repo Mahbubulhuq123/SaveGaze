@@ -220,4 +220,15 @@ object ContentGuardLists {
         "net.one97.paytm",
         "in.org.npci.upiapp"
     )
+
+    val TRUSTED_FINANCE_APP_LABELS: Set<String> = setOf(
+        "rocket", "রকেট",
+        "nexuspay", "nexus pay", "নেক্সাসপে",
+        "bkash", "বিকাশ",
+        "nagad", "নগদ",
+        "upay", "উপায়",
+        "cellfin", "citytouch", "city touch",
+        "astha", "skybanking", "ok wallet", "mcash", "myprime", "tap",
+        "google wallet", "gpay", "paypal", "paytm", "phonepe"
+    )
 }

@@ -1134,4 +1134,37 @@ class HybridGenderFilterTest {
         val box = filtered.mergedBlurBoxes.first()
         assertTrue("Blur box left edge must reach <= 485 to cover angled chest: $box", box.x1 <= 485f)
     }
+
+    @Test
+    fun nonHumanMaskedOrCartoonFacesRejectedWhileRealAndBwFacesPass() {
+        assertFalse(ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(0.000f, 0.45f)) // Dr. Doom mask 1
+        assertFalse(ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(0.095f, 0.40f)) // Dr. Doom mask 2
+        assertFalse(ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(0.000f, 0.90f)) // Sk Sajit green cartoon
+        assertTrue(ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(0.818f, 0.60f))  // Real color face
+        assertTrue(ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(0.000f, 0.02f))  // True B&W photo
+    }
+
+    @Test
+    fun ambiguousPordaFemaleWithSingleCoveredPocketCueDoesNotBlurInFemaleOnly() {
+        val ambigPordaF = PersonGenderBox(PersonGender.FEMALE, 0.60f, BoundingBox(134f, 301f, 985f, 1186f), 0.18f)
+        val face = Detection(NudeLabel.FACE_FEMALE, 0.784f, BoundingBox(392f, 374f, 610f, 590f))
+        val pocketCue = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.42f, BoundingBox(400f, 700f, 600f, 890f))
+
+        val filteredAmbig = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, pocketCue),
+            personDetections = listOf(ambigPordaF),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Ambiguous Qazi cream jacket pocket cue must NOT blur", filteredAmbig.hasNsfwContent)
+
+        val clearPordaF = PersonGenderBox(PersonGender.FEMALE, 0.90f, BoundingBox(134f, 301f, 985f, 1186f), 0.01f)
+        val filteredClear = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(face, pocketCue),
+            personDetections = listOf(clearPordaF),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Clear female detection must still blur", filteredClear.hasNsfwContent)
+    }
 }

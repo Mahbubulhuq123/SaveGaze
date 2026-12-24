@@ -390,4 +390,17 @@ class ContentGuardRulesTest {
             )
         )
     }
+
+    @Test
+    fun launcherFinanceIconClickMatchesBankingAppsAndIgnoresOthers() {
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Rocket"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Rocket, 1 notification"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "NexusPay"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.google.android.apps.nexuslauncher", "bKash"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "রকেট"))
+
+        assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.android.chrome", "Rocket"))
+        assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Facebook"))
+        assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Rocket League Sideswipe Game"))
+    }
 }

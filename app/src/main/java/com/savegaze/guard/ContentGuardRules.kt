@@ -332,4 +332,17 @@ object ContentGuardRules {
             lower.contains("permissioncontroller") ||
             lower == "com.google.android.gms"
     }
+
+    fun isLauncherFinanceIconClick(eventPkg: String?, labelText: String?): Boolean {
+        val pkg = eventPkg?.trim()?.lowercase().orEmpty()
+        val isLauncher = pkg.contains("launcher") || pkg == "com.miui.home" ||
+            pkg.contains("trebuchet") || pkg.endsWith(".home")
+        if (!isLauncher) return false
+        val raw = labelText?.trim()?.lowercase().orEmpty()
+        if (raw.isEmpty() || raw.length > 64) return false
+        val primary = raw.substringBefore(',').substringBefore('\n').trim()
+        return ContentGuardLists.TRUSTED_FINANCE_APP_LABELS.any { lbl ->
+            primary == lbl || primary.startsWith("$lbl (") || primary.startsWith("$lbl:")
+        }
+    }
 }

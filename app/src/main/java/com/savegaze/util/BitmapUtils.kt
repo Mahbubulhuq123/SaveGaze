@@ -356,6 +356,11 @@ object ExposureAndFacialHairRules {
     fun isWashedOutWatermarkFace(p05Luma: Float, p90Luma: Float): Boolean =
         p05Luma > 110f && (p90Luma - p05Luma) < 85f
 
+    fun isRealHumanSkinFaceMetrics(
+        warmOrStageSkinFrac: Float,
+        surroundingChromaticFrac: Float
+    ): Boolean = warmOrStageSkinFrac >= 0.22f || surroundingChromaticFrac < 0.08f
+
     fun isFemaleExposedNeckToAnkle(
         neckRatio: Float,
         vneckRatio: Float,
@@ -453,6 +458,73 @@ private fun isStageLitFaceSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
     return (r >= g + 10) && (r >= b - 8) && (cb in 70..158) && (cr in 130..185)
+}
+
+/**
+ * Returns false for non-human metallic/masked/green-cartoon faces inside color scenes
+ * (e.g. Dr. Doom mask, green workout cartoon), while keeping real skin faces and B&W photos.
+ */
+fun Bitmap.isRealHumanSkinFace(faceBox: BoundingBox): Boolean {
+    val bW = this.width
+    val bH = this.height
+    val fw = maxOf(faceBox.width, 1f)
+    val fh = maxOf(faceBox.height, 1f)
+    val fl = (faceBox.x1 + fw * 0.20f).toInt().coerceIn(0, bW - 1)
+    val fr = (faceBox.x2 - fw * 0.20f).toInt().coerceIn(fl + 1, bW)
+    val ft = (faceBox.y1 + fh * 0.20f).toInt().coerceIn(0, bH - 1)
+    val fb = (faceBox.y2 - fh * 0.18f).toInt().coerceIn(ft + 1, bH)
+    if (fr - fl < 4 || fb - ft < 4) return true
+
+    val sx = maxOf(1, (fr - fl) / 14)
+    val sy = maxOf(1, (fb - ft) / 14)
+    var skinHits = 0
+    var total = 0
+    var yy = ft
+    while (yy < fb) {
+        var xx = fl
+        while (xx < fr) {
+            val p = this.getPixel(xx, yy)
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            if (isWarmOrDeepSkinPixel(r, g, b) || isStageLitFaceSkinPixel(r, g, b)) skinHits++
+            total++
+            xx += sx
+        }
+        yy += sy
+    }
+    if (total < 8) return true
+    val skinFrac = skinHits.toFloat() / total.toFloat()
+    if (skinFrac >= 0.22f) return true
+
+    val ex1 = (faceBox.x1 - fw * 0.60f).toInt().coerceIn(0, bW - 1)
+    val ey1 = (faceBox.y1 - fh * 0.60f).toInt().coerceIn(0, bH - 1)
+    val ex2 = (faceBox.x2 + fw * 0.60f).toInt().coerceIn(ex1 + 1, bW)
+    val ey2 = (faceBox.y2 + fh * 0.60f).toInt().coerceIn(ey1 + 1, bH)
+    val csx = maxOf(1, (ex2 - ex1) / 12)
+    val csy = maxOf(1, (ey2 - ey1) / 12)
+    var chromaHits = 0
+    var chromaTotal = 0
+    var cy = ey1
+    while (cy < ey2) {
+        var cx = ex1
+        while (cx < ex2) {
+            val p = this.getPixel(cx, cy)
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            if (maxC > 15) {
+                chromaTotal++
+                if (maxC - minC >= 18) chromaHits++
+            }
+            cx += csx
+        }
+        cy += csy
+    }
+    val chromaFrac = if (chromaTotal > 0) chromaHits.toFloat() / chromaTotal.toFloat() else 0f
+    return ExposureAndFacialHairRules.isRealHumanSkinFaceMetrics(skinFrac, chromaFrac)
 }
 
 /**
@@ -605,8 +677,12 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
-                        if (kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 22f &&
-                            kotlin.math.abs(yLuma - refY) <= 62f
+                        val dy = yLuma - refY
+                        val isWarmLitPaleCloth = !useStageLit && dy > 12f && (refCr - cr) > 4f
+                        val dyMax = if (useStageLit) 46f else 32f
+                        if (!isWarmLitPaleCloth &&
+                            kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 22f &&
+                            dy in -58f..dyMax
                         ) {
                             matched++
                         }

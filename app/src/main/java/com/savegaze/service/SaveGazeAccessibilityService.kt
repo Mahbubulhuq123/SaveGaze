@@ -600,6 +600,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastCastGrantedMs = 0L
     private var stopCastDebounceJob: Job? = null
     private var financeVpnResumeJob: Job? = null
+    @Volatile private var preemptiveFinanceLaunchUntilMs = 0L
     @Volatile private var intimateActionMode = IntimateActionMode.SMART_CONTEXT
     @Volatile private var drmAppPolicy = DrmAppPolicy.WARN_ONLY
     @Volatile private var lastTreeHints: Set<String> = emptySet()
@@ -873,6 +874,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: ""
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg.isNotBlank()) {
+            val clickedLabel = buildString {
+                event.contentDescription?.let { append(it).append(' ') }
+                event.text?.forEach { append(it).append(' ') }
+            }.trim()
+            if (ContentGuardRules.isLauncherFinanceIconClick(pkg, clickedLabel)) {
+                preemptivelyPauseVpnForFinanceLaunch()
+            }
+        }
         if (pkg.isNotBlank()) {
             syncFinanceVpnState(pkg)
         }
@@ -1511,8 +1521,25 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         null
     }
 
+    private fun preemptivelyPauseVpnForFinanceLaunch() {
+        preemptiveFinanceLaunchUntilMs = System.currentTimeMillis() + 4_500L
+        financeVpnResumeJob?.cancel()
+        financeVpnResumeJob = null
+        if (SaveGazeVpnService.isRunningFlow.value) {
+            SaveGazeVpnService.pauseForFinanceApp(applicationContext)
+        }
+        financeVpnResumeJob = serviceScope.launch {
+            delay(4_600L)
+            val curr = activeWindowPackage()
+            if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(curr)) {
+                SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
+            }
+        }
+    }
+
     private fun syncFinanceVpnState(pkg: String) {
         if (ContentGuardRules.isTrustedFinanceApp(pkg)) {
+            preemptiveFinanceLaunchUntilMs = 0L
             financeVpnResumeJob?.cancel()
             financeVpnResumeJob = null
             if (SaveGazeVpnService.isRunningFlow.value) {
@@ -1532,13 +1559,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (activePkg != null && ContentGuardRules.shouldKeepFinanceVpnPause(activePkg)) {
                 return
             }
+            if (System.currentTimeMillis() < preemptiveFinanceLaunchUntilMs &&
+                pkg != packageName &&
+                pkg !in ContentGuardLists.BROWSER_PACKAGES
+            ) {
+                return
+            }
             if ((pkg == packageName && activePkg == packageName) || pkg in ContentGuardLists.BROWSER_PACKAGES) {
+                preemptiveFinanceLaunchUntilMs = 0L
                 financeVpnResumeJob?.cancel()
                 financeVpnResumeJob = null
                 SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
             } else if (financeVpnResumeJob?.isActive != true) {
                 financeVpnResumeJob = serviceScope.launch {
-                    delay(900L)
+                    delay(2_500L)
                     val curr = activeWindowPackage() ?: pkg
                     if (SaveGazeVpnService.isPausedForFinance() && !ContentGuardRules.shouldKeepFinanceVpnPause(curr)) {
                         SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
