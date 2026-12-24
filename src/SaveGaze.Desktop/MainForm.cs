@@ -1738,6 +1738,17 @@ public sealed class MainForm : Form
         _exitController.TriggerIntimateAction(new IntimateSignals(true, true, $"Intimate Caption ({caption})", 0.85f, false));
     }
 
+    public string? ScanImageFromPipe(string base64OrDataUrl)
+    {
+        if (_scanner == null) return null;
+        try { return _scanner.ScanEncodedImageJson(base64OrDataUrl); }
+        catch (Exception ex)
+        {
+            DiagLog.Write($"EXT SCAN ERROR: {ex.GetType().Name}: {ex.Message}");
+            return """{"status":"error","error":"scan failed"}""";
+        }
+    }
+
     private void ToggleMasterProtection() => SetMasterProtectionFromToggle(!_config.ProtectionEnabled);
 
     private void SetMasterProtectionFromToggle(bool wantOn)

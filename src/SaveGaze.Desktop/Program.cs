@@ -75,6 +75,7 @@ internal static class Program
         bool tamperRestarted = args.Any(a => a.Equals("--tamper-restarted", StringComparison.OrdinalIgnoreCase));
         var form = new MainForm(startMinimized: minimized, tamperRestarted: tamperRestarted);
         StartPipeListener(form);
+        StartScanPipeListener(form);
         Application.Run(form);
         return 0;
     }
@@ -176,6 +177,50 @@ internal static class Program
                 catch
                 {
                     await Task.Delay(400);
+                }
+            }
+        });
+    }
+
+    private static NamedPipeServerStream CreateUserAccessibleScanPipe()
+    {
+        var security = new PipeSecurity();
+        var user = WindowsIdentity.GetCurrent().User;
+        if (user != null)
+        {
+            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        }
+        return NamedPipeServerStreamAcl.Create(
+            BrandConfig.ScanPipeName,
+            PipeDirection.InOut,
+            2,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,
+            0,
+            0,
+            security);
+    }
+
+    private static void StartScanPipeListener(MainForm form)
+    {
+        Task.Run(async () =>
+        {
+            while (!form.IsDisposed)
+            {
+                try
+                {
+                    using var server = CreateUserAccessibleScanPipe();
+                    await server.WaitForConnectionAsync();
+                    using var reader = new StreamReader(server, System.Text.Encoding.UTF8, false, 65536, leaveOpen: true);
+                    using var writer = new StreamWriter(server, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
+                    string? line = await reader.ReadLineAsync();
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    string reply = form.ScanImageFromPipe(line) ?? """{"status":"ok","blur":false,"boxes":[]}""";
+                    await writer.WriteLineAsync(reply);
+                }
+                catch
+                {
+                    await Task.Delay(250);
                 }
             }
         });

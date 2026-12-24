@@ -105,6 +105,12 @@ public static class NativeMessagingHost
                     hasPassword = !string.IsNullOrWhiteSpace(cfg.PasswordHash),
                     config = new
                     {
+                        protectionEnabled = cfg.ProtectionEnabled,
+                        genderFilter = cfg.GenderFilter.ToString(),
+                        blurStyle = cfg.BlurStyle.ToString(),
+                        blurOpacity = cfg.BlurOpacity,
+                        blurRadius = cfg.BlurRadius,
+                        blurFaces = cfg.BlurFaces,
                         uninstallProtection = cfg.TamperGuardEnabled,
                         standardBlocking = cfg.KeywordBlockerEnabled || cfg.WebsiteBlockerEnabled,
                         websiteBlocker = cfg.WebsiteBlockerEnabled,
@@ -195,12 +201,35 @@ public static class NativeMessagingHost
                 NotifyDesktopService($"intimate_caption:{caption}");
                 return JsonSerializer.Serialize(new { status = "ok" });
 
+            case "scan_image":
+                string imgB64 = data.TryGetProperty("imageBase64", out var ibEl) ? (ibEl.GetString() ?? "") : "";
+                if (string.IsNullOrWhiteSpace(imgB64))
+                    return """{"status":"ok","blur":false,"boxes":[]}""";
+                return ForwardScanToDesktop(imgB64);
+
             case "enforce_extension":
             case "extension_uninstalled":
                 return JsonSerializer.Serialize(new { status = "ok" });
 
             default:
                 return JsonSerializer.Serialize(new { status = "error", error = $"Unknown command: {cmd}" });
+        }
+    }
+
+    private static string ForwardScanToDesktop(string imageBase64)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", BrandConfig.ScanPipeName, PipeDirection.InOut);
+            client.Connect(2500);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), 65536, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(client, Encoding.UTF8, false, 4096, leaveOpen: true);
+            writer.WriteLine(imageBase64);
+            return reader.ReadLine() ?? """{"status":"ok","blur":false,"boxes":[]}""";
+        }
+        catch
+        {
+            return """{"status":"ok","blur":false,"boxes":[]}""";
         }
     }
 

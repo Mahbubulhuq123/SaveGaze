@@ -147,6 +147,93 @@ public sealed class ScreenScannerService : IDisposable
         _loopTask = Task.Run(() => ScanLoopAsync(_cts.Token));
     }
 
+    /// <summary>
+    /// Scans an encoded image (from the SaveGaze browser extension) using the already-loaded
+    /// NudeNet + PordaV4x3 detectors and returns normalized blur boxes as compact JSON.
+    /// </summary>
+    public string ScanEncodedImageJson(string base64OrDataUrl)
+    {
+        var cfg = _getConfig();
+        if (!cfg.ProtectionEnabled || cfg.GenderFilter == GenderFilter.None)
+        {
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                status = "ok",
+                blur = false,
+                style = cfg.BlurStyle.ToString(),
+                opacity = cfg.BlurOpacity,
+                radius = cfg.BlurRadius,
+                boxes = Array.Empty<object>()
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(base64OrDataUrl))
+        {
+            return """{"status":"error","error":"empty image"}""";
+        }
+
+        string b64 = base64OrDataUrl.Trim();
+        int comma = b64.IndexOf(',');
+        if (b64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && comma >= 0)
+        {
+            b64 = b64[(comma + 1)..];
+        }
+
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(b64); }
+        catch { return """{"status":"error","error":"invalid base64"}"""; }
+
+        if (bytes.Length < 64 || bytes.Length > 2 * 1024 * 1024)
+        {
+            return """{"status":"ok","blur":false,"boxes":[]}""";
+        }
+
+        using var ms = new MemoryStream(bytes);
+        using var loaded = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
+        using var bmp = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.DrawImage(loaded, 0, 0, bmp.Width, bmp.Height);
+        }
+
+        if (bmp.Width < 48 || bmp.Height < 48)
+        {
+            return """{"status":"ok","blur":false,"boxes":[]}""";
+        }
+
+        var sampler = ModelPathLocator.CaptureSampler(bmp);
+        _nudeDetector.ConfidenceThreshold = cfg.Sensitivity;
+        _genderDetector.ConfidenceThreshold = Math.Clamp(cfg.Sensitivity + 0.02f, 0.22f, 0.45f);
+
+        using var genderBmp = new Bitmap(bmp);
+        var detections = _nudeDetector.Detect(bmp, sampler, includeQuadrants: false);
+        var personBoxes = _genderDetector.Detect(genderBmp, includeTiles: false, sampler: sampler);
+        var filtered = NudeNetFilterEngine.FilterDetectionsPure(
+            detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler);
+
+        float invW = 1f / bmp.Width;
+        float invH = 1f / bmp.Height;
+        var normBoxes = filtered.MergedBlurBoxes
+            .Select(b => new
+            {
+                x1 = Math.Clamp(b.X1 * invW, 0f, 1f),
+                y1 = Math.Clamp(b.Y1 * invH, 0f, 1f),
+                x2 = Math.Clamp(b.X2 * invW, 0f, 1f),
+                y2 = Math.Clamp(b.Y2 * invH, 0f, 1f)
+            })
+            .ToArray();
+
+        return System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status = "ok",
+            blur = normBoxes.Length > 0,
+            style = cfg.BlurStyle.ToString(),
+            opacity = cfg.BlurOpacity,
+            radius = cfg.BlurRadius,
+            boxes = normBoxes
+        });
+    }
+
     public void SyncConfig()
     {
         var cfg = _getConfig();

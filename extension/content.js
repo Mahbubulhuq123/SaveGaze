@@ -263,6 +263,107 @@
     updateTimer();
   }
 
+  function applyImgBlurFilter(img, res) {
+    const style = res.style || settings?.blurStyle || "SolidBlack";
+    const opacity = typeof res.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
+    const radius = Math.max(12, typeof res.radius === "number" ? res.radius : (settings?.blurRadius ?? 24));
+    if (style === "SolidBlack" && opacity >= 90) {
+      img.style.filter = "brightness(0)";
+    } else if (style === "SolidBlack") {
+      img.style.filter = `blur(${radius}px) brightness(${Math.max(0.08, 1 - opacity / 100).toFixed(2)})`;
+    } else if (style === "LightCensor") {
+      img.style.filter = `blur(${radius}px) brightness(1.35)`;
+    } else {
+      img.style.filter = `blur(${radius}px) brightness(0.45)`;
+    }
+    img.dataset.sgBlurred = "1";
+  }
+
+  function clearImgBlurFilter(img) {
+    if (img.dataset.sgBlurred === "1") {
+      img.style.filter = "";
+      delete img.dataset.sgBlurred;
+    }
+  }
+
+  function setupDomImageBlur() {
+    if (!settings?.protectionEnabled || !settings?.genderFilter || settings.genderFilter === "None") {
+      return;
+    }
+
+    const inspectImg = (img) => {
+      if (!(img instanceof HTMLImageElement)) return;
+      const src = img.currentSrc || img.src || "";
+      if (!src || src.startsWith("data:image/svg")) return;
+
+      const rect = img.getBoundingClientRect();
+      const natOk = img.naturalWidth >= 64 && img.naturalHeight >= 64;
+      const renOk = rect.width >= 64 && rect.height >= 64;
+      if (!natOk && !renOk) return;
+
+      if (img.dataset.sgSrc === src) return;
+      img.dataset.sgSrc = src;
+
+      const dataUrl = src.startsWith("data:image/") ? src : "";
+      chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
+        if (chrome.runtime.lastError || !res) return;
+        if ((img.currentSrc || img.src || "") !== src) return;
+        if (res.blur) {
+          applyImgBlurFilter(img, res);
+        } else {
+          clearImgBlurFilter(img);
+        }
+      });
+    };
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) inspectImg(entry.target);
+        }
+      },
+      { rootMargin: "200px" }
+    );
+
+    const watchImg = (img) => {
+      if (!(img instanceof HTMLImageElement)) return;
+      if (img.dataset.sgObserved === "1") {
+        const src = img.currentSrc || img.src || "";
+        if (src && src !== img.dataset.sgSrc) inspectImg(img);
+        return;
+      }
+      img.dataset.sgObserved = "1";
+      io.observe(img);
+      img.addEventListener("load", () => {
+        const src = img.currentSrc || img.src || "";
+        if (src && src !== img.dataset.sgSrc) inspectImg(img);
+      });
+    };
+
+    document.querySelectorAll("img").forEach(watchImg);
+
+    const mo = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.type === "attributes" && m.target instanceof HTMLImageElement) {
+          watchImg(m.target);
+          continue;
+        }
+        for (const node of m.addedNodes) {
+          if (node instanceof HTMLImageElement) watchImg(node);
+          else if (node instanceof Element) node.querySelectorAll("img").forEach(watchImg);
+        }
+      }
+    });
+    if (document.body || document.documentElement) {
+      mo.observe(document.body || document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "srcset"]
+      });
+    }
+  }
+
   async function init() {
     await loadSettings();
     const lockoutStatus = await checkLockout();
@@ -276,6 +377,7 @@
     if (!pageBlocked) {
       setupLiveSearchInputGuard();
       setupCaptionObserver();
+      setupDomImageBlur();
     }
   }
 

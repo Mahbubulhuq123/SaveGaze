@@ -7,6 +7,12 @@ const CROSS_BLOCK_LIMIT = 5;
 const CROSS_BLOCK_WINDOW_MS = 10 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {
+  protectionEnabled: false,
+  genderFilter: "None",
+  blurStyle: "SolidBlack",
+  blurOpacity: 100,
+  blurRadius: 24,
+  blurFaces: false,
   standardBlocking: false,
   blockIncognito: false,
   crossBlockLimit: false,
@@ -67,6 +73,12 @@ async function getMergedSettings() {
       const merged = {
         ...DEFAULT_SETTINGS,
         ...settings,
+        protectionEnabled: resp.config.protectionEnabled ?? settings.protectionEnabled,
+        genderFilter: resp.config.genderFilter ?? settings.genderFilter,
+        blurStyle: resp.config.blurStyle ?? settings.blurStyle,
+        blurOpacity: resp.config.blurOpacity ?? settings.blurOpacity,
+        blurRadius: resp.config.blurRadius ?? settings.blurRadius,
+        blurFaces: resp.config.blurFaces ?? settings.blurFaces,
         standardBlocking: resp.config.standardBlocking ?? settings.standardBlocking,
         blockIncognito: resp.config.blockIncognito ?? settings.blockIncognito,
         crossBlockLimit: resp.config.crossBlockLimit ?? settings.crossBlockLimit,
@@ -313,6 +325,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case "SCAN_IMAGE": {
+          const result = await scanImageForBlur(message.src || "", message.dataUrl || "");
+          sendResponse(result);
+          break;
+        }
+
         case "NATIVE_CHECK_STATUS": {
           try {
             const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: "check_status" });
@@ -378,3 +396,128 @@ chrome.management.onUninstalled.addListener(async (id) => {
 chrome.runtime.onStartup.addListener(async () => {
   await getMergedSettings();
 });
+
+// Persistent native port + sequential queue + bounded cache for 0ms re-scroll image blurring
+const scanCache = new Map();
+const MAX_SCAN_CACHE = 400;
+let scanPort = null;
+let scanQueue = Promise.resolve();
+let pendingScanResolve = null;
+
+function ensureScanPort() {
+  if (scanPort) return scanPort;
+  try {
+    scanPort = chrome.runtime.connectNative(NATIVE_HOST);
+    scanPort.onMessage.addListener((msg) => {
+      if (pendingScanResolve) {
+        const fn = pendingScanResolve;
+        pendingScanResolve = null;
+        fn(msg);
+      }
+    });
+    scanPort.onDisconnect.addListener(() => {
+      scanPort = null;
+      if (pendingScanResolve) {
+        const fn = pendingScanResolve;
+        pendingScanResolve = null;
+        fn({ status: "error", blur: false, boxes: [] });
+      }
+    });
+    return scanPort;
+  } catch {
+    scanPort = null;
+    return null;
+  }
+}
+
+function sendScanOverPort(imageBase64) {
+  return new Promise((resolve) => {
+    const port = ensureScanPort();
+    if (!port) {
+      resolve({ status: "error", blur: false, boxes: [] });
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (pendingScanResolve === done) {
+        pendingScanResolve = null;
+        resolve({ status: "timeout", blur: false, boxes: [] });
+      }
+    }, 6000);
+    const done = (msg) => {
+      clearTimeout(timer);
+      resolve(msg || { status: "ok", blur: false, boxes: [] });
+    };
+    pendingScanResolve = done;
+    try {
+      port.postMessage({ action: "scan_image", data: { imageBase64 } });
+    } catch {
+      clearTimeout(timer);
+      pendingScanResolve = null;
+      scanPort = null;
+      resolve({ status: "error", blur: false, boxes: [] });
+    }
+  });
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function resolveImageBase64(src, dataUrl) {
+  if (dataUrl && dataUrl.startsWith("data:image/") && !dataUrl.startsWith("data:image/svg")) {
+    return dataUrl;
+  }
+  if (!src) return null;
+  if (src.startsWith("data:image/") && !src.startsWith("data:image/svg")) {
+    return src;
+  }
+  if (!/^https?:\/\//i.test(src)) return null;
+  try {
+    const resp = await fetch(src, { credentials: "omit" });
+    if (!resp.ok) return null;
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    if (!ct.startsWith("image/") || ct.includes("svg")) return null;
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength < 64 || buf.byteLength > 1500000) return null;
+    return bytesToBase64(new Uint8Array(buf));
+  } catch {
+    return null;
+  }
+}
+
+function cacheKeyForImage(src, dataUrl) {
+  if (src && !src.startsWith("data:")) return src;
+  const raw = dataUrl || src || "";
+  return `${raw.length}:${raw.slice(0, 48)}:${raw.slice(-32)}`;
+}
+
+async function scanImageForBlur(src, dataUrl) {
+  const key = cacheKeyForImage(src, dataUrl);
+  if (key && scanCache.has(key)) return scanCache.get(key);
+
+  const imageBase64 = await resolveImageBase64(src, dataUrl);
+  if (!imageBase64 || imageBase64.length > 2100000) {
+    return { status: "ok", blur: false, boxes: [] };
+  }
+
+  const res = await new Promise((resolve) => {
+    scanQueue = scanQueue
+      .then(() => sendScanOverPort(imageBase64))
+      .then(resolve)
+      .catch(() => resolve({ status: "error", blur: false, boxes: [] }));
+  });
+
+  if (key && res?.status === "ok") {
+    if (scanCache.size >= MAX_SCAN_CACHE) {
+      const oldest = scanCache.keys().next().value;
+      scanCache.delete(oldest);
+    }
+    scanCache.set(key, res);
+  }
+  return res;
+}

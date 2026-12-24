@@ -11,8 +11,8 @@ public static class BrandConfig
     public const string Subtitle = "On-device screen shield and content guard";
     public const string ArabicTag = "حفظ البصر";
 
-    public const string AppVersion = "1.5.6";
-    public const int AppVersionCode = 10506;
+    public const string AppVersion = "1.6.0";
+    public const int AppVersionCode = 10600;
 
     // GitHub repository & PC release feed (isolated from Android v* releases via pc-v* tag prefix)
     public const string GitHubOwner = "Mahbubulhuq123";
@@ -29,6 +29,7 @@ public static class BrandConfig
     public const string RunRegistryValueName = "SaveGaze";
     public const string MutexName = @"Local\SaveGaze_PC_SingleInstance_v1";
     public const string PipeName = "SaveGazeIpcPipe_v1";
+    public const string ScanPipeName = "SaveGazeScanPipe_v1";
 
     // Legacy ContentGuard identifiers (migrated/disabled cleanly without altering C:\Users\user\ContentGuard files)
     public const string LegacyAppName = "ContentGuard";
