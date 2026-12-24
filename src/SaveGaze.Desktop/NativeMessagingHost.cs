@@ -12,6 +12,11 @@ namespace SaveGaze.Desktop;
 /// </summary>
 public static class NativeMessagingHost
 {
+    private static readonly object ScanPipeLock = new();
+    private static NamedPipeClientStream? _scanPipe;
+    private static StreamWriter? _scanWriter;
+    private static StreamReader? _scanReader;
+
     public static int RunLoop()
     {
         using var stdin = Console.OpenStandardInput();
@@ -88,6 +93,7 @@ public static class NativeMessagingHost
         switch (cmd)
         {
             case "ping":
+                _ = Task.Run(() => NotifyDesktopService("ext_heartbeat", 60));
                 return JsonSerializer.Serialize(new
                 {
                     status = "ok",
@@ -98,6 +104,7 @@ public static class NativeMessagingHost
 
             case "check_status":
             case "get_config":
+                _ = Task.Run(() => NotifyDesktopService("ext_heartbeat", 60));
                 return JsonSerializer.Serialize(new
                 {
                     status = "ok",
@@ -216,29 +223,58 @@ public static class NativeMessagingHost
         }
     }
 
+    private static void ResetScanPipeLocked()
+    {
+        try { _scanWriter?.Dispose(); } catch { }
+        try { _scanReader?.Dispose(); } catch { }
+        try { _scanPipe?.Dispose(); } catch { }
+        _scanWriter = null;
+        _scanReader = null;
+        _scanPipe = null;
+    }
+
     private static string ForwardScanToDesktop(string imageBase64)
     {
-        try
+        lock (ScanPipeLock)
         {
-            using var client = new NamedPipeClientStream(".", BrandConfig.ScanPipeName, PipeDirection.InOut);
-            client.Connect(5000);
-            using var writer = new StreamWriter(client, new UTF8Encoding(false), 65536, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(client, Encoding.UTF8, false, 4096, leaveOpen: true);
-            writer.WriteLine(imageBase64);
-            return reader.ReadLine() ?? """{"status":"error","blur":false,"boxes":[]}""";
-        }
-        catch (Exception ex)
-        {
-            return JsonSerializer.Serialize(new { status = "error", blur = false, boxes = Array.Empty<object>(), error = ex.Message });
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (_scanPipe == null || !_scanPipe.IsConnected || _scanWriter == null || _scanReader == null)
+                    {
+                        ResetScanPipeLocked();
+                        var pipe = new NamedPipeClientStream(".", BrandConfig.ScanPipeName, PipeDirection.InOut);
+                        pipe.Connect(4000);
+                        _scanPipe = pipe;
+                        _scanWriter = new StreamWriter(pipe, new UTF8Encoding(false), 65536, leaveOpen: true) { AutoFlush = true };
+                        _scanReader = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
+                    }
+
+                    _scanWriter.WriteLine(imageBase64);
+                    string? reply = _scanReader.ReadLine();
+                    if (reply != null) return reply;
+                    ResetScanPipeLocked();
+                }
+                catch (Exception ex)
+                {
+                    ResetScanPipeLocked();
+                    if (attempt == 1)
+                    {
+                        return JsonSerializer.Serialize(new { status = "error", blur = false, boxes = Array.Empty<object>(), error = ex.Message });
+                    }
+                }
+            }
+            return """{"status":"error","blur":false,"boxes":[]}""";
         }
     }
 
-    public static void NotifyDesktopService(string command)
+    public static void NotifyDesktopService(string command, int timeoutMs = 350)
     {
         try
         {
             using var client = new NamedPipeClientStream(".", BrandConfig.PipeName, PipeDirection.Out);
-            client.Connect(350);
+            client.Connect(timeoutMs);
             byte[] bytes = Encoding.UTF8.GetBytes(command + "\n");
             client.Write(bytes, 0, bytes.Length);
             client.Flush();

@@ -1079,6 +1079,35 @@ public sealed class SaveGazeRulesTests
         Assert.False(ContentGuardRules.MatchesBlockedSoftware("svchost", "svchost", "", "Host Process for Windows Services", "Microsoft Windows"));
     }
 
+    [Fact]
+    public void StandaloneWebImageBlursHeadlessCleavageThumbnailWhileDesktopRejectsMascot()
+    {
+        // Headless 175x135 cleavage crop (0 faces, photographic warm-skin texture, FemaleBreastCovered 0.45f)
+        var skinSampler = new TexturedSkinSampler(width: 175, height: 135);
+        var coveredChest = new Detection(NudeLabel.FemaleBreastCovered, 0.45f, new BoundingBox(35, 30, 140, 115));
+
+        // Ensure sampler represents a real photo (not flagged synthetic)
+        Assert.False(skinSampler.IsLikelySyntheticOrAnimation(coveredChest.Box, hasConfidentRealFace: false));
+
+        // Desktop full-screen mode (isStandaloneWebImage: false) keeps v5.12 mascot rejection
+        var desktopRes = NudeNetFilterEngine.FilterDetectionsPure(
+            [coveredChest], [], GenderFilter.FemaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: false);
+        Assert.Empty(desktopRes.MergedBlurBoxes);
+
+        // Standalone web thumbnail mode blurs in FemaleOnly & Both, keeps clear in MaleOnly
+        var webFemale = NudeNetFilterEngine.FilterDetectionsPure(
+            [coveredChest], [], GenderFilter.FemaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: true);
+        Assert.Single(webFemale.MergedBlurBoxes);
+
+        var webBoth = NudeNetFilterEngine.FilterDetectionsPure(
+            [coveredChest], [], GenderFilter.Both, blurFaces: false, frame: skinSampler, isStandaloneWebImage: true);
+        Assert.Single(webBoth.MergedBlurBoxes);
+
+        var webMale = NudeNetFilterEngine.FilterDetectionsPure(
+            [coveredChest], [], GenderFilter.MaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: true);
+        Assert.Empty(webMale.MergedBlurBoxes);
+    }
+
     private sealed class SolidRegionSampler(
         int width,
         int height,
@@ -1099,6 +1128,24 @@ public sealed class SaveGazeRulesTests
                 }
             }
             return defaultRgb;
+        }
+    }
+
+    private sealed class TexturedSkinSampler(int width, int height) : ISkinImageSampler
+    {
+        public int Width => width;
+        public int Height => height;
+
+        public (byte R, byte G, byte B) GetRgb(int x, int y)
+        {
+            // Photographic warm skin with natural grain so synthetic/flat-cartoon detector passes
+            int n1 = (x * 37 + y * 17) % 35;
+            int n2 = (x * 13 + y * 29) % 31;
+            int n3 = (x * 19 + y * 43) % 27;
+            byte r = (byte)Math.Clamp(188 + n1, 160, 238);
+            byte g = (byte)Math.Clamp(136 + n2, 110, 182);
+            byte b = (byte)Math.Clamp(106 + n3, 82, 150);
+            return (r, g, b);
         }
     }
 

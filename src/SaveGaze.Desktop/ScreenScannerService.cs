@@ -106,6 +106,11 @@ public sealed class ScreenScannerService : IDisposable
     private int _lastLoggedBlurCount = -1;
     private string _lastLoggedErr = "";
     private long _lastLoggedErrMs;
+    private long _lastExtensionActivityMs;
+    private int _activeExtensionScans;
+
+    public void NoteExtensionActivity() =>
+        Volatile.Write(ref _lastExtensionActivityMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
     private readonly List<TrackedBoxState> _trackedBoxes = [];
 
@@ -153,6 +158,7 @@ public sealed class ScreenScannerService : IDisposable
     /// </summary>
     public string ScanEncodedImageJson(string base64OrDataUrl)
     {
+        NoteExtensionActivity();
         var cfg = _getConfig();
         if (!cfg.ProtectionEnabled || cfg.GenderFilter == GenderFilter.None)
         {
@@ -163,7 +169,8 @@ public sealed class ScreenScannerService : IDisposable
                 style = cfg.BlurStyle.ToString(),
                 opacity = cfg.BlurOpacity,
                 radius = cfg.BlurRadius,
-                boxes = Array.Empty<object>()
+                boxes = Array.Empty<object>(),
+                protectedFaces = Array.Empty<object>()
             });
         }
 
@@ -185,7 +192,7 @@ public sealed class ScreenScannerService : IDisposable
 
         if (bytes.Length < 64 || bytes.Length > 2 * 1024 * 1024)
         {
-            return """{"status":"ok","blur":false,"boxes":[]}""";
+            return """{"status":"ok","blur":false,"boxes":[],"protectedFaces":[]}""";
         }
 
         using var ms = new MemoryStream(bytes);
@@ -196,7 +203,7 @@ public sealed class ScreenScannerService : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or OutOfMemoryException)
         {
-            return """{"status":"error","blur":false,"boxes":[],"error":"unsupported image format"}""";
+            return """{"status":"error","blur":false,"boxes":[],"protectedFaces":[],"error":"unsupported image format"}""";
         }
         using var _ = loaded;
         using var bmp = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format32bppArgb);
@@ -207,48 +214,94 @@ public sealed class ScreenScannerService : IDisposable
 
         if (bmp.Width < 48 || bmp.Height < 48)
         {
-            return """{"status":"ok","blur":false,"boxes":[]}""";
+            return """{"status":"ok","blur":false,"boxes":[],"protectedFaces":[]}""";
         }
 
-        var sampler = ModelPathLocator.CaptureSampler(bmp);
-        _nudeDetector.ConfidenceThreshold = cfg.Sensitivity;
-        _genderDetector.ConfidenceThreshold = Math.Clamp(cfg.Sensitivity + 0.02f, 0.22f, 0.45f);
-
-        using var genderBmp = new Bitmap(bmp);
-        var nudeTask = Task.Run(() => _nudeDetector.Detect(bmp, sampler, includeQuadrants: false));
-        var genderTask = Task.Run(() => _genderDetector.Detect(genderBmp, includeTiles: false, sampler: sampler));
-        Task.WaitAll(nudeTask, genderTask);
-        var detections = nudeTask.Result;
-        var personBoxes = genderTask.Result;
-        var filtered = NudeNetFilterEngine.FilterDetectionsPure(
-            detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler);
-
-        float invW = 1f / bmp.Width;
-        float invH = 1f / bmp.Height;
-        var normBoxes = filtered.MergedBlurBoxes
-            .Select(b => new
+        // Upscale tiny cropped thumbnails so NudeNet (320x320) and Porda (544x320) see crisp facial/chest features
+        Bitmap? upscaled = null;
+        Bitmap workBmp = bmp;
+        if (bmp.Width < 220 || bmp.Height < 220)
+        {
+            float scaleUp = Math.Min(256f / Math.Max(1, Math.Min(bmp.Width, bmp.Height)), 512f / Math.Max(1, Math.Max(bmp.Width, bmp.Height)));
+            if (scaleUp > 1.05f)
             {
-                x1 = Math.Clamp(b.X1 * invW, 0f, 1f),
-                y1 = Math.Clamp(b.Y1 * invH, 0f, 1f),
-                x2 = Math.Clamp(b.X2 * invW, 0f, 1f),
-                y2 = Math.Clamp(b.Y2 * invH, 0f, 1f)
-            })
-            .ToArray();
-
-        if (normBoxes.Length > 0)
-        {
-            DiagLog.Write($"EXT SCAN BLUR boxes={normBoxes.Length} dets={detections.Count} persons={personBoxes.Count} size={bmp.Width}x{bmp.Height}");
+                int targetW = Math.Clamp((int)Math.Round(bmp.Width * scaleUp), 1, 512);
+                int targetH = Math.Clamp((int)Math.Round(bmp.Height * scaleUp), 1, 512);
+                upscaled = ModelPathLocator.ResizeBitmap(bmp, targetW, targetH);
+                workBmp = upscaled;
+            }
         }
 
-        return System.Text.Json.JsonSerializer.Serialize(new
+        Interlocked.Increment(ref _activeExtensionScans);
+        try
         {
-            status = "ok",
-            blur = normBoxes.Length > 0,
-            style = cfg.BlurStyle.ToString(),
-            opacity = cfg.BlurOpacity,
-            radius = cfg.BlurRadius,
-            boxes = normBoxes
-        });
+            using var _u = upscaled;
+            var sampler = ModelPathLocator.CaptureSampler(workBmp);
+            _nudeDetector.ConfidenceThreshold = cfg.Sensitivity;
+            _genderDetector.ConfidenceThreshold = Math.Clamp(cfg.Sensitivity + 0.02f, 0.22f, 0.45f);
+
+            List<Detection> detections;
+            List<PersonGenderBox> personBoxes;
+            if (Environment.ProcessorCount <= 2)
+            {
+                detections = _nudeDetector.Detect(workBmp, sampler, includeQuadrants: false);
+                personBoxes = _genderDetector.Detect(workBmp, includeTiles: false, sampler: sampler);
+            }
+            else
+            {
+                using var genderBmp = new Bitmap(workBmp);
+                var nudeTask = Task.Run(() => _nudeDetector.Detect(workBmp, sampler, includeQuadrants: false));
+                var genderTask = Task.Run(() => _genderDetector.Detect(genderBmp, includeTiles: false, sampler: sampler));
+                Task.WaitAll(nudeTask, genderTask);
+                detections = nudeTask.Result;
+                personBoxes = genderTask.Result;
+            }
+
+            var filtered = NudeNetFilterEngine.FilterDetectionsPure(
+                detections, personBoxes, cfg.GenderFilter, cfg.BlurFaces, sampler, isStandaloneWebImage: true);
+
+            float invW = 1f / workBmp.Width;
+            float invH = 1f / workBmp.Height;
+            var normBoxes = filtered.MergedBlurBoxes
+                .Select(b => new
+                {
+                    x1 = Math.Clamp(b.X1 * invW, 0f, 1f),
+                    y1 = Math.Clamp(b.Y1 * invH, 0f, 1f),
+                    x2 = Math.Clamp(b.X2 * invW, 0f, 1f),
+                    y2 = Math.Clamp(b.Y2 * invH, 0f, 1f)
+                })
+                .ToArray();
+            var normProtectedFaces = filtered.ProtectedFaces
+                .Select(b => new
+                {
+                    x1 = Math.Clamp(b.X1 * invW, 0f, 1f),
+                    y1 = Math.Clamp(b.Y1 * invH, 0f, 1f),
+                    x2 = Math.Clamp(b.X2 * invW, 0f, 1f),
+                    y2 = Math.Clamp(b.Y2 * invH, 0f, 1f)
+                })
+                .ToArray();
+
+            if (normBoxes.Length > 0)
+            {
+                DiagLog.Write($"EXT SCAN BLUR boxes={normBoxes.Length} dets={detections.Count} persons={personBoxes.Count} size={bmp.Width}x{bmp.Height}");
+            }
+
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                status = "ok",
+                blur = normBoxes.Length > 0,
+                style = cfg.BlurStyle.ToString(),
+                opacity = cfg.BlurOpacity,
+                radius = cfg.BlurRadius,
+                boxes = normBoxes,
+                protectedFaces = normProtectedFaces
+            });
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeExtensionScans);
+            NoteExtensionActivity();
+        }
     }
 
     public void SyncConfig()
@@ -459,12 +512,40 @@ public sealed class ScreenScannerService : IDisposable
                     continue;
                 }
 
+                // Yield immediately to in-flight browser-extension image scans to prevent 2-core ONNX lock contention
+                if (Volatile.Read(ref _activeExtensionScans) > 0)
+                {
+                    await Task.Delay(180, ct);
+                    continue;
+                }
+
                 PlaybackSnapshot? browserMediaSnap = ContentGuardLists.DesktopBrowserProcesses.Contains(fgProc)
                     ? await GetMediaSnapshotWithTimeoutAsync(fgProc, fgTitle)
                     : null;
                 bool hasActiveBrowserMedia = browserMediaSnap is { FromMediaSession: true, MatchesProcess: true, IsPlaying: true } &&
                     (browserMediaSnap.DurationMs == 0L || browserMediaSnap.DurationMs >= 60_000L);
                 _lastBrowserHasActiveMedia = hasActiveBrowserMedia;
+
+                // When the browser extension is actively protecting a normal non-video browser tab, let DOM blur own it
+                long nowLoopMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                bool extActiveOnNormalBrowserTab =
+                    ContentGuardLists.DesktopBrowserProcesses.Contains(fgProc) &&
+                    !isFullscreen &&
+                    !hasActiveBrowserMedia &&
+                    IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen, hasActiveBrowserMedia) == MediaAppContext.BrowserOrGeneral &&
+                    (nowLoopMs - Volatile.Read(ref _lastExtensionActivityMs)) < 45_000;
+                if (extActiveOnNormalBrowserTab)
+                {
+                    if (_activeBlurBoxes.Count > 0)
+                    {
+                        _trackedBoxes.Clear();
+                        _activeBlurBoxes = [];
+                        _overlay.ClearBlurRegions();
+                    }
+                    PublishHealth(0);
+                    await Task.Delay(500, ct);
+                    continue;
+                }
 
                 bool jumpedByTimestamp = await TryHandleCommunityTimestampSkipAsync(
                     cfg, hwnd, fgProc, fgTitle, isFullscreen, browserMediaSnap, hasActiveBrowserMedia);
@@ -636,7 +717,11 @@ public sealed class ScreenScannerService : IDisposable
             _staticCleanConfirmed = false;
         }
 
-        if (isStatic && _staticCleanConfirmed && !isActiveVideoPlayback && (now - _lastFullInferenceMs < 2500))
+        bool canSkipStaticPass = isStatic && _settledTilePassDone && !isActiveVideoPlayback &&
+            (_overlay.IsCleanCapture
+                ? (now - _lastFullInferenceMs < 6000)
+                : (_staticCleanConfirmed && now - _lastFullInferenceMs < 2500));
+        if (canSkipStaticPass)
         {
             PublishHealth(_activeBlurBoxes.Count);
             return;

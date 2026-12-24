@@ -1738,6 +1738,8 @@ public sealed class MainForm : Form
         _exitController.TriggerIntimateAction(new IntimateSignals(true, true, $"Intimate Caption ({caption})", 0.85f, false));
     }
 
+    public void NoteExtensionHeartbeat() => _scanner?.NoteExtensionActivity();
+
     public string? ScanImageFromPipe(string base64OrDataUrl)
     {
         if (_scanner == null) return null;

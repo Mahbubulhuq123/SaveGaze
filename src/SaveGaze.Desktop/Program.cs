@@ -141,6 +141,10 @@ internal static class Program
                     {
                         form.ReloadConfigFromDisk();
                     }
+                    else if (line == "ext_heartbeat")
+                    {
+                        form.NoteExtensionHeartbeat();
+                    }
                     else if (line.StartsWith("apply_update:", StringComparison.Ordinal))
                     {
                         // Verify installer identity before exiting so external updates work even while elevated + Uninstall Protection ON,
@@ -193,7 +197,7 @@ internal static class Program
         return NamedPipeServerStreamAcl.Create(
             BrandConfig.ScanPipeName,
             PipeDirection.InOut,
-            2,
+            NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous,
             0,
@@ -207,20 +211,44 @@ internal static class Program
         {
             while (!form.IsDisposed)
             {
+                NamedPipeServerStream? server = null;
                 try
                 {
-                    using var server = CreateUserAccessibleScanPipe();
+                    server = CreateUserAccessibleScanPipe();
                     await server.WaitForConnectionAsync();
-                    using var reader = new StreamReader(server, System.Text.Encoding.UTF8, false, 65536, leaveOpen: true);
-                    using var writer = new StreamWriter(server, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
-                    string? line = await reader.ReadLineAsync();
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    string reply = form.ScanImageFromPipe(line) ?? """{"status":"ok","blur":false,"boxes":[]}""";
-                    await writer.WriteLineAsync(reply);
+                    var connected = server;
+                    server = null;
+                    _ = Task.Run(async () =>
+                    {
+                        using (connected)
+                        using (var reader = new StreamReader(connected, System.Text.Encoding.UTF8, false, 65536, leaveOpen: true))
+                        using (var writer = new StreamWriter(connected, new System.Text.UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true })
+                        {
+                            try
+                            {
+                                while (!form.IsDisposed && connected.IsConnected)
+                                {
+                                    string? line = await reader.ReadLineAsync();
+                                    if (line == null) break;
+                                    if (line.Length == 0) continue;
+                                    if (line == "__ping__")
+                                    {
+                                        form.NoteExtensionHeartbeat();
+                                        await writer.WriteLineAsync("""{"status":"ok"}""");
+                                        continue;
+                                    }
+                                    string reply = form.ScanImageFromPipe(line) ?? """{"status":"ok","blur":false,"boxes":[]}""";
+                                    await writer.WriteLineAsync(reply);
+                                }
+                            }
+                            catch { }
+                        }
+                    });
                 }
                 catch
                 {
-                    await Task.Delay(250);
+                    server?.Dispose();
+                    await Task.Delay(200);
                 }
             }
         });

@@ -183,9 +183,14 @@ public sealed class OverlayManager : IDisposable
 
     private sealed class BlurOverlayForm : Form
     {
+        // Chroma-key transparency avoids Form.Region (SetWindowRgn) bugs under Win10 DWM with WDA_EXCLUDEFROMCAPTURE
+        private static readonly Color KeyColor = Color.FromArgb(1, 0, 1);
+        private const uint KeyColorRef = 0x00010001;
+
         public bool IsExcludedFromCapture { get; private set; }
         private Rectangle _virtualBounds;
         private IReadOnlyList<BoundingBox> _drawRegions = [];
+        private IReadOnlyList<BoundingBox> _drawProtectedFaces = [];
         private BlurStyle _drawStyle = BlurStyle.SolidBlack;
         private int _drawOpacity = 100;
         private int _drawBlurRadius = 24;
@@ -198,9 +203,8 @@ public sealed class OverlayManager : IDisposable
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = _virtualBounds;
-            BackColor = Color.Black;
+            BackColor = KeyColor;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            Region = new Region(Rectangle.Empty);
         }
 
         protected override bool ShowWithoutActivation => true;
@@ -223,14 +227,14 @@ public sealed class OverlayManager : IDisposable
         {
             base.OnHandleCreated(e);
             // DWM requires layered surface initialization via SetLayeredWindowAttributes before WDA_EXCLUDEFROMCAPTURE succeeds
-            NativeMethods.SetLayeredWindowAttributes(Handle, 0, 255, NativeMethods.LWA_ALPHA);
+            NativeMethods.SetLayeredWindowAttributes(Handle, KeyColorRef, 255, NativeMethods.LWA_COLORKEY | NativeMethods.LWA_ALPHA);
         }
 
         public void ApplyCaptureExclusion()
         {
             if (IsHandleCreated)
             {
-                NativeMethods.SetLayeredWindowAttributes(Handle, 0, (byte)(_drawOpacity * 255 / 100), NativeMethods.LWA_ALPHA);
+                NativeMethods.SetLayeredWindowAttributes(Handle, KeyColorRef, (byte)(_drawOpacity * 255 / 100), NativeMethods.LWA_COLORKEY | NativeMethods.LWA_ALPHA);
                 IsExcludedFromCapture = NativeMethods.SetWindowDisplayAffinity(Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
             }
         }
@@ -251,70 +255,39 @@ public sealed class OverlayManager : IDisposable
             }
 
             _drawRegions = regions;
+            _drawProtectedFaces = protectedFaces;
             _drawStyle = style;
             _drawOpacity = Math.Clamp(opacityPercent, 0, 100);
             _drawBlurRadius = Math.Clamp(blurRadiusPx, 0, 40);
 
             byte alphaByte = (byte)(_drawOpacity * 255 / 100);
-            NativeMethods.SetLayeredWindowAttributes(Handle, 0, alphaByte, NativeMethods.LWA_ALPHA);
+            NativeMethods.SetLayeredWindowAttributes(Handle, KeyColorRef, alphaByte, NativeMethods.LWA_COLORKEY | NativeMethods.LWA_ALPHA);
             if (!IsExcludedFromCapture)
             {
                 IsExcludedFromCapture = NativeMethods.SetWindowDisplayAffinity(Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
             }
 
-            if (regions.Count == 0)
+            if (regions.Count > 0)
             {
-                var old = Region;
-                Region = new Region(Rectangle.Empty);
-                old?.Dispose();
-                return;
+                // Re-assert topmost Z-order so maximized browsers/players cannot cover the blur overlay
+                NativeMethods.SetWindowPos(
+                    Handle,
+                    NativeMethods.HWND_TOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
             }
-
-            float cornerRadius = Math.Clamp(_drawBlurRadius * 0.6f, 0f, 24f);
-            var newRegion = new Region(Rectangle.Empty);
-            foreach (var box in regions)
-            {
-                float left = Math.Clamp(box.X1 - vs.Left, 0f, vs.Width);
-                float top = Math.Clamp(box.Y1 - vs.Top, 0f, vs.Height);
-                float right = Math.Clamp(box.X2 - vs.Left, 0f, vs.Width);
-                float bottom = Math.Clamp(box.Y2 - vs.Top, 0f, vs.Height);
-                if (right <= left || bottom <= top) continue;
-
-                using var path = CreateRoundedRect(left, top, right - left, bottom - top, cornerRadius);
-                newRegion.Union(path);
-            }
-
-            // Exclude protected upper faces so eyes/identity stay clear while throat/neck/body blur
-            foreach (var f in protectedFaces)
-            {
-                var faceRect = new Rectangle(
-                    Math.Max(0, (int)(f.X1 - vs.Left - 4f)),
-                    Math.Max(0, (int)(f.Y1 - vs.Top - 4f)),
-                    Math.Max(1, (int)MathF.Ceiling(f.Width + 8f)),
-                    Math.Max(1, (int)MathF.Ceiling(f.Height + 4f)));
-                newRegion.Exclude(faceRect);
-            }
-
-            var prev = Region;
-            Region = newRegion;
-            prev?.Dispose();
-
-            // Re-assert topmost Z-order so maximized browsers/players cannot cover the blur overlay
-            NativeMethods.SetWindowPos(
-                Handle,
-                NativeMethods.HWND_TOPMOST,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
             Invalidate();
             Update();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (_drawRegions.Count == 0) return;
-
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // Keep SmoothingMode.None so edge pixels never blend into KeyColor (1, 0, 1)
+            g.SmoothingMode = SmoothingMode.None;
+            g.Clear(KeyColor);
+
+            if (_drawRegions.Count == 0) return;
 
             Color fillColor = _drawStyle switch
             {
@@ -322,27 +295,8 @@ public sealed class OverlayManager : IDisposable
                 BlurStyle.LightCensor => Color.FromArgb(240, 240, 245),
                 _ => Color.Black
             };
-            g.Clear(fillColor);
-
-            if (_drawStyle == BlurStyle.SolidBlack) return;
-
-            float radiusRatio = Math.Clamp(_drawBlurRadius / 40f, 0f, 1f);
             float outerCorner = Math.Clamp(_drawBlurRadius * 0.6f, 0f, 24f);
-            float innerCorner = Math.Max(0f, outerCorner - 2f);
-            int frostAlpha = _drawStyle == BlurStyle.DarkFrosted
-                ? (int)Math.Round(10 + 36 * radiusRatio)
-                : (int)Math.Round(12 + 44 * radiusRatio);
-            int borderAlpha = _drawStyle == BlurStyle.DarkFrosted
-                ? (int)Math.Round(30 + 75 * radiusRatio)
-                : (int)Math.Round(45 + 95 * radiusRatio);
-
-            Color frostColor = Color.FromArgb(frostAlpha, 255, 255, 255);
-            Color borderColor = _drawStyle == BlurStyle.DarkFrosted
-                ? Color.FromArgb(borderAlpha, 255, 255, 255)
-                : Color.FromArgb(borderAlpha, 160, 160, 170);
-
-            using var frostBrush = new SolidBrush(frostColor);
-            using var borderPen = new Pen(borderColor, Math.Max(1f, 1.5f + radiusRatio));
+            using var fillBrush = new SolidBrush(fillColor);
 
             foreach (var box in _drawRegions)
             {
@@ -352,10 +306,57 @@ public sealed class OverlayManager : IDisposable
                 float bottom = Math.Clamp(box.Y2 - _virtualBounds.Top, 0f, _virtualBounds.Height);
                 if (right <= left || bottom <= top) continue;
 
-                using var innerPath = CreateRoundedRect(left + 2f, top + 2f, Math.Max(1f, right - left - 4f), Math.Max(1f, bottom - top - 4f), innerCorner);
-                g.FillPath(frostBrush, innerPath);
                 using var outerPath = CreateRoundedRect(left, top, right - left, bottom - top, outerCorner);
-                g.DrawPath(borderPen, outerPath);
+                g.FillPath(fillBrush, outerPath);
+            }
+
+            if (_drawStyle != BlurStyle.SolidBlack)
+            {
+                float radiusRatio = Math.Clamp(_drawBlurRadius / 40f, 0f, 1f);
+                float innerCorner = Math.Max(0f, outerCorner - 2f);
+                int frostAlpha = _drawStyle == BlurStyle.DarkFrosted
+                    ? (int)Math.Round(10 + 36 * radiusRatio)
+                    : (int)Math.Round(12 + 44 * radiusRatio);
+                int borderAlpha = _drawStyle == BlurStyle.DarkFrosted
+                    ? (int)Math.Round(30 + 75 * radiusRatio)
+                    : (int)Math.Round(45 + 95 * radiusRatio);
+
+                Color frostColor = Color.FromArgb(frostAlpha, 255, 255, 255);
+                Color borderColor = _drawStyle == BlurStyle.DarkFrosted
+                    ? Color.FromArgb(borderAlpha, 255, 255, 255)
+                    : Color.FromArgb(borderAlpha, 160, 160, 170);
+
+                using var frostBrush = new SolidBrush(frostColor);
+                using var borderPen = new Pen(borderColor, Math.Max(1f, 1.5f + radiusRatio));
+
+                foreach (var box in _drawRegions)
+                {
+                    float left = Math.Clamp(box.X1 - _virtualBounds.Left, 0f, _virtualBounds.Width);
+                    float top = Math.Clamp(box.Y1 - _virtualBounds.Top, 0f, _virtualBounds.Height);
+                    float right = Math.Clamp(box.X2 - _virtualBounds.Left, 0f, _virtualBounds.Width);
+                    float bottom = Math.Clamp(box.Y2 - _virtualBounds.Top, 0f, _virtualBounds.Height);
+                    if (right <= left || bottom <= top) continue;
+
+                    using var innerPath = CreateRoundedRect(left + 2f, top + 2f, Math.Max(1f, right - left - 4f), Math.Max(1f, bottom - top - 4f), innerCorner);
+                    g.FillPath(frostBrush, innerPath);
+                    using var outerPath = CreateRoundedRect(left, top, right - left, bottom - top, outerCorner);
+                    g.DrawPath(borderPen, outerPath);
+                }
+            }
+
+            // Punch transparent cutouts for protected upper faces so eyes/identity stay clear when blurFaces == false
+            if (_drawProtectedFaces.Count > 0)
+            {
+                using var keyBrush = new SolidBrush(KeyColor);
+                foreach (var f in _drawProtectedFaces)
+                {
+                    var faceRect = new Rectangle(
+                        Math.Max(0, (int)(f.X1 - _virtualBounds.Left - 4f)),
+                        Math.Max(0, (int)(f.Y1 - _virtualBounds.Top - 4f)),
+                        Math.Max(1, (int)MathF.Ceiling(f.Width + 8f)),
+                        Math.Max(1, (int)MathF.Ceiling(f.Height + 4f)));
+                    g.FillRectangle(keyBrush, faceRect);
+                }
             }
         }
 

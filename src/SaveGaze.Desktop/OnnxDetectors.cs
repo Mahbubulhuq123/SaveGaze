@@ -288,7 +288,7 @@ public sealed class NudeNetOnnxDetector : IDisposable
 
             all.AddRange(RunInference(bitmap, 0f, 0f));
 
-            bool shouldTile = includeQuadrants || all.Count >= 2;
+            bool shouldTile = includeQuadrants;
             if (shouldTile && aspectRatio > 1.30f && fullH > 600f)
             {
                 int stripH = Math.Max(1, (int)(fullH * 0.58f));

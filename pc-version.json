@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  182262784,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.6.1: fixes browser-extension DOM image blurring (WebP/AVIF/data-URL images are re-encoded to JPEG, scan timeouts no longer desync or get cached as clean, faster parallel scan, failed scans retry).",
-    "tagName":  "pc-v1.6.1",
-    "publishedAt":  "2026-12-25T00:00:00Z",
-    "versionName":  "1.6.1",
-    "versionCode":  10601,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.1/SaveGaze-Extension.zip"
+    "installerSize":  182268928,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.6.2: fixes slow/timed-out browser-extension image blurring with a persistent multi-client scan pipe, 2-core static CPU pause, area-prioritized DOM queue, auto-injection into open tabs, headless cleavage thumbnail detection, and Windows 10 LWA_COLORKEY desktop overlay rendering.",
+    "tagName":  "pc-v1.6.2",
+    "publishedAt":  "2026-12-24T20:11:36Z",
+    "versionName":  "1.6.2",
+    "versionCode":  10602,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-Extension.zip"
 }

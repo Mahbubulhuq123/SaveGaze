@@ -7,10 +7,21 @@
 (function () {
   "use strict";
 
-  if (window.__saveGazeInjected) return;
-  window.__saveGazeInjected = true;
+  const BRAND = window.__saveGazeBrand || { appName: "SaveGaze", version: "1.6.2" };
+  if (window.__saveGazeInjectedVersion === BRAND.version) return;
+  if (typeof window.__saveGazeCleanup === "function") {
+    try { window.__saveGazeCleanup(); } catch {}
+  }
+  window.__saveGazeInjectedVersion = BRAND.version;
 
-  const BRAND = window.__saveGazeBrand || { appName: "SaveGaze" };
+  const cleanupFns = [];
+  window.__saveGazeCleanup = () => {
+    for (const fn of cleanupFns) {
+      try { fn(); } catch {}
+    }
+    cleanupFns.length = 0;
+  };
+
   const CAPTION_REGEX = /[\[(]\s*(?:woman|girl|female|man|couple|both)?\s*(?:moaning|moans|groaning|groans|panting|heavy breathing|kissing|making out|sexual\s+\w+|orgasm)\s*[\])]/i;
 
   let settings = null;
@@ -263,68 +274,166 @@
     updateTimer();
   }
 
-  function applyImgBlurFilter(img, res) {
-    const style = res.style || settings?.blurStyle || "SolidBlack";
-    const opacity = typeof res.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
-    const radius = Math.max(12, typeof res.radius === "number" ? res.radius : (settings?.blurRadius ?? 24));
+  function applyElBlurFilter(el, res) {
+    const style = res?.style || settings?.blurStyle || "SolidBlack";
+    const opacity = typeof res?.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
+    const radius = Math.max(12, typeof res?.radius === "number" ? res.radius : (settings?.blurRadius ?? 24));
     let filterVal;
     if (style === "SolidBlack" && opacity >= 90) {
       filterVal = "brightness(0)";
+      el.style.setProperty("background-color", "#000", "important");
     } else if (style === "SolidBlack") {
       filterVal = `blur(${radius}px) brightness(${Math.max(0.08, 1 - opacity / 100).toFixed(2)})`;
+      el.style.removeProperty("background-color");
     } else if (style === "LightCensor") {
       filterVal = `blur(${radius}px) brightness(1.35)`;
+      el.style.removeProperty("background-color");
     } else {
       filterVal = `blur(${radius}px) brightness(0.45)`;
+      el.style.removeProperty("background-color");
     }
-    img.style.setProperty("filter", filterVal, "important");
-    img.dataset.sgBlurred = "1";
+    el.style.setProperty("filter", filterVal, "important");
+    el.style.setProperty("-webkit-filter", filterVal, "important");
+    el.dataset.sgBlurred = "1";
   }
 
-  function clearImgBlurFilter(img) {
-    if (img.dataset.sgBlurred === "1") {
-      img.style.removeProperty("filter");
-      delete img.dataset.sgBlurred;
+  function clearElBlurFilter(el) {
+    if (el.dataset.sgBlurred === "1") {
+      el.style.removeProperty("filter");
+      el.style.removeProperty("-webkit-filter");
+      el.style.removeProperty("background-color");
+      delete el.dataset.sgBlurred;
     }
+  }
+
+  function clearAllDomBlurs() {
+    document.querySelectorAll("[data-sg-blurred='1']").forEach(clearElBlurFilter);
+  }
+
+  function reapplyBlurStyleToAll() {
+    document.querySelectorAll("[data-sg-blurred='1']").forEach((el) => applyElBlurFilter(el, null));
+  }
+
+  function tryExtractCanvasDataUrl(img) {
+    try {
+      if (!img.complete || img.naturalWidth < 1 || img.naturalHeight < 1) return "";
+      const maxDim = 448;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL("image/jpeg", 0.75);
+    } catch {
+      return "";
+    }
+  }
+
+  function extractInlineBgUrl(el) {
+    const raw = el.style?.backgroundImage || "";
+    if (!raw || raw === "none") return "";
+    const m = raw.match(/url\(\s*['"]?((?:https?:\/\/|data:image\/)[^'")]+)['"]?\s*\)/i);
+    if (!m) return "";
+    const url = m[1];
+    return url.startsWith("data:image/svg") || /\.svg(?:[?#]|$)/i.test(url) ? "" : url;
   }
 
   function setupDomImageBlur() {
-    if (!settings?.protectionEnabled || !settings?.genderFilter || settings.genderFilter === "None") {
-      return;
-    }
+    let blurActive = !!(settings?.protectionEnabled && settings?.genderFilter && settings.genderFilter !== "None");
+    let flushTimer = null;
+    const pendingEls = new Set();
 
-    const inspectImg = (img) => {
-      if (!(img instanceof HTMLImageElement)) return;
-      const src = img.currentSrc || img.src || "";
-      if (!src || src.startsWith("data:image/svg")) return;
+    const shouldSkipForSize = (el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return rect.width < 56 || rect.height < 56;
+      }
+      if (el instanceof HTMLImageElement) {
+        return el.naturalWidth < 80 || el.naturalHeight < 80;
+      }
+      return true;
+    };
 
-      const rect = img.getBoundingClientRect();
-      const natOk = img.naturalWidth >= 64 && img.naturalHeight >= 64;
-      const renOk = rect.width >= 64 && rect.height >= 64;
-      if (!natOk && !renOk) return;
+    const scanElementNow = (el) => {
+      if (!blurActive) return;
+      if (el instanceof HTMLImageElement) {
+        const src = el.currentSrc || el.src || "";
+        if (!src || src.startsWith("data:image/svg") || /\.svg(?:[?#]|$)/i.test(src)) return;
+        if (shouldSkipForSize(el)) return;
+        if (el.dataset.sgSrc === src) return;
+        el.dataset.sgSrc = src;
 
-      if (img.dataset.sgSrc === src) return;
-      img.dataset.sgSrc = src;
+        const dataUrl = src.startsWith("data:image/") ? src : tryExtractCanvasDataUrl(el);
+        chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
+          if (chrome.runtime.lastError || !res || res.status !== "ok") {
+            if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+            return;
+          }
+          if ((el.currentSrc || el.src || "") !== src) return;
+          if (!blurActive) {
+            clearElBlurFilter(el);
+            return;
+          }
+          if (res.blur) applyElBlurFilter(el, res);
+          else clearElBlurFilter(el);
+        });
+      } else if (el instanceof HTMLElement) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 80 || rect.height < 80) return;
+        const src = extractInlineBgUrl(el);
+        if (!src || el.dataset.sgSrc === src) return;
+        el.dataset.sgSrc = src;
 
-      const dataUrl = src.startsWith("data:image/") ? src : "";
-      chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
-        if (chrome.runtime.lastError || !res || res.status !== "ok") {
-          if (img.dataset.sgSrc === src) delete img.dataset.sgSrc;
-          return;
-        }
-        if ((img.currentSrc || img.src || "") !== src) return;
-        if (res.blur) {
-          applyImgBlurFilter(img, res);
-        } else {
-          clearImgBlurFilter(img);
-        }
+        const dataUrl = src.startsWith("data:image/") ? src : "";
+        chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
+          if (chrome.runtime.lastError || !res || res.status !== "ok") {
+            if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+            return;
+          }
+          if (extractInlineBgUrl(el) !== src) return;
+          if (!blurActive) {
+            clearElBlurFilter(el);
+            return;
+          }
+          if (res.blur) applyElBlurFilter(el, res);
+          else clearElBlurFilter(el);
+        });
+      }
+    };
+
+    const flushPending = () => {
+      flushTimer = null;
+      if (!blurActive || pendingEls.size === 0) {
+        pendingEls.clear();
+        return;
+      }
+      const items = Array.from(pendingEls);
+      pendingEls.clear();
+      // Prioritize largest visible photos first so hero results blur immediately ahead of small thumbnails
+      items.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        const aa = (ra.width * ra.height) || ((a.naturalWidth || 0) * (a.naturalHeight || 0));
+        const ab = (rb.width * rb.height) || ((b.naturalWidth || 0) * (b.naturalHeight || 0));
+        return ab - aa;
       });
+      for (const el of items) scanElementNow(el);
+    };
+
+    const queueElement = (el) => {
+      if (!blurActive) return;
+      pendingEls.add(el);
+      if (!flushTimer) flushTimer = setTimeout(flushPending, 25);
     };
 
     const io = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) inspectImg(entry.target);
+          if (entry.isIntersecting) queueElement(entry.target);
         }
       },
       { rootMargin: "200px" }
@@ -334,38 +443,114 @@
       if (!(img instanceof HTMLImageElement)) return;
       if (img.dataset.sgObserved === "1") {
         const src = img.currentSrc || img.src || "";
-        if (src && src !== img.dataset.sgSrc) inspectImg(img);
+        if (src && src !== img.dataset.sgSrc) queueElement(img);
         return;
       }
       img.dataset.sgObserved = "1";
       io.observe(img);
       img.addEventListener("load", () => {
         const src = img.currentSrc || img.src || "";
-        if (src && src !== img.dataset.sgSrc) inspectImg(img);
+        if (src && src !== img.dataset.sgSrc) queueElement(img);
       });
     };
 
-    document.querySelectorAll("img").forEach(watchImg);
+    const watchBgEl = (el) => {
+      if (!(el instanceof HTMLElement) || el instanceof HTMLImageElement) return;
+      if (!extractInlineBgUrl(el)) return;
+      if (el.dataset.sgObserved === "1") {
+        const src = extractInlineBgUrl(el);
+        if (src && src !== el.dataset.sgSrc) queueElement(el);
+        return;
+      }
+      el.dataset.sgObserved = "1";
+      io.observe(el);
+    };
+
+    const scanAllDom = () => {
+      document.querySelectorAll("img").forEach(watchImg);
+      document.querySelectorAll("[style*='background-image']").forEach(watchBgEl);
+    };
+
+    const resetAndRescanAll = () => {
+      document.querySelectorAll("[data-sg-src]").forEach((el) => delete el.dataset.sgSrc);
+      clearAllDomBlurs();
+      scanAllDom();
+      document.querySelectorAll("img, [style*='background-image']").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.bottom >= -200 && r.top <= (window.innerHeight || 900) + 200) {
+          queueElement(el);
+        }
+      });
+    };
 
     const mo = new MutationObserver((mutations) => {
       for (const m of mutations) {
-        if (m.type === "attributes" && m.target instanceof HTMLImageElement) {
-          watchImg(m.target);
+        if (m.type === "attributes") {
+          if (m.target instanceof HTMLImageElement) watchImg(m.target);
+          else if (m.target instanceof HTMLElement && m.attributeName === "style") watchBgEl(m.target);
           continue;
         }
         for (const node of m.addedNodes) {
           if (node instanceof HTMLImageElement) watchImg(node);
-          else if (node instanceof Element) node.querySelectorAll("img").forEach(watchImg);
+          else if (node instanceof Element) {
+            if (node instanceof HTMLElement && node.style?.backgroundImage) watchBgEl(node);
+            node.querySelectorAll("img").forEach(watchImg);
+            node.querySelectorAll("[style*='background-image']").forEach(watchBgEl);
+          }
         }
       }
     });
+
     if (document.body || document.documentElement) {
       mo.observe(document.body || document.documentElement, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src", "srcset"]
+        attributeFilter: ["src", "srcset", "style"]
       });
+    }
+
+    const applySettingsUpdate = (next) => {
+      if (!next) return;
+      const prevGender = settings?.genderFilter;
+      const prevFaces = settings?.blurFaces;
+      settings = { ...(settings || {}), ...next };
+      const nextActive = !!(settings.protectionEnabled && settings.genderFilter && settings.genderFilter !== "None");
+      if (!nextActive) {
+        blurActive = false;
+        clearAllDomBlurs();
+        return;
+      }
+      const needRescan = !blurActive || prevGender !== settings.genderFilter || prevFaces !== settings.blurFaces;
+      blurActive = true;
+      if (needRescan) resetAndRescanAll();
+      else reapplyBlurStyleToAll();
+    };
+
+    const onStorageChange = (changes, area) => {
+      if (area === "sync" && changes.settings?.newValue) {
+        applySettingsUpdate(changes.settings.newValue);
+      }
+    };
+    chrome.storage?.onChanged?.addListener(onStorageChange);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadSettings().then((s) => applySettingsUpdate(s));
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    cleanupFns.push(() => {
+      if (flushTimer) clearTimeout(flushTimer);
+      io.disconnect();
+      mo.disconnect();
+      chrome.storage?.onChanged?.removeListener(onStorageChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    });
+
+    if (blurActive) {
+      scanAllDom();
     }
   }
 
