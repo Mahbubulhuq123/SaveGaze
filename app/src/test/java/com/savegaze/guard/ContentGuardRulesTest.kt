@@ -403,4 +403,92 @@ class ContentGuardRulesTest {
         assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Facebook"))
         assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Rocket League Sideswipe Game"))
     }
+
+    @Test
+    fun financeAppPostVpnPauseRelaunchRulesWorkCorrectly() {
+        assertTrue(ContentGuardRules.isStrictVpnStartupFinanceApp("com.dbbl.mbs.apps.main"))
+        assertTrue(ContentGuardRules.isStrictVpnStartupFinanceApp("com.dbbl.nexus.pay"))
+        assertFalse(ContentGuardRules.isStrictVpnStartupFinanceApp("com.bKash.customerapp"))
+        assertFalse(ContentGuardRules.isStrictVpnStartupFinanceApp("com.android.chrome"))
+
+        val rocketVpnMsg =
+            "For your security, this app cannot continue because a VPN connection is active. Tap OK to close the app."
+        val rocketPinMsg = "Md. Mahbubul Huq Talukder 01310731288 LOGIN Forgot Rocket PIN? Store Locator"
+        assertTrue(ContentGuardRules.isFinanceVpnWarningText(rocketVpnMsg))
+        assertFalse(ContentGuardRules.isFinanceVpnWarningText(rocketPinMsg))
+        assertTrue(ContentGuardRules.isFinanceLoginReadyText(rocketPinMsg))
+        assertFalse(ContentGuardRules.isFinanceLoginReadyText("$rocketPinMsg $rocketVpnMsg"))
+
+        val now = 100_000L
+        assertTrue(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.dbbl.mbs.apps.main",
+                vpnJustPaused = true,
+                windowClassName = "com.dbbl.mbs.apps.main.view.activity.startup.AppStartupActivity",
+                visibleText = null,
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+        assertTrue(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.dbbl.nexus.pay",
+                vpnJustPaused = true,
+                windowClassName = "com.dbbl.nexus.pay.ui.splash.SplashActivity",
+                visibleText = null,
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+        assertFalse(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.dbbl.mbs.apps.main",
+                vpnJustPaused = true,
+                windowClassName = "com.dbbl.mbs.apps.main.view.activity.startup.AppStartupActivity",
+                visibleText = rocketVpnMsg,
+                lastRelaunchAtMs = now - 5_000L,
+                nowMs = now
+            )
+        )
+        assertFalse(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.bKash.customerapp",
+                vpnJustPaused = true,
+                windowClassName = "com.bKash.customerapp.HomeActivity",
+                visibleText = "Send Money Cash Out",
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+        assertFalse(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.dbbl.mbs.apps.main",
+                vpnJustPaused = true,
+                windowClassName = "com.dbbl.mbs.apps.main.view.activity.SendMoneyActivity",
+                visibleText = "Enter Amount",
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+        assertTrue(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.bKash.customerapp",
+                vpnJustPaused = false,
+                windowClassName = "android.app.AlertDialog",
+                visibleText = rocketVpnMsg,
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+        assertFalse(
+            ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                pkg = "com.android.chrome",
+                vpnJustPaused = true,
+                windowClassName = "android.app.AlertDialog",
+                visibleText = rocketVpnMsg,
+                lastRelaunchAtMs = 0L,
+                nowMs = now
+            )
+        )
+    }
 }

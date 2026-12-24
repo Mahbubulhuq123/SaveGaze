@@ -221,6 +221,11 @@ object ContentGuardLists {
         "in.org.npci.upiapp"
     )
 
+    val STRICT_VPN_STARTUP_FINANCE_PACKAGES: Set<String> = setOf(
+        "com.dbbl.mbs.apps.main", // Rocket (DBBL)
+        "com.dbbl.nexus.pay"      // NexusPay (DBBL)
+    )
+
     val TRUSTED_FINANCE_APP_LABELS: Set<String> = setOf(
         "rocket", "রকেট",
         "nexuspay", "nexus pay", "নেক্সাসপে",

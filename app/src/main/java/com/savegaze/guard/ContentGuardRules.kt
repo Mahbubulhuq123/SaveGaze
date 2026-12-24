@@ -345,4 +345,67 @@ object ContentGuardRules {
             primary == lbl || primary.startsWith("$lbl (") || primary.startsWith("$lbl:")
         }
     }
+
+    const val FINANCE_RELAUNCH_COOLDOWN_MS = 15_000L
+
+    fun isStrictVpnStartupFinanceApp(pkg: String?): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty()) return false
+        return ContentGuardLists.STRICT_VPN_STARTUP_FINANCE_PACKAGES.any { it.equals(p, ignoreCase = true) }
+    }
+
+    fun isFinanceVpnWarningText(visibleText: String?): Boolean {
+        val lower = visibleText?.trim()?.lowercase().orEmpty()
+        if (lower.isEmpty()) return false
+        val hasVpnWord = Regex("\\bvpn\\b").containsMatchIn(lower)
+        if (!hasVpnWord) return false
+        return lower.contains("cannot continue") ||
+            lower.contains("active") ||
+            lower.contains("detected") ||
+            lower.contains("disable") ||
+            lower.contains("turn off") ||
+            lower.contains("disconnect") ||
+            lower.contains("close the app") ||
+            lower.contains("security") ||
+            lower.contains("not allowed") ||
+            lower.contains("restricted")
+    }
+
+    fun isFinanceLoginReadyText(visibleText: String?): Boolean {
+        val lower = visibleText?.trim()?.lowercase().orEmpty()
+        if (lower.isEmpty() || isFinanceVpnWarningText(lower)) return false
+        return lower.contains("forgot rocket pin") ||
+            lower.contains("enter pin") ||
+            lower.contains("forgot pin") ||
+            lower.contains("store locator") ||
+            Regex("\\blogin\\b").containsMatchIn(lower)
+    }
+
+    fun isStartupOrDialogClassName(className: String?): Boolean {
+        val lower = className?.trim()?.lowercase().orEmpty()
+        if (lower.isEmpty()) return false
+        return lower.contains("startup") ||
+            lower.contains("splash") ||
+            lower.contains("dialog") ||
+            lower.contains("alert") ||
+            lower.contains("launcher")
+    }
+
+    fun shouldRelaunchFinanceAppAfterVpnPause(
+        pkg: String?,
+        vpnJustPaused: Boolean,
+        windowClassName: String?,
+        visibleText: String?,
+        lastRelaunchAtMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (!isTrustedFinanceApp(pkg)) return false
+        if (lastRelaunchAtMs > 0L && (nowMs - lastRelaunchAtMs) < FINANCE_RELAUNCH_COOLDOWN_MS) {
+            return false
+        }
+        if (isFinanceVpnWarningText(visibleText)) return true
+        return vpnJustPaused &&
+            isStrictVpnStartupFinanceApp(pkg) &&
+            isStartupOrDialogClassName(windowClassName)
+    }
 }

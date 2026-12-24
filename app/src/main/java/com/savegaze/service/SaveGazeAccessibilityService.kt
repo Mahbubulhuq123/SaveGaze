@@ -24,6 +24,8 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -600,7 +602,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastCastGrantedMs = 0L
     private var stopCastDebounceJob: Job? = null
     private var financeVpnResumeJob: Job? = null
+    private var financeRelaunchJob: Job? = null
     @Volatile private var preemptiveFinanceLaunchUntilMs = 0L
+    @Volatile private var lastFinanceVpnPausedAtMs = 0L
+    private val lastFinanceRelaunchMsByPkg = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var intimateActionMode = IntimateActionMode.SMART_CONTEXT
     @Volatile private var drmAppPolicy = DrmAppPolicy.WARN_ONLY
     @Volatile private var lastTreeHints: Set<String> = emptySet()
@@ -884,7 +889,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
         }
         if (pkg.isNotBlank()) {
-            syncFinanceVpnState(pkg)
+            syncFinanceVpnState(pkg, event.className?.toString(), event.eventType)
         }
 
         // Keep Auto-Lockout enforced across everything except our ChallengeActivity
@@ -1526,6 +1531,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         financeVpnResumeJob?.cancel()
         financeVpnResumeJob = null
         if (SaveGazeVpnService.isRunningFlow.value) {
+            lastFinanceVpnPausedAtMs = System.currentTimeMillis()
             SaveGazeVpnService.pauseForFinanceApp(applicationContext)
         }
         financeVpnResumeJob = serviceScope.launch {
@@ -1537,12 +1543,19 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun syncFinanceVpnState(pkg: String) {
+    private fun syncFinanceVpnState(
+        pkg: String,
+        windowClassName: String? = null,
+        eventType: Int = 0
+    ) {
         if (ContentGuardRules.isTrustedFinanceApp(pkg)) {
             preemptiveFinanceLaunchUntilMs = 0L
             financeVpnResumeJob?.cancel()
             financeVpnResumeJob = null
-            if (SaveGazeVpnService.isRunningFlow.value) {
+            val now = System.currentTimeMillis()
+            val wasVpnRunning = SaveGazeVpnService.isRunningFlow.value
+            if (wasVpnRunning) {
+                lastFinanceVpnPausedAtMs = now
                 SaveGazeVpnService.pauseForFinanceApp(applicationContext)
             }
             if (activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty()) {
@@ -1551,6 +1564,32 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 activeBlurBoxes = emptyList()
                 lastScreenSignature = null
                 overlayManager?.clearBlurRegionsNow()
+            }
+            val vpnJustPaused = wasVpnRunning ||
+                (SaveGazeVpnService.isPausedForFinance() && (now - lastFinanceVpnPausedAtMs) <= 3_500L)
+            val lastRelaunch = lastFinanceRelaunchMsByPkg[pkg] ?: 0L
+            val cooldownOk = lastRelaunch == 0L || (now - lastRelaunch) >= ContentGuardRules.FINANCE_RELAUNCH_COOLDOWN_MS
+            if (cooldownOk && financeRelaunchJob?.isActive != true && (vpnJustPaused || SaveGazeVpnService.isPausedForFinance())) {
+                val fastMatch = vpnJustPaused &&
+                    ContentGuardRules.isStrictVpnStartupFinanceApp(pkg) &&
+                    ContentGuardRules.isStartupOrDialogClassName(windowClassName)
+                val shouldInspectText = !fastMatch && (
+                    eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                        windowClassName?.contains("dialog", ignoreCase = true) == true ||
+                        windowClassName?.contains("alert", ignoreCase = true) == true
+                    )
+                val visibleText = if (shouldInspectText) extractQuickVisibleText() else null
+                if (ContentGuardRules.shouldRelaunchFinanceAppAfterVpnPause(
+                        pkg = pkg,
+                        vpnJustPaused = vpnJustPaused,
+                        windowClassName = windowClassName,
+                        visibleText = visibleText,
+                        lastRelaunchAtMs = lastRelaunch,
+                        nowMs = now
+                    )
+                ) {
+                    scheduleFinanceAppRelaunch(pkg, now)
+                }
             }
             return
         }
@@ -1578,6 +1617,83 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
                     }
                 }
+            }
+        }
+    }
+
+    private fun hasActiveSystemVpn(): Boolean = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm?.allNetworks?.any { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } == true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun extractQuickVisibleText(maxChars: Int = 800): String {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return ""
+        val sb = StringBuilder()
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 10 || sb.length >= maxChars) return
+            node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                sb.append(it).append(' ')
+            }
+            if (sb.length >= maxChars) return
+            val count = node.childCount
+            for (i in 0 until count) {
+                if (sb.length >= maxChars) break
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    @Suppress("DEPRECATION")
+                    try { child.recycle() } catch (_: Exception) {}
+                }
+            }
+        }
+        return try {
+            walk(root, 0)
+            sb.toString().trim()
+        } finally {
+            @Suppress("DEPRECATION")
+            try { root.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    private fun scheduleFinanceAppRelaunch(pkg: String, triggerMs: Long) {
+        lastFinanceRelaunchMsByPkg[pkg] = triggerMs
+        financeRelaunchJob?.cancel()
+        financeRelaunchJob = serviceScope.launch {
+            delay(300L)
+            var vpnStillUp = hasActiveSystemVpn()
+            var attempts = 0
+            while (vpnStillUp && attempts < 10) {
+                delay(150L)
+                vpnStillUp = hasActiveSystemVpn()
+                attempts++
+            }
+            if (vpnStillUp) {
+                Log.w(TAG, "Skipping $pkg relaunch — another VPN transport is still active")
+                return@launch
+            }
+            delay(200L)
+            if (!SaveGazeVpnService.isPausedForFinance() || SaveGazeVpnService.isRunningFlow.value) {
+                return@launch
+            }
+            if (activeWindowPackage() != pkg) return@launch
+            val currText = extractQuickVisibleText()
+            if (ContentGuardRules.isFinanceLoginReadyText(currText)) {
+                Log.i(TAG, "Skipping $pkg relaunch — login screen already active")
+                return@launch
+            }
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            } ?: return@launch
+            try {
+                Log.i(TAG, "Relaunching $pkg cleanly after pausing VPN TUN")
+                startActivity(launchIntent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to relaunch $pkg after VPN pause: ${e.message}")
             }
         }
     }
@@ -3059,6 +3175,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         scanJob = null
         financeVpnResumeJob?.cancel()
         financeVpnResumeJob = null
+        financeRelaunchJob?.cancel()
+        financeRelaunchJob = null
+        lastFinanceRelaunchMsByPkg.clear()
         if (SaveGazeVpnService.isPausedForFinance()) {
             SaveGazeVpnService.resumeFromFinanceApp(applicationContext)
         }
