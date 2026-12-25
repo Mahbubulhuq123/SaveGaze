@@ -1,3 +1,14 @@
+.sg-dom-blur-black {
+  filter: brightness(0) !important;
+  -webkit-filter: brightness(0) !important;
+  background-color: #000 !important;
+}
+
+.sg-dom-blur-frost {
+  filter: blur(24px) brightness(0.45) !important;
+  -webkit-filter: blur(24px) brightness(0.45) !important;
+}
+
 .cg-lockout-overlay {
   position: fixed !important;
   top: 0 !important;

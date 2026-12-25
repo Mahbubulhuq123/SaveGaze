@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const BRAND = window.__saveGazeBrand || { appName: "SaveGaze", version: "1.6.2" };
+  const BRAND = window.__saveGazeBrand || { appName: "SaveGaze", version: "1.7.0" };
   if (window.__saveGazeInjectedVersion === BRAND.version) return;
   if (typeof window.__saveGazeCleanup === "function") {
     try { window.__saveGazeCleanup(); } catch {}
@@ -20,6 +20,8 @@
       try { fn(); } catch {}
     }
     cleanupFns.length = 0;
+    document.querySelectorAll("[data-sg-observed]").forEach((el) => delete el.dataset.sgObserved);
+    document.querySelectorAll("[data-sg-src]").forEach((el) => delete el.dataset.sgSrc);
   };
 
   const CAPTION_REGEX = /[\[(]\s*(?:woman|girl|female|man|couple|both)?\s*(?:moaning|moans|groaning|groans|panting|heavy breathing|kissing|making out|sexual\s+\w+|orgasm)\s*[\])]/i;
@@ -28,15 +30,43 @@
   let pageBlocked = false;
   let lastCaptionNotifyMs = 0;
 
-  async function loadSettings() {
+  async function readLocalSettings() {
+    try {
+      const data = await chrome.storage.sync.get("settings");
+      if (data?.settings) return data.settings;
+    } catch {}
+    return null;
+  }
+
+  async function loadSettings(preferCached = true) {
+    if (preferCached) {
+      const cached = await readLocalSettings();
+      if (cached) {
+        settings = cached;
+        // Refresh from desktop in background without blocking frame-1 blurring
+        chrome.runtime.sendMessage({ type: "GET_SETTINGS" }, (resp) => {
+          if (!chrome.runtime.lastError && resp?.settings) {
+            settings = resp.settings;
+          }
+        });
+        return settings;
+      }
+    }
     return new Promise((resolve) => {
       chrome.runtime.sendMessage({ type: "GET_SETTINGS" }, (response) => {
-        settings = response?.settings || {
-          standardBlocking: true,
-          crossBlockLimit: true,
-          customKeywords: [],
-          customWebsites: []
-        };
+        if (!chrome.runtime.lastError && response?.settings) {
+          settings = response.settings;
+        } else if (!settings) {
+          settings = {
+            extensionImageBlur: true,
+            protectionEnabled: false,
+            genderFilter: "None",
+            standardBlocking: true,
+            crossBlockLimit: true,
+            customKeywords: [],
+            customWebsites: []
+          };
+        }
         resolve(settings);
       });
     });
@@ -274,22 +304,33 @@
     updateTimer();
   }
 
+  function isDomBlurEnabled(s) {
+    if (!s || s.extensionImageBlur === false) return false;
+    if (s.protectionEnabled && s.genderFilter && s.genderFilter !== "None") return true;
+    // Standalone mode (no desktop config synced yet): allow in-browser NSFW.js when extensionImageBlur is ON
+    return s.protectionEnabled === undefined && s.extensionImageBlur === true;
+  }
+
   function applyElBlurFilter(el, res) {
     const style = res?.style || settings?.blurStyle || "SolidBlack";
     const opacity = typeof res?.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
     const radius = Math.max(12, typeof res?.radius === "number" ? res.radius : (settings?.blurRadius ?? 24));
+    el.classList.remove("sg-dom-blur-black", "sg-dom-blur-frost");
     let filterVal;
     if (style === "SolidBlack" && opacity >= 90) {
       filterVal = "brightness(0)";
+      el.classList.add("sg-dom-blur-black");
       el.style.setProperty("background-color", "#000", "important");
     } else if (style === "SolidBlack") {
       filterVal = `blur(${radius}px) brightness(${Math.max(0.08, 1 - opacity / 100).toFixed(2)})`;
+      el.classList.add("sg-dom-blur-frost");
       el.style.removeProperty("background-color");
     } else if (style === "LightCensor") {
       filterVal = `blur(${radius}px) brightness(1.35)`;
       el.style.removeProperty("background-color");
     } else {
       filterVal = `blur(${radius}px) brightness(0.45)`;
+      el.classList.add("sg-dom-blur-frost");
       el.style.removeProperty("background-color");
     }
     el.style.setProperty("filter", filterVal, "important");
@@ -299,6 +340,7 @@
 
   function clearElBlurFilter(el) {
     if (el.dataset.sgBlurred === "1") {
+      el.classList.remove("sg-dom-blur-black", "sg-dom-blur-frost");
       el.style.removeProperty("filter");
       el.style.removeProperty("-webkit-filter");
       el.style.removeProperty("background-color");
@@ -327,7 +369,7 @@
       const ctx = canvas.getContext("2d");
       if (!ctx) return "";
       ctx.drawImage(img, 0, 0, w, h);
-      return canvas.toDataURL("image/jpeg", 0.75);
+      return canvas.toDataURL("image/jpeg", 0.90);
     } catch {
       return "";
     }
@@ -343,7 +385,7 @@
   }
 
   function setupDomImageBlur() {
-    let blurActive = !!(settings?.protectionEnabled && settings?.genderFilter && settings.genderFilter !== "None");
+    let blurActive = isDomBlurEnabled(settings);
     let flushTimer = null;
     const pendingEls = new Set();
 
@@ -514,14 +556,15 @@
       if (!next) return;
       const prevGender = settings?.genderFilter;
       const prevFaces = settings?.blurFaces;
+      const prevExtBlur = settings?.extensionImageBlur;
       settings = { ...(settings || {}), ...next };
-      const nextActive = !!(settings.protectionEnabled && settings.genderFilter && settings.genderFilter !== "None");
+      const nextActive = isDomBlurEnabled(settings);
       if (!nextActive) {
         blurActive = false;
         clearAllDomBlurs();
         return;
       }
-      const needRescan = !blurActive || prevGender !== settings.genderFilter || prevFaces !== settings.blurFaces;
+      const needRescan = !blurActive || prevGender !== settings.genderFilter || prevFaces !== settings.blurFaces || prevExtBlur !== settings.extensionImageBlur;
       blurActive = true;
       if (needRescan) resetAndRescanAll();
       else reapplyBlurStyleToAll();
@@ -536,13 +579,33 @@
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        loadSettings().then((s) => applySettingsUpdate(s));
+        loadSettings(false).then((s) => applySettingsUpdate(s));
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
+    // Periodic visible-image sweep catches lazy-loaded thumbnails whose src swaps after IntersectionObserver fires
+    const sweepId = setInterval(() => {
+      if (!blurActive || document.visibilityState !== "visible") return;
+      const vh = window.innerHeight || 900;
+      document.querySelectorAll("img, [style*='background-image']").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.bottom < -200 || r.top > vh + 200) return;
+        if (el instanceof HTMLImageElement) {
+          watchImg(el);
+          const src = el.currentSrc || el.src || "";
+          if (src && src !== el.dataset.sgSrc) queueElement(el);
+        } else {
+          watchBgEl(el);
+          const src = extractInlineBgUrl(el);
+          if (src && src !== el.dataset.sgSrc) queueElement(el);
+        }
+      });
+    }, 1500);
+
     cleanupFns.push(() => {
       if (flushTimer) clearTimeout(flushTimer);
+      clearInterval(sweepId);
       io.disconnect();
       mo.disconnect();
       chrome.storage?.onChanged?.removeListener(onStorageChange);

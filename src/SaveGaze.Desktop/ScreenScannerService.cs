@@ -107,6 +107,7 @@ public sealed class ScreenScannerService : IDisposable
     private string _lastLoggedErr = "";
     private long _lastLoggedErrMs;
     private long _lastExtensionActivityMs;
+    private long _lastExtensionScanMs;
     private int _activeExtensionScans;
 
     public void NoteExtensionActivity() =>
@@ -158,6 +159,8 @@ public sealed class ScreenScannerService : IDisposable
     /// </summary>
     public string ScanEncodedImageJson(string base64OrDataUrl)
     {
+        long scanStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Volatile.Write(ref _lastExtensionScanMs, scanStartMs);
         NoteExtensionActivity();
         var cfg = _getConfig();
         if (!cfg.ProtectionEnabled || cfg.GenderFilter == GenderFilter.None)
@@ -300,6 +303,7 @@ public sealed class ScreenScannerService : IDisposable
         finally
         {
             Interlocked.Decrement(ref _activeExtensionScans);
+            Volatile.Write(ref _lastExtensionScanMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             NoteExtensionActivity();
         }
     }
@@ -533,7 +537,7 @@ public sealed class ScreenScannerService : IDisposable
                     !isFullscreen &&
                     !hasActiveBrowserMedia &&
                     IntimateExitRules.ClassifyDesktopContext(fgProc, fgTitle, null, isFullscreen, hasActiveBrowserMedia) == MediaAppContext.BrowserOrGeneral &&
-                    (nowLoopMs - Volatile.Read(ref _lastExtensionActivityMs)) < 45_000;
+                    (nowLoopMs - Volatile.Read(ref _lastExtensionScanMs)) < 15_000;
                 if (extActiveOnNormalBrowserTab)
                 {
                     if (_activeBlurBoxes.Count > 0)
@@ -753,7 +757,7 @@ public sealed class ScreenScannerService : IDisposable
 
         bool verifyingPostSkip = _exitController.ConsecutiveSkipsOnSameVideo is >= 1 and <= 11 &&
             now - _exitController.LastActionMs <= 7500;
-        int tileCadence = Environment.ProcessorCount <= 4 ? 5 : 3;
+        int tileCadence = 3;
         bool needSettledTilePass = isStatic && !_settledTilePassDone;
         bool runTiles = !verifyingPostSkip && (isSceneCut || needSettledTilePass || (_changedFrameCounter++ % tileCadence == 0));
         bool recentAudioActive = (now - _lastAudioScoredMs < 2000) && _lastAudioResult.Score >= 0.25f;

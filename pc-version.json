@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  182268928,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.6.2: fixes slow/timed-out browser-extension image blurring with a persistent multi-client scan pipe, 2-core static CPU pause, area-prioritized DOM queue, auto-injection into open tabs, headless cleavage thumbnail detection, and Windows 10 LWA_COLORKEY desktop overlay rendering.",
-    "tagName":  "pc-v1.6.2",
-    "publishedAt":  "2026-12-24T20:11:36Z",
-    "versionName":  "1.6.2",
-    "versionCode":  10602,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.6.2/SaveGaze-Extension.zip"
+    "installerSize":  185660416,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.7.0: restores full in-browser extension AI image blurring (primary SaveGaze ONNX over a single persistent 4ms native port + automatic NSFW.js offscreen fallback + Uninstall-Protected popup toggle), fixes Windows explorer.exe fullscreen CPU burn, upgrades desktop overlay to 32-bpp ARGB UpdateLayeredWindow, and improves headless cleavage thumbnail detection.",
+    "tagName":  "pc-v1.7.0",
+    "publishedAt":  "2026-12-25T06:24:00Z",
+    "versionName":  "1.7.0",
+    "versionCode":  10700,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-Extension.zip"
 }

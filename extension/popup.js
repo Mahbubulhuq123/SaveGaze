@@ -6,6 +6,7 @@ document.getElementById("brand-version").textContent = "v" + BRAND.version;
 document.getElementById("brand-footer").textContent = BRAND.tagline;
 
 const defaultSettings = {
+  extensionImageBlur: true,
   standardBlocking: false,
   blockIncognito: false,
   crossBlockLimit: false,
@@ -16,6 +17,7 @@ const defaultSettings = {
 };
 
 const toggles = {
+  extensionImageBlur: document.getElementById("toggle-ai-blur"),
   standardBlocking: document.getElementById("toggle-standard"),
   blockIncognito: document.getElementById("toggle-incognito"),
   crossBlockLimit: document.getElementById("toggle-crossblock")
@@ -68,10 +70,15 @@ async function loadSettings() {
     hasRemotePassword = !!res.nativeHasPassword;
     uninstallProtection = res.uninstallProtection !== false;
     if (res.nativeConnected) {
-      nativeStatusEl.textContent = `Synced with ${BRAND.fullName} Desktop`;
+      const gf = settings.genderFilter || "None";
+      const blurTag = settings.extensionImageBlur === false
+        ? "Browser Blur OFF"
+        : (settings.protectionEnabled && gf !== "None" ? `ONNX · ${gf}` : "Paused");
+      nativeStatusEl.textContent = `Synced with ${BRAND.fullName} (${blurTag})`;
       nativeStatusEl.classList.add("connected");
     } else {
-      nativeStatusEl.textContent = "Standalone mode (Install desktop app for AI screen blur)";
+      const blurTag = settings.extensionImageBlur === false ? "OFF" : "NSFW.js Active";
+      nativeStatusEl.textContent = `Standalone In-Browser AI (${blurTag})`;
       nativeStatusEl.classList.remove("connected");
     }
     render();
@@ -83,7 +90,7 @@ async function loadSettings() {
 
 function render() {
   Object.entries(toggles).forEach(([key, el]) => {
-    el.checked = !!settings[key];
+    if (el) el.checked = key === "extensionImageBlur" ? settings[key] !== false : !!settings[key];
   });
   Object.values(listInputs).forEach(({ list, key }) => {
     renderList(list, settings[key] || [], key);

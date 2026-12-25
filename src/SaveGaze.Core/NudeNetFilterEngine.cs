@@ -896,7 +896,7 @@ public static class NudeNetFilterEngine
                             c.IntimateDetections.Any(d =>
                                 (d.Label == NudeLabel.FemaleBreastExposed && d.Confidence >= 0.24f) ||
                                 (d.Label == NudeLabel.ButtocksExposed && d.Confidence >= 0.36f) ||
-                                (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.38f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f))))
+                                (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.32f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f))))
                         {
                             return true;
                         }
@@ -940,7 +940,7 @@ public static class NudeNetFilterEngine
                                 (isStandaloneWebImage && !sceneHasMaleFace && c.IntimateDetections.Any(d =>
                                     (d.Label == NudeLabel.FemaleBreastExposed && d.Confidence >= 0.24f) ||
                                     (d.Label == NudeLabel.ButtocksExposed && d.Confidence >= 0.34f) ||
-                                    (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.36f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f)) ||
+                                    (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.32f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f)) ||
                                     (d.Label == NudeLabel.FemaleGenitaliaCovered && d.Confidence >= 0.42f)));
                             if (!hasHeadlessNudityEvidence) return false;
                         }
@@ -993,7 +993,7 @@ public static class NudeNetFilterEngine
                         (isStandaloneWebImage && !sceneHasMaleFace && c.IntimateDetections.Any(d =>
                             (d.Label == NudeLabel.FemaleBreastExposed && d.Confidence >= 0.24f) ||
                             (d.Label == NudeLabel.ButtocksExposed && d.Confidence >= 0.36f) ||
-                            (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.38f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f))));
+                            (d.Label == NudeLabel.FemaleBreastCovered && d.Confidence >= 0.32f && (frame == null || frame.GetSkinFraction(d.Box) >= 0.16f))));
 
                 case GenderFilter.MaleOnly:
                     if (g == ClusterGender.Female) return false;

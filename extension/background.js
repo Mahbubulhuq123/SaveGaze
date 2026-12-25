@@ -5,8 +5,13 @@ const NATIVE_HOST = BRAND.nativeHost;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000;
 const CROSS_BLOCK_LIMIT = 5;
 const CROSS_BLOCK_WINDOW_MS = 10 * 60 * 1000;
+const STATUS_SYNC_TTL_MS = 20_000;
+
+const NSFW_IMG_THRESHOLD = 0.50;
+const SEXY_IMG_THRESHOLD = 0.42;
 
 const DEFAULT_SETTINGS = {
+  extensionImageBlur: true,
   protectionEnabled: false,
   genderFilter: "None",
   blurStyle: "SolidBlack",
@@ -65,30 +70,205 @@ function isDomainMatch(urlOrHost, domains) {
   return null;
 }
 
-let cachedBlurConfig = {
-  protectionEnabled: false,
-  genderFilter: "None",
-  blurStyle: "SolidBlack",
-  blurOpacity: 100,
-  blurRadius: 24,
-  blurFaces: false
-};
+// ── Single Persistent Native Messaging Port (zero .NET 8 fork-bombs) ──
+let nativePort = null;
+let nativeQueue = Promise.resolve();
+let pendingNativeResolve = null;
+let lastNativeConnected = false;
+let lastNativeHasPassword = false;
+let lastUninstallProtection = false;
 let lastStatusSyncMs = 0;
+let settingsSyncPromise = null;
+let activeEngine = "none";
 
-function updateCachedBlurConfig(merged) {
-  if (!merged) return;
-  cachedBlurConfig = {
-    protectionEnabled: !!merged.protectionEnabled,
-    genderFilter: merged.genderFilter || "None",
-    blurStyle: merged.blurStyle || "SolidBlack",
-    blurOpacity: typeof merged.blurOpacity === "number" ? merged.blurOpacity : 100,
-    blurRadius: typeof merged.blurRadius === "number" ? merged.blurRadius : 24,
-    blurFaces: !!merged.blurFaces
-  };
+const tabBlurCounts = new Map();
+const scanCache = new Map();
+const MAX_SCAN_CACHE = 400;
+
+let cachedSettings = { ...DEFAULT_SETTINGS };
+
+function ensureNativePort() {
+  if (nativePort) return nativePort;
+  try {
+    nativePort = chrome.runtime.connectNative(NATIVE_HOST);
+    nativePort.onMessage.addListener((msg) => {
+      if (pendingNativeResolve) {
+        const fn = pendingNativeResolve;
+        pendingNativeResolve = null;
+        fn(msg);
+      }
+    });
+    nativePort.onDisconnect.addListener(() => {
+      nativePort = null;
+      lastNativeConnected = false;
+      if (pendingNativeResolve) {
+        const fn = pendingNativeResolve;
+        pendingNativeResolve = null;
+        fn({ status: "disconnected" });
+      }
+    });
+    return nativePort;
+  } catch {
+    nativePort = null;
+    lastNativeConnected = false;
+    return null;
+  }
+}
+
+function sendPortOnce(payload, timeoutMs) {
+  return new Promise((resolve) => {
+    const port = ensureNativePort();
+    if (!port) {
+      resolve({ status: "error", error: "native_unavailable" });
+      return;
+    }
+
+    let settled = false;
+    const done = (msg) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(msg || { status: "error" });
+    };
+
+    const timer = setTimeout(() => {
+      if (pendingNativeResolve === done) {
+        pendingNativeResolve = null;
+        const stale = nativePort;
+        nativePort = null;
+        try { stale?.disconnect(); } catch {}
+      }
+      done({ status: "timeout" });
+    }, timeoutMs);
+
+    pendingNativeResolve = done;
+    try {
+      port.postMessage(payload);
+    } catch {
+      if (pendingNativeResolve === done) pendingNativeResolve = null;
+      nativePort = null;
+      done({ status: "error", error: "post_failed" });
+    }
+  });
+}
+
+function sendNativePortMessage(payload, timeoutMs = 10_000) {
+  const op = nativeQueue.then(() => sendPortOnce(payload, timeoutMs));
+  nativeQueue = op.catch(() => {});
+  return op;
+}
+
+function isEffectiveBlurEnabled(s, nativeConn) {
+  if (s.extensionImageBlur === false) return false;
+  if (nativeConn) {
+    return !!(s.protectionEnabled && s.genderFilter && s.genderFilter !== "None");
+  }
+  return s.extensionImageBlur !== false;
 }
 
 function blurConfigCacheTag() {
-  return `${cachedBlurConfig.protectionEnabled ? 1 : 0}:${cachedBlurConfig.genderFilter}:${cachedBlurConfig.blurFaces ? 1 : 0}`;
+  const mode = lastNativeConnected
+    ? `onnx:${cachedSettings.protectionEnabled ? 1 : 0}:${cachedSettings.genderFilter || "None"}:${cachedSettings.blurFaces ? 1 : 0}`
+    : `nsfwjs:${cachedSettings.extensionImageBlur !== false ? 1 : 0}`;
+  return mode;
+}
+
+async function readStoredSettings() {
+  const { settings } = await chrome.storage.sync.get("settings");
+  const merged = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  if (typeof merged.extensionImageBlur !== "boolean") merged.extensionImageBlur = true;
+  cachedSettings = merged;
+  return merged;
+}
+
+async function getMergedSettings(forceRefresh = false) {
+  const local = await readStoredSettings();
+  const now = Date.now();
+  if (!forceRefresh && lastStatusSyncMs > 0 && now - lastStatusSyncMs < STATUS_SYNC_TTL_MS) {
+    return {
+      settings: local,
+      nativeConnected: lastNativeConnected,
+      nativeHasPassword: lastNativeHasPassword,
+      uninstallProtection: lastUninstallProtection,
+      activeEngine
+    };
+  }
+
+  if (settingsSyncPromise) return settingsSyncPromise;
+
+  settingsSyncPromise = (async () => {
+    try {
+      const resp = await sendNativePortMessage({ action: "check_status" }, 8000);
+      if (resp?.status === "ok" && resp.config) {
+        const merged = {
+          ...DEFAULT_SETTINGS,
+          ...local,
+          extensionImageBlur: local.extensionImageBlur !== false,
+          protectionEnabled: resp.config.protectionEnabled ?? local.protectionEnabled,
+          genderFilter: resp.config.genderFilter ?? local.genderFilter,
+          blurStyle: resp.config.blurStyle ?? local.blurStyle,
+          blurOpacity: resp.config.blurOpacity ?? local.blurOpacity,
+          blurRadius: resp.config.blurRadius ?? local.blurRadius,
+          blurFaces: resp.config.blurFaces ?? local.blurFaces,
+          standardBlocking: resp.config.standardBlocking ?? local.standardBlocking,
+          blockIncognito: resp.config.blockIncognito ?? local.blockIncognito,
+          crossBlockLimit: resp.config.crossBlockLimit ?? local.crossBlockLimit,
+          customKeywords: resp.config.customKeywords ?? local.customKeywords,
+          customWebsites: resp.config.customWebsites ?? local.customWebsites,
+          customApps: resp.config.customApps ?? local.customApps
+        };
+        cachedSettings = merged;
+        lastNativeConnected = true;
+        lastNativeHasPassword = !!resp.hasPassword;
+        lastUninstallProtection = resp.config.uninstallProtection !== false;
+        activeEngine = isEffectiveBlurEnabled(merged, true) ? "onnx" : "off";
+
+        await chrome.storage.sync.set({ settings: merged });
+        if (resp.config.lockoutUntilMs && resp.config.lockoutUntilMs > Date.now()) {
+          await chrome.storage.local.set({ globalLockoutUntil: resp.config.lockoutUntilMs });
+        }
+        return {
+          settings: merged,
+          nativeConnected: true,
+          nativeHasPassword: lastNativeHasPassword,
+          uninstallProtection: lastUninstallProtection,
+          activeEngine
+        };
+      }
+    } catch {}
+    finally {
+      lastStatusSyncMs = Date.now();
+      settingsSyncPromise = null;
+    }
+
+    lastNativeConnected = false;
+    lastNativeHasPassword = false;
+    lastUninstallProtection = false;
+    activeEngine = local.extensionImageBlur !== false ? "nsfwjs" : "off";
+    return {
+      settings: local,
+      nativeConnected: false,
+      nativeHasPassword: false,
+      uninstallProtection: false,
+      activeEngine
+    };
+  })();
+
+  return settingsSyncPromise;
+}
+
+async function syncSettingsToNative(settings) {
+  await sendNativePortMessage({
+    action: "sync_lists",
+    data: {
+      standardBlocking: settings.standardBlocking,
+      blockIncognito: settings.blockIncognito,
+      crossBlockLimit: settings.crossBlockLimit,
+      customKeywords: settings.customKeywords || [],
+      customWebsites: settings.customWebsites || [],
+      customApps: settings.customApps || []
+    }
+  }, 6000);
 }
 
 async function maybeReloadOnDiskUpdate() {
@@ -120,73 +300,18 @@ async function injectContentIntoOpenTabs() {
   } catch {}
 }
 
-async function getMergedSettings() {
-  const { settings = DEFAULT_SETTINGS } = await chrome.storage.sync.get("settings");
-  try {
-    const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: "check_status" });
-    if (resp?.status === "ok" && resp.config) {
-      const merged = {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        protectionEnabled: resp.config.protectionEnabled ?? settings.protectionEnabled,
-        genderFilter: resp.config.genderFilter ?? settings.genderFilter,
-        blurStyle: resp.config.blurStyle ?? settings.blurStyle,
-        blurOpacity: resp.config.blurOpacity ?? settings.blurOpacity,
-        blurRadius: resp.config.blurRadius ?? settings.blurRadius,
-        blurFaces: resp.config.blurFaces ?? settings.blurFaces,
-        standardBlocking: resp.config.standardBlocking ?? settings.standardBlocking,
-        blockIncognito: resp.config.blockIncognito ?? settings.blockIncognito,
-        crossBlockLimit: resp.config.crossBlockLimit ?? settings.crossBlockLimit,
-        customKeywords: resp.config.customKeywords ?? settings.customKeywords,
-        customWebsites: resp.config.customWebsites ?? settings.customWebsites,
-        customApps: resp.config.customApps ?? settings.customApps
-      };
-      updateCachedBlurConfig(merged);
-      lastStatusSyncMs = Date.now();
-      await chrome.storage.sync.set({ settings: merged });
-      if (resp.config.lockoutUntilMs && resp.config.lockoutUntilMs > Date.now()) {
-        await chrome.storage.local.set({ globalLockoutUntil: resp.config.lockoutUntilMs });
-      }
-      return {
-        settings: merged,
-        nativeConnected: true,
-        nativeHasPassword: !!resp.hasPassword,
-        uninstallProtection: resp.config.uninstallProtection !== false
-      };
-    }
-  } catch {}
-  // Standalone (no desktop app): default OFF for fresh users (desktop config overrides when synced)
-  const fallback = { ...DEFAULT_SETTINGS, ...settings };
-  updateCachedBlurConfig(fallback);
-  return { settings: fallback, nativeConnected: false, nativeHasPassword: false, uninstallProtection: false };
-}
-
-async function syncSettingsToNative(settings) {
-  try {
-    await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-      action: "sync_lists",
-      data: {
-        standardBlocking: settings.standardBlocking,
-        blockIncognito: settings.blockIncognito,
-        crossBlockLimit: settings.crossBlockLimit,
-        customKeywords: settings.customKeywords || [],
-        customWebsites: settings.customWebsites || [],
-        customApps: settings.customApps || []
-      }
-    });
-  } catch {}
-}
-
 chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === "install") {
     await chrome.storage.sync.set({ settings: DEFAULT_SETTINGS });
     await chrome.storage.local.set({ blockLog: {}, lockouts: {}, globalLockoutUntil: 0 });
   }
-  await getMergedSettings();
+  await getMergedSettings(true);
   await injectContentIntoOpenTabs();
 });
 
+// Fast tab check: reads cached chrome.storage.sync (< 1ms, zero native host spawns per tab event)
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (!changeInfo.url && changeInfo.status !== "complete") return;
   const targetUrl = changeInfo.url || tab.url;
   if (!targetUrl) return;
 
@@ -201,7 +326,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     return;
   }
 
-  const { settings } = await getMergedSettings();
+  const settings = await readStoredSettings();
   if (!settings.standardBlocking) return;
 
   const allDomains = [...(self.__saveGazeDomains || []), ...(settings.customWebsites || [])];
@@ -226,8 +351,12 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 });
 
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabBlurCounts.delete(tabId);
+});
+
 async function recordBlockAndRedirect(tabId, blockedUrl, reason) {
-  const { settings } = await getMergedSettings();
+  const settings = await readStoredSettings();
   let domain = blockedUrl;
   try {
     domain = new URL(blockedUrl).hostname || blockedUrl;
@@ -237,10 +366,10 @@ async function recordBlockAndRedirect(tabId, blockedUrl, reason) {
   let lockoutUntil = 0;
 
   try {
-    const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
+    const resp = await sendNativePortMessage({
       action: "record_block",
       data: { reason, detail: domain }
-    });
+    }, 5000);
     if (resp?.triggeredLockout) {
       triggeredLockout = true;
       lockoutUntil = resp.lockoutUntilMs;
@@ -279,7 +408,81 @@ async function recordBlockAndRedirect(tabId, blockedUrl, reason) {
   await chrome.tabs.update(tabId, { url: blockedPageUrl });
 }
 
+// ── Offscreen In-Browser NSFW.js Fallback ──
+let creatingOffscreen = false;
+
+async function ensureOffscreen() {
+  const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+  if (existing.length > 0) return true;
+
+  if (creatingOffscreen) {
+    while (creatingOffscreen) await new Promise((r) => setTimeout(r, 40));
+    return true;
+  }
+  creatingOffscreen = true;
+  try {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["DOM_PARSER"],
+      justification: "On-device browser image blurring fallback when SaveGaze desktop host is offline"
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    creatingOffscreen = false;
+  }
+}
+
+async function classifyWithOffscreen(imageDataUrl) {
+  const ready = await ensureOffscreen();
+  if (!ready) return { status: "error", blur: false, boxes: [], engine: "none" };
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: "OFFSCREEN_CLASSIFY",
+        imageDataUrl
+      });
+      if (resp?.offscreen) {
+        if (resp.error || !resp.predictions) {
+          return { status: "error", blur: false, boxes: [], engine: "nsfwjs" };
+        }
+        const p = resp.predictions;
+        const isNsfw =
+          (p.porn || 0) >= NSFW_IMG_THRESHOLD ||
+          (p.hentai || 0) >= NSFW_IMG_THRESHOLD ||
+          (p.sexy || 0) >= SEXY_IMG_THRESHOLD;
+        activeEngine = "nsfwjs";
+        return {
+          status: "ok",
+          blur: isNsfw,
+          style: cachedSettings.blurStyle || "SolidBlack",
+          opacity: cachedSettings.blurOpacity ?? 100,
+          radius: cachedSettings.blurRadius ?? 24,
+          boxes: [],
+          protectedFaces: [],
+          engine: "nsfwjs",
+          score: Math.max(p.porn || 0, p.hentai || 0, p.sexy || 0)
+        };
+      }
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (!msg.includes("Receiving end does not exist") || attempt === 9) {
+        return { status: "error", blur: false, boxes: [], engine: "nsfwjs" };
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
+  return { status: "error", blur: false, boxes: [], engine: "nsfwjs" };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "OFFSCREEN_CLASSIFY" || message?.type === "OFFSCREEN_TEST") {
+    return;
+  }
+
   (async () => {
     try {
       switch (message.type) {
@@ -288,14 +491,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
 
         case "GET_SETTINGS": {
-          const data = await getMergedSettings();
+          const data = await getMergedSettings(!!message.force);
           sendResponse(data);
           break;
         }
 
+        case "GET_BLUR_STATUS": {
+          const tabId = message.tabId;
+          sendResponse({
+            ok: true,
+            activeEngine,
+            nativeConnected: lastNativeConnected,
+            blurredCount: typeof tabId === "number" ? (tabBlurCounts.get(tabId) || 0) : 0
+          });
+          break;
+        }
+
         case "SAVE_SETTINGS": {
-          await chrome.storage.sync.set({ settings: message.settings });
-          await syncSettingsToNative(message.settings);
+          const next = { ...DEFAULT_SETTINGS, ...(message.settings || {}) };
+          cachedSettings = next;
+          await chrome.storage.sync.set({ settings: next });
+          scanCache.clear();
+          await syncSettingsToNative(next);
           sendResponse({ ok: true });
           break;
         }
@@ -328,29 +545,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case "INTIMATE_CAPTION_HIT": {
-          try {
-            await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-              action: "intimate_caption_hit",
-              data: { caption: message.caption || "[caption]" }
-            });
-          } catch {}
+          sendNativePortMessage({
+            action: "intimate_caption_hit",
+            data: { caption: message.caption || "[caption]" }
+          }, 4000).catch(() => {});
           sendResponse({ ok: true });
           break;
         }
 
         case "VERIFY_PASSWORD": {
-          try {
-            const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-              action: "verify_password",
-              data: { password: message.password }
-            });
-            if (resp?.status === "ok") {
-              sendResponse({ valid: !!resp.valid });
-              break;
-            }
-          } catch {}
+          const resp = await sendNativePortMessage({
+            action: "verify_password",
+            data: { password: message.password }
+          }, 6000);
+          if (resp?.status === "ok") {
+            sendResponse({ valid: !!resp.valid });
+            break;
+          }
 
-          const { settings = DEFAULT_SETTINGS } = await chrome.storage.sync.get("settings");
+          const settings = await readStoredSettings();
           if (!settings.passwordHash) {
             sendResponse({ valid: true });
           } else {
@@ -362,42 +575,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case "SET_PASSWORD": {
-          const { settings: s = DEFAULT_SETTINGS } = await chrome.storage.sync.get("settings");
+          const s = await readStoredSettings();
           s.passwordHash = message.password ? await hashPassword(message.password, true) : null;
+          cachedSettings = s;
           await chrome.storage.sync.set({ settings: s });
-          try {
-            await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-              action: "set_password",
-              data: { oldPassword: message.oldPassword || "", newPassword: message.password || "" }
-            });
-          } catch {}
+          await sendNativePortMessage({
+            action: "set_password",
+            data: { oldPassword: message.oldPassword || "", newPassword: message.password || "" }
+          }, 6000);
           sendResponse({ ok: true });
           break;
         }
 
         case "NATIVE_DISABLE_INCOGNITO": {
-          try {
-            const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: "disable_incognito" });
-            sendResponse({ ok: true, response: resp });
-          } catch (e) {
-            sendResponse({ ok: false, error: e.message });
-          }
+          const resp = await sendNativePortMessage({ action: "disable_incognito" }, 6000);
+          sendResponse({ ok: resp?.status === "ok", response: resp });
           break;
         }
 
         case "SCAN_IMAGE": {
-          const result = await scanImageForBlur(message.src || "", message.dataUrl || "");
+          const result = await scanImageForBlur(message.src || "", message.dataUrl || "", sender.tab?.id);
           sendResponse(result);
           break;
         }
 
         case "NATIVE_CHECK_STATUS": {
-          try {
-            const resp = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: "check_status" });
-            sendResponse({ ok: true, response: resp });
-          } catch (e) {
-            sendResponse({ ok: false, error: e.message });
-          }
+          const resp = await sendNativePortMessage({ action: "check_status" }, 6000);
+          sendResponse({ ok: resp?.status === "ok", response: resp });
           break;
         }
 
@@ -427,7 +631,7 @@ chrome.alarms.create("sync-native-status", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === "sync-native-status") {
     const reloaded = await maybeReloadOnDiskUpdate();
-    if (!reloaded) await getMergedSettings();
+    if (!reloaded) await getMergedSettings(true);
     return;
   }
   if (alarm.name === "cleanup-lockouts") {
@@ -452,15 +656,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
 chrome.management.onUninstalled.addListener(async (id) => {
   try {
-    await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-      action: "extension_uninstalled",
-      extensionId: id
-    });
+    await sendNativePortMessage({ action: "extension_uninstalled", extensionId: id }, 3000);
   } catch {}
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  await getMergedSettings();
+  await getMergedSettings(true);
   await injectContentIntoOpenTabs();
 });
 
@@ -468,75 +669,9 @@ chrome.runtime.onStartup.addListener(async () => {
 (async () => {
   const reloaded = await maybeReloadOnDiskUpdate();
   if (reloaded) return;
-  await getMergedSettings();
+  await getMergedSettings(true);
   await injectContentIntoOpenTabs();
 })();
-
-// Persistent native port + sequential queue + bounded cache for 0ms re-scroll image blurring
-const scanCache = new Map();
-const MAX_SCAN_CACHE = 400;
-let scanPort = null;
-let scanQueue = Promise.resolve();
-let pendingScanResolve = null;
-
-function ensureScanPort() {
-  if (scanPort) return scanPort;
-  try {
-    scanPort = chrome.runtime.connectNative(NATIVE_HOST);
-    scanPort.onMessage.addListener((msg) => {
-      if (pendingScanResolve) {
-        const fn = pendingScanResolve;
-        pendingScanResolve = null;
-        fn(msg);
-      }
-    });
-    scanPort.onDisconnect.addListener(() => {
-      scanPort = null;
-      if (pendingScanResolve) {
-        const fn = pendingScanResolve;
-        pendingScanResolve = null;
-        fn({ status: "error", blur: false, boxes: [] });
-      }
-    });
-    return scanPort;
-  } catch {
-    scanPort = null;
-    return null;
-  }
-}
-
-function sendScanOverPort(imageBase64) {
-  return new Promise((resolve) => {
-    const port = ensureScanPort();
-    if (!port) {
-      resolve({ status: "error", blur: false, boxes: [] });
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (pendingScanResolve === done) {
-        pendingScanResolve = null;
-        // Reset port on timeout so a late native reply cannot desync the next queued request
-        const stalePort = scanPort;
-        scanPort = null;
-        try { stalePort?.disconnect(); } catch {}
-        resolve({ status: "timeout", blur: false, boxes: [] });
-      }
-    }, 20000);
-    const done = (msg) => {
-      clearTimeout(timer);
-      resolve(msg || { status: "error", blur: false, boxes: [] });
-    };
-    pendingScanResolve = done;
-    try {
-      port.postMessage({ action: "scan_image", data: { imageBase64 } });
-    } catch {
-      clearTimeout(timer);
-      pendingScanResolve = null;
-      scanPort = null;
-      resolve({ status: "error", blur: false, boxes: [] });
-    }
-  });
-}
 
 function bytesToBase64(bytes) {
   let binary = "";
@@ -547,8 +682,13 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-// Re-encode WebP/AVIF/oversized images to <=448px JPEG so desktop GDI+ always decodes them quickly
-async function blobToJpegBase64(blob) {
+// Preserve compact JPEG/PNG as-is (avoids double-JPEG loss on small crops); re-encode WebP/AVIF/oversized to <=448px JPEG q=0.90
+async function blobToJpegDataUrl(blob) {
+  const mime = (blob.type || "").toLowerCase();
+  if ((mime === "image/jpeg" || mime === "image/png") && blob.size <= 350_000) {
+    const buf = await blob.arrayBuffer();
+    return `data:${mime};base64,` + bytesToBase64(new Uint8Array(buf));
+  }
   if (typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function") {
     const bmp = await createImageBitmap(blob);
     try {
@@ -559,20 +699,20 @@ async function blobToJpegBase64(blob) {
       const canvas = new OffscreenCanvas(w, h);
       const ctx = canvas.getContext("2d");
       ctx.drawImage(bmp, 0, 0, w, h);
-      const jpegBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.75 });
+      const jpegBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.90 });
       const buf = await jpegBlob.arrayBuffer();
-      return bytesToBase64(new Uint8Array(buf));
+      return "data:image/jpeg;base64," + bytesToBase64(new Uint8Array(buf));
     } finally {
       bmp.close();
     }
   }
   const buf = await blob.arrayBuffer();
-  return bytesToBase64(new Uint8Array(buf));
+  const outMime = mime.startsWith("image/") ? mime : "image/jpeg";
+  return `data:${outMime};base64,` + bytesToBase64(new Uint8Array(buf));
 }
 
-async function resolveImageBase64(src, dataUrl) {
-  // Fast path: content.js already exported a <=448px JPEG via <canvas>
-  if (dataUrl && dataUrl.startsWith("data:image/jpeg;base64,")) {
+async function resolveImageDataUrl(src, dataUrl) {
+  if (dataUrl && (dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.startsWith("data:image/png;base64,")) && dataUrl.length <= 500_000) {
     return dataUrl;
   }
 
@@ -587,8 +727,8 @@ async function resolveImageBase64(src, dataUrl) {
     try {
       const resp = await fetch(inline);
       const blob = await resp.blob();
-      if (blob.size < 64 || blob.size > 5000000) return null;
-      return await blobToJpegBase64(blob);
+      if (blob.size < 64 || blob.size > 5_000_000) return null;
+      return await blobToJpegDataUrl(blob);
     } catch {
       return inline;
     }
@@ -604,8 +744,8 @@ async function resolveImageBase64(src, dataUrl) {
       const ct = (resp.headers.get("content-type") || "").toLowerCase();
       if (ct.includes("svg")) return null;
       const blob = await resp.blob();
-      if (blob.size < 64 || blob.size > 5000000) return null;
-      return await blobToJpegBase64(blob);
+      if (blob.size < 64 || blob.size > 5_000_000) return null;
+      return await blobToJpegDataUrl(blob);
     } catch {}
   }
   return null;
@@ -621,33 +761,42 @@ function cacheKeyForImage(src, dataUrl) {
   return base ? `${base}|${blurConfigCacheTag()}` : "";
 }
 
-async function scanImageForBlur(src, dataUrl) {
-  if (Date.now() - lastStatusSyncMs > 15000) {
-    await getMergedSettings();
-  }
-  if (!cachedBlurConfig.protectionEnabled || cachedBlurConfig.genderFilter === "None") {
-    return { status: "ok", blur: false, boxes: [] };
+async function scanImageForBlur(src, dataUrl, tabId) {
+  // Always read fresh cached settings; only hit desktop port (deduplicated) when TTL expired
+  const state = await getMergedSettings(false);
+  if (!isEffectiveBlurEnabled(state.settings, state.nativeConnected)) {
+    return { status: "ok", blur: false, boxes: [], engine: "off" };
   }
 
   const key = cacheKeyForImage(src, dataUrl);
-  if (key && scanCache.has(key)) return scanCache.get(key);
+  if (key && scanCache.has(key)) {
+    const cached = scanCache.get(key);
+    if (cached?.blur && typeof tabId === "number") {
+      tabBlurCounts.set(tabId, (tabBlurCounts.get(tabId) || 0) + 1);
+    }
+    return cached;
+  }
 
-  const imageBase64 = await resolveImageBase64(src, dataUrl);
-  if (!imageBase64 || imageBase64.length > 2100000) {
+  const imageDataUrl = await resolveImageDataUrl(src, dataUrl);
+  if (!imageDataUrl || imageDataUrl.length > 2_100_000) {
     return { status: "ok", blur: false, boxes: [] };
   }
 
-  const runOnce = () =>
-    new Promise((resolve) => {
-      scanQueue = scanQueue
-        .then(() => sendScanOverPort(imageBase64))
-        .then(resolve)
-        .catch(() => resolve({ status: "error", blur: false, boxes: [] }));
-    });
+  let res = null;
+  if (state.nativeConnected) {
+    res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 12_000);
+    if (res?.status === "error" || res?.status === "disconnected") {
+      res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 12_000);
+    }
+    if (res?.status === "ok") {
+      activeEngine = "onnx";
+      res.engine = "onnx";
+    }
+  }
 
-  let res = await runOnce();
-  if (res?.status === "error") {
-    res = await runOnce();
+  // Automatic in-browser NSFW.js offscreen fallback when desktop ONNX host is offline or timed out
+  if (!res || res.status !== "ok") {
+    res = await classifyWithOffscreen(imageDataUrl);
   }
 
   if (key && res?.status === "ok") {
@@ -656,6 +805,10 @@ async function scanImageForBlur(src, dataUrl) {
       scanCache.delete(oldest);
     }
     scanCache.set(key, res);
+  }
+
+  if (res?.blur && typeof tabId === "number") {
+    tabBlurCounts.set(tabId, (tabBlurCounts.get(tabId) || 0) + 1);
   }
   return res;
 }

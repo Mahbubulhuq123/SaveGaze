@@ -1106,6 +1106,21 @@ public sealed class SaveGazeRulesTests
         var webMale = NudeNetFilterEngine.FilterDetectionsPure(
             [coveredChest], [], GenderFilter.MaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: true);
         Assert.Empty(webMale.MergedBlurBoxes);
+
+        // JPEG-compressed 175x135 cleavage crop (0.34f) still blurs in standalone web mode, rejected on desktop
+        var compressedChest = new Detection(NudeLabel.FemaleBreastCovered, 0.34f, new BoundingBox(35, 30, 140, 115));
+        Assert.Empty(NudeNetFilterEngine.FilterDetectionsPure(
+            [compressedChest], [], GenderFilter.FemaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: false).MergedBlurBoxes);
+        Assert.Single(NudeNetFilterEngine.FilterDetectionsPure(
+            [compressedChest], [], GenderFilter.FemaleOnly, blurFaces: false, frame: skinSampler, isStandaloneWebImage: true).MergedBlurBoxes);
+    }
+
+    [Fact]
+    public void ExplorerNeverClassifiedAsFullscreenVideoOrIntimateExit()
+    {
+        var ctx = IntimateExitRules.ClassifyDesktopContext("explorer", "", null, isFullscreenWindow: true, hasActiveBrowserMedia: false);
+        Assert.Equal(MediaAppContext.BrowserOrGeneral, ctx);
+        Assert.False(IntimateExitRules.ShouldEvaluateDesktopIntimateExit("explorer", ctx, isFullscreenWindow: true, hasActiveMedia: false));
     }
 
     private sealed class SolidRegionSampler(

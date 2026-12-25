@@ -610,6 +610,12 @@ public static class IntimateExitRules
         string url = (urlText ?? "").Trim().ToLowerInvariant();
         string combined = $"{title} {url}";
 
+        // Windows desktop shell (Progman/WorkerW) and File Explorer span the full screen; never classify as a fullscreen video player
+        if (proc == "explorer")
+        {
+            return MediaAppContext.BrowserOrGeneral;
+        }
+
         if (DedicatedVideoPlayers.Contains(proc) ||
             proc.Contains("stremio") ||
             proc.Contains("nuvio"))
@@ -680,7 +686,7 @@ public static class IntimateExitRules
         bool hasActiveMedia)
     {
         string proc = (processName ?? "").Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(proc) || ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(proc)) return false;
+        if (string.IsNullOrEmpty(proc) || proc == "explorer" || ContentGuardRules.IsSaveGazeSelfOrUpdaterProcess(proc)) return false;
         if (context is MediaAppContext.MovieSeriesPlayer or MediaAppContext.ReelsShort) return true;
         if (isFullscreenWindow || hasActiveMedia) return true;
         if (ContentGuardLists.DesktopBrowserProcesses.Contains(proc) ||
