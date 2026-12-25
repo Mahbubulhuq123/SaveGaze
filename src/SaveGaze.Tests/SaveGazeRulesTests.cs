@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using SaveGaze.Core;
@@ -1121,6 +1122,25 @@ public sealed class SaveGazeRulesTests
         var ctx = IntimateExitRules.ClassifyDesktopContext("explorer", "", null, isFullscreenWindow: true, hasActiveBrowserMedia: false);
         Assert.Equal(MediaAppContext.BrowserOrGeneral, ctx);
         Assert.False(IntimateExitRules.ShouldEvaluateDesktopIntimateExit("explorer", ctx, isFullscreenWindow: true, hasActiveMedia: false));
+    }
+
+    [Fact]
+    public void ScanPipeFullControlAclAllowsMultipleConcurrentServerInstances()
+    {
+        string pipeName = $"SaveGazePipeAclTest_{Guid.NewGuid():N}";
+        var sec = new PipeSecurity();
+        var user = WindowsIdentity.GetCurrent().User;
+        Assert.NotNull(user);
+        sec.AddAccessRule(new PipeAccessRule(user!, PipeAccessRights.FullControl, AccessControlType.Allow));
+
+        using var s1 = NamedPipeServerStreamAcl.Create(
+            pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, sec);
+        using var s2 = NamedPipeServerStreamAcl.Create(
+            pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, sec);
+        Assert.NotNull(s1);
+        Assert.NotNull(s2);
     }
 
     private sealed class SolidRegionSampler(

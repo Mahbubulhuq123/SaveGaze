@@ -11,8 +11,8 @@ public static class BrandConfig
     public const string Subtitle = "On-device screen shield and content guard";
     public const string ArabicTag = "حفظ البصر";
 
-    public const string AppVersion = "1.7.0";
-    public const int AppVersionCode = 10700;
+    public const string AppVersion = "1.7.1";
+    public const int AppVersionCode = 10701;
 
     // GitHub repository & PC release feed (isolated from Android v* releases via pc-v* tag prefix)
     public const string GitHubOwner = "Mahbubulhuq123";

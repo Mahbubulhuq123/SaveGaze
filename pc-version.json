@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  185660416,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.7.0: restores full in-browser extension AI image blurring (primary SaveGaze ONNX over a single persistent 4ms native port + automatic NSFW.js offscreen fallback + Uninstall-Protected popup toggle), fixes Windows explorer.exe fullscreen CPU burn, upgrades desktop overlay to 32-bpp ARGB UpdateLayeredWindow, and improves headless cleavage thumbnail detection.",
-    "tagName":  "pc-v1.7.0",
-    "publishedAt":  "2026-12-25T06:24:00Z",
-    "versionName":  "1.7.0",
-    "versionCode":  10700,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.0/SaveGaze-Extension.zip"
+    "installerSize":  185663488,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.7.1: fixes the multi-instance NamedPipe UnauthorizedAccessException lockout (PipeAccessRights.FullControl), renders exact body-only DOM blur boxes respecting Blur Faces OFF and object-fit cropping, and adds a 2-slot viewport-first priority queue.",
+    "tagName":  "pc-v1.7.1",
+    "publishedAt":  "2026-12-25T07:17:45Z",
+    "versionName":  "1.7.1",
+    "versionCode":  10701,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-Extension.zip"
 }

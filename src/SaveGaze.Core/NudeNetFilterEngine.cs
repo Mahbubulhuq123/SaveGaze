@@ -74,6 +74,10 @@ public static class NudeNetFilterEngine
                 (maxGenCov >= 0.55f && maxBreastCov >= 0.40f) ||
                 (femaleBreastCovered.Count >= 2 && maxBreastCov >= 0.55f && hasBikiniLowerOrBelly));
             bool hasDualCoveredBreasts = !hasMaleAnatomy && femaleBreastCovered.Count >= 2 && maxBreastCov >= 0.55f;
+            bool hasFullFemaleBikiniTrio = !hasMaleAnatomy &&
+                femaleBreastCovered.Count >= 2 &&
+                ((maxBreastCov >= 0.60f && maxBelly >= 0.50f && maxGenCov >= 0.28f) ||
+                 (maxBreastCov >= 0.70f && maxBelly >= 0.55f));
 
             if (hasMaleAnatomy && !hasStrongFemaleGen) return ClusterGender.Male;
             if (hasStrongFemaleGen && !hasMaleAnatomy) return ClusterGender.Female;
@@ -96,14 +100,15 @@ public static class NudeNetFilterEngine
                             (((bestPerson.FromCroppedTile && bestPerson.Confidence < 0.65f) || bestPerson.Confidence < 0.45f) &&
                              (bestPerson.OppositeConfidence >= 0.08f || hasBareFemaleBreast || hasStrongFemaleSwimwear || maxBreastCov >= 0.40f)))) ||
                         (hasStrongFemaleSwimwear && (!hasMaleFace || hasFemaleFace)) ||
-                        (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.Confidence < 0.70f || bestPerson.FromCroppedTile));
+                        (hasDualCoveredBreasts && !hasMaleFace && (isCloseTie || bestPerson.Confidence < 0.70f || bestPerson.FromCroppedTile)) ||
+                        (hasFullFemaleBikiniTrio && bestPerson.Confidence < 0.65f);
                     if (!contradictedByFemale) return ClusterGender.Male;
                 }
                 else
                 {
                     bool hasAnyClearMalePerson = PersonBoxes.Any(p =>
                         p.Gender == PersonGender.Male && p.Confidence >= 0.28f && p.OppositeConfidence < 0.08f);
-                    if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && (
+                    if (hasMaleFace && !hasFemaleFace && !hasStrongFemaleGen && !hasFullFemaleBikiniTrio && (
                         hasAnyClearMalePerson ||
                         (!hasStrongFemaleSwimwear && !hasBareFemaleBreast && (
                             isCloseTie ||
@@ -122,6 +127,7 @@ public static class NudeNetFilterEngine
                 }
             }
 
+            if (hasFullFemaleBikiniTrio) return ClusterGender.Female;
             if (hasMaleFace && !hasFemaleFace) return ClusterGender.Male;
             if (hasFemaleFace && !hasMaleFace) return ClusterGender.Female;
 

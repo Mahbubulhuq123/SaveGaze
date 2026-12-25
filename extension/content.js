@@ -20,6 +20,13 @@
       try { fn(); } catch {}
     }
     cleanupFns.length = 0;
+    document.querySelectorAll("[data-sg-overlay='1']").forEach((el) => el.remove());
+    document.querySelectorAll("[data-sg-pos-patched='1']").forEach((el) => {
+      el.style.removeProperty("position");
+      delete el.dataset.sgPosPatched;
+    });
+    const layer = document.getElementById("sg-blur-layer");
+    if (layer) layer.remove();
     document.querySelectorAll("[data-sg-observed]").forEach((el) => delete el.dataset.sgObserved);
     document.querySelectorAll("[data-sg-src]").forEach((el) => delete el.dataset.sgSrc);
   };
@@ -311,6 +318,237 @@
     return s.protectionEnabled === undefined && s.extensionImageBlur === true;
   }
 
+  const blurredMap = new Map();
+
+  function parseObjectPosToken(tok, freeSpace) {
+    if (!tok) return freeSpace * 0.5;
+    const t = tok.toLowerCase();
+    if (t === "left" || t === "top") return 0;
+    if (t === "right" || t === "bottom") return freeSpace;
+    if (t === "center") return freeSpace * 0.5;
+    if (t.endsWith("%")) return freeSpace * (parseFloat(t) / 100);
+    if (t.endsWith("px")) return parseFloat(t);
+    return freeSpace * 0.5;
+  }
+
+  function computeRenderedImageBounds(el) {
+    const rect = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const bl = parseFloat(cs.borderLeftWidth) || 0;
+    const br = parseFloat(cs.borderRightWidth) || 0;
+    const bt = parseFloat(cs.borderTopWidth) || 0;
+    const bb = parseFloat(cs.borderBottomWidth) || 0;
+    const pl = parseFloat(cs.paddingLeft) || 0;
+    const pr = parseFloat(cs.paddingRight) || 0;
+    const pt = parseFloat(cs.paddingTop) || 0;
+    const pb = parseFloat(cs.paddingBottom) || 0;
+
+    const contentLeft = rect.left + bl + pl;
+    const contentTop = rect.top + bt + pt;
+    const cw = Math.max(0, rect.width - bl - br - pl - pr);
+    const ch = Math.max(0, rect.height - bt - bb - pt - pb);
+    if (cw < 4 || ch < 4) return null;
+
+    let renX = 0;
+    let renY = 0;
+    let renW = cw;
+    let renH = ch;
+
+    if (el instanceof HTMLImageElement && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      const nw = el.naturalWidth;
+      const nh = el.naturalHeight;
+      const fit = (cs.objectFit || "fill").toLowerCase();
+      if (fit === "contain" || fit === "scale-down") {
+        const scale = fit === "scale-down" ? Math.min(1, cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
+        renW = nw * scale;
+        renH = nh * scale;
+      } else if (fit === "cover") {
+        const scale = Math.max(cw / nw, ch / nh);
+        renW = nw * scale;
+        renH = nh * scale;
+      } else if (fit === "none") {
+        renW = nw;
+        renH = nh;
+      }
+      if (fit !== "fill") {
+        const parts = (cs.objectPosition || "50% 50%").trim().split(/\s+/);
+        renX = parseObjectPosToken(parts[0], cw - renW);
+        renY = parseObjectPosToken(parts[1] || parts[0], ch - renH);
+      }
+    }
+
+    return { contentLeft, contentTop, cw, ch, renX, renY, renW, renH };
+  }
+
+  function mapNormBoxToContentRect(bounds, box) {
+    if (!bounds || !box) return null;
+    const x1 = Math.max(0, Math.min(bounds.cw, bounds.renX + box.x1 * bounds.renW));
+    const y1 = Math.max(0, Math.min(bounds.ch, bounds.renY + box.y1 * bounds.renH));
+    const x2 = Math.max(0, Math.min(bounds.cw, bounds.renX + box.x2 * bounds.renW));
+    const y2 = Math.max(0, Math.min(bounds.ch, bounds.renY + box.y2 * bounds.renH));
+    if (x2 - x1 < 4 || y2 - y1 < 4) return null;
+    return { x1, y1, x2, y2 };
+  }
+
+  function projectBoxesForElement(el, res) {
+    const bounds = computeRenderedImageBounds(el);
+    if (!bounds || !Array.isArray(res?.boxes) || res.boxes.length === 0) return [];
+
+    const blurFaces = !!settings?.blurFaces;
+    const protectedFaces = !blurFaces && Array.isArray(res.protectedFaces)
+      ? res.protectedFaces.map((f) => mapNormBoxToContentRect(bounds, f)).filter(Boolean)
+      : [];
+
+    const rects = [];
+    for (const box of res.boxes) {
+      const r = mapNormBoxToContentRect(bounds, box);
+      if (!r) continue;
+      let py1 = r.y1;
+      for (const f of protectedFaces) {
+        if (f.x2 > r.x1 && f.x1 < r.x2 && f.y2 > py1 && f.y2 < r.y2 - 8) {
+          py1 = Math.max(py1, f.y2);
+        }
+      }
+      if (r.y2 - py1 < 4) continue;
+      rects.push({
+        left: bounds.contentLeft + r.x1,
+        top: bounds.contentTop + py1,
+        width: r.x2 - r.x1,
+        height: r.y2 - py1
+      });
+    }
+    return rects;
+  }
+
+  function applyOverlayBoxStyle(div, res) {
+    const style = res?.style || settings?.blurStyle || "SolidBlack";
+    const opacityPct = Math.max(0, Math.min(100, typeof res?.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100)));
+    const radius = Math.max(0, Math.min(40, typeof res?.radius === "number" ? res.radius : (settings?.blurRadius ?? 24)));
+    const alpha = opacityPct / 100;
+    div.style.setProperty("border-radius", `${Math.min(12, Math.round(radius * 0.35))}px`, "important");
+
+    if (style === "DarkFrosted") {
+      div.style.setProperty("background", `rgba(18, 20, 24, ${Math.max(0.55, alpha * 0.85).toFixed(2)})`, "important");
+      div.style.setProperty("backdrop-filter", `blur(${Math.max(6, radius)}px)`, "important");
+      div.style.setProperty("-webkit-backdrop-filter", `blur(${Math.max(6, radius)}px)`, "important");
+      div.style.setProperty("border", "1px solid rgba(255, 255, 255, 0.12)", "important");
+    } else if (style === "LightCensor") {
+      div.style.setProperty("background", `rgba(240, 240, 245, ${Math.max(0.70, alpha * 0.92).toFixed(2)})`, "important");
+      div.style.setProperty("backdrop-filter", `blur(${Math.max(6, radius)}px)`, "important");
+      div.style.setProperty("-webkit-backdrop-filter", `blur(${Math.max(6, radius)}px)`, "important");
+      div.style.setProperty("border", "1px solid rgba(160, 160, 170, 0.25)", "important");
+    } else {
+      div.style.setProperty("background", `rgba(0, 0, 0, ${alpha.toFixed(2)})`, "important");
+      div.style.removeProperty("backdrop-filter");
+      div.style.removeProperty("-webkit-backdrop-filter");
+      div.style.setProperty("border", "0", "important");
+    }
+  }
+
+  function isSafeOverlayParent(el) {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    const tag = parent.tagName;
+    if (/^(BODY|HTML|MAIN|SECTION|ARTICLE|UL|OL|TABLE|TBODY|THEAD|TR|TD|TH)$/.test(tag)) return null;
+    const cs = getComputedStyle(parent);
+    if (cs.display === "inline" || cs.display === "contents") return null;
+    const realChildren = Array.from(parent.children).filter((c) => c.dataset?.sgOverlay !== "1").length;
+    if (realChildren > 4) return null;
+    return parent;
+  }
+
+  function getFixedBlurLayer() {
+    let layer = document.getElementById("sg-blur-layer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "sg-blur-layer";
+      layer.dataset.sgOverlay = "1";
+      (document.body || document.documentElement).appendChild(layer);
+    }
+    return layer;
+  }
+
+  function positionOverlayNodes(el, entry) {
+    if (!el.isConnected) {
+      clearElBlurFilter(el);
+      return;
+    }
+    const rects = projectBoxesForElement(el, entry.res);
+    const parent = entry.hostMode === "parent" ? entry.hostParent : null;
+    if (parent && !parent.isConnected) {
+      clearElBlurFilter(el);
+      return;
+    }
+
+    let originX = 0;
+    let originY = 0;
+    let posType = "fixed";
+    if (parent) {
+      const pr = parent.getBoundingClientRect();
+      const pcs = getComputedStyle(parent);
+      originX = pr.left + (parseFloat(pcs.borderLeftWidth) || 0);
+      originY = pr.top + (parseFloat(pcs.borderTopWidth) || 0);
+      posType = "absolute";
+    }
+
+    const host = parent || getFixedBlurLayer();
+    while (entry.nodes.length > rects.length) {
+      entry.nodes.pop().remove();
+    }
+    while (entry.nodes.length < rects.length) {
+      const div = document.createElement("div");
+      div.className = "sg-box-overlay";
+      div.dataset.sgOverlay = "1";
+      host.appendChild(div);
+      entry.nodes.push(div);
+    }
+
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      const div = entry.nodes[i];
+      div.style.setProperty("position", posType, "important");
+      div.style.setProperty("left", `${(r.left - originX).toFixed(1)}px`, "important");
+      div.style.setProperty("top", `${(r.top - originY).toFixed(1)}px`, "important");
+      div.style.setProperty("width", `${r.width.toFixed(1)}px`, "important");
+      div.style.setProperty("height", `${r.height.toFixed(1)}px`, "important");
+      applyOverlayBoxStyle(div, entry.res);
+    }
+  }
+
+  function renderDomBlurBoxes(el, res) {
+    // Clear any prior overlay/filter before rendering new boxes
+    clearElBlurFilter(el);
+    if (!Array.isArray(res?.boxes) || res.boxes.length === 0) {
+      applyElBlurFilter(el, res);
+      return;
+    }
+
+    const parent = isSafeOverlayParent(el);
+    if (parent && getComputedStyle(parent).position === "static") {
+      parent.style.position = "relative";
+      parent.dataset.sgPosPatched = "1";
+    }
+
+    const entry = {
+      res,
+      hostMode: parent ? "parent" : "fixed",
+      hostParent: parent,
+      nodes: [],
+      resizeObs: null
+    };
+    blurredMap.set(el, entry);
+    positionOverlayNodes(el, entry);
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => {
+        const cur = blurredMap.get(el);
+        if (cur) positionOverlayNodes(el, cur);
+      });
+      ro.observe(el);
+      entry.resizeObs = ro;
+    }
+  }
+
   function applyElBlurFilter(el, res) {
     const style = res?.style || settings?.blurStyle || "SolidBlack";
     const opacity = typeof res?.opacity === "number" ? res.opacity : (settings?.blurOpacity ?? 100);
@@ -339,6 +577,19 @@
   }
 
   function clearElBlurFilter(el) {
+    const entry = blurredMap.get(el);
+    if (entry) {
+      if (entry.resizeObs) entry.resizeObs.disconnect();
+      for (const n of entry.nodes) n.remove();
+      if (entry.hostParent && entry.hostParent.dataset?.sgPosPatched === "1") {
+        const hasOther = entry.hostParent.querySelector("[data-sg-overlay='1']");
+        if (!hasOther) {
+          entry.hostParent.style.removeProperty("position");
+          delete entry.hostParent.dataset.sgPosPatched;
+        }
+      }
+      blurredMap.delete(el);
+    }
     if (el.dataset.sgBlurred === "1") {
       el.classList.remove("sg-dom-blur-black", "sg-dom-blur-frost");
       el.style.removeProperty("filter");
@@ -349,10 +600,22 @@
   }
 
   function clearAllDomBlurs() {
+    for (const el of Array.from(blurredMap.keys())) clearElBlurFilter(el);
     document.querySelectorAll("[data-sg-blurred='1']").forEach(clearElBlurFilter);
+    const layer = document.getElementById("sg-blur-layer");
+    if (layer && layer.children.length === 0) layer.remove();
   }
 
   function reapplyBlurStyleToAll() {
+    for (const [el, entry] of blurredMap.entries()) {
+      entry.res = {
+        ...entry.res,
+        style: settings?.blurStyle || "SolidBlack",
+        opacity: settings?.blurOpacity ?? 100,
+        radius: settings?.blurRadius ?? 24
+      };
+      positionOverlayNodes(el, entry);
+    }
     document.querySelectorAll("[data-sg-blurred='1']").forEach((el) => applyElBlurFilter(el, null));
   }
 
@@ -387,7 +650,10 @@
   function setupDomImageBlur() {
     let blurActive = isDomBlurEnabled(settings);
     let flushTimer = null;
+    let inFlight = 0;
+    const MAX_IN_FLIGHT = 2;
     const pendingEls = new Set();
+    let rafReposition = 0;
 
     const shouldSkipForSize = (el) => {
       const rect = el.getBoundingClientRect();
@@ -400,6 +666,56 @@
       return true;
     };
 
+    const pickNextPending = () => {
+      const vh = window.innerHeight || 900;
+      let bestEl = null;
+      let bestInView = false;
+      let bestArea = -1;
+      for (const el of pendingEls) {
+        if (!el.isConnected) {
+          pendingEls.delete(el);
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        const inView = r.bottom > 0 && r.top < vh;
+        const area = (r.width * r.height) || ((el.naturalWidth || 0) * (el.naturalHeight || 0));
+        if (
+          !bestEl ||
+          (inView && !bestInView) ||
+          (inView === bestInView && area > bestArea)
+        ) {
+          bestEl = el;
+          bestInView = inView;
+          bestArea = area;
+        }
+      }
+      if (bestEl) pendingEls.delete(bestEl);
+      return bestEl;
+    };
+
+    const pumpQueue = () => {
+      flushTimer = null;
+      if (!blurActive) {
+        pendingEls.clear();
+        return;
+      }
+      while (inFlight < MAX_IN_FLIGHT && pendingEls.size > 0) {
+        const el = pickNextPending();
+        if (!el) break;
+        scanElementNow(el);
+      }
+    };
+
+    const schedulePump = (delayMs = 20) => {
+      if (!blurActive || flushTimer || inFlight >= MAX_IN_FLIGHT) return;
+      flushTimer = setTimeout(pumpQueue, delayMs);
+    };
+
+    const finishSlot = () => {
+      inFlight = Math.max(0, inFlight - 1);
+      if (pendingEls.size > 0) schedulePump(0);
+    };
+
     const scanElementNow = (el) => {
       if (!blurActive) return;
       if (el instanceof HTMLImageElement) {
@@ -409,19 +725,30 @@
         if (el.dataset.sgSrc === src) return;
         el.dataset.sgSrc = src;
 
+        inFlight++;
         const dataUrl = src.startsWith("data:image/") ? src : tryExtractCanvasDataUrl(el);
         chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
-          if (chrome.runtime.lastError || !res || res.status !== "ok") {
-            if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
-            return;
+          try {
+            if (chrome.runtime.lastError || !res || res.status !== "ok") {
+              if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+              return;
+            }
+            const curSrc = el.currentSrc || el.src || "";
+            if (curSrc !== src) {
+              // Google Images frequently swaps data: placeholder -> encrypted-tbn0 mid-scan; re-queue immediately
+              if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+              if (curSrc) queueElement(el);
+              return;
+            }
+            if (!blurActive) {
+              clearElBlurFilter(el);
+              return;
+            }
+            if (res.blur) renderDomBlurBoxes(el, res);
+            else clearElBlurFilter(el);
+          } finally {
+            finishSlot();
           }
-          if ((el.currentSrc || el.src || "") !== src) return;
-          if (!blurActive) {
-            clearElBlurFilter(el);
-            return;
-          }
-          if (res.blur) applyElBlurFilter(el, res);
-          else clearElBlurFilter(el);
         });
       } else if (el instanceof HTMLElement) {
         const rect = el.getBoundingClientRect();
@@ -430,46 +757,37 @@
         if (!src || el.dataset.sgSrc === src) return;
         el.dataset.sgSrc = src;
 
+        inFlight++;
         const dataUrl = src.startsWith("data:image/") ? src : "";
         chrome.runtime.sendMessage({ type: "SCAN_IMAGE", src, dataUrl }, (res) => {
-          if (chrome.runtime.lastError || !res || res.status !== "ok") {
-            if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
-            return;
+          try {
+            if (chrome.runtime.lastError || !res || res.status !== "ok") {
+              if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+              return;
+            }
+            const curSrc = extractInlineBgUrl(el);
+            if (curSrc !== src) {
+              if (el.dataset.sgSrc === src) delete el.dataset.sgSrc;
+              if (curSrc) queueElement(el);
+              return;
+            }
+            if (!blurActive) {
+              clearElBlurFilter(el);
+              return;
+            }
+            if (res.blur) renderDomBlurBoxes(el, res);
+            else clearElBlurFilter(el);
+          } finally {
+            finishSlot();
           }
-          if (extractInlineBgUrl(el) !== src) return;
-          if (!blurActive) {
-            clearElBlurFilter(el);
-            return;
-          }
-          if (res.blur) applyElBlurFilter(el, res);
-          else clearElBlurFilter(el);
         });
       }
-    };
-
-    const flushPending = () => {
-      flushTimer = null;
-      if (!blurActive || pendingEls.size === 0) {
-        pendingEls.clear();
-        return;
-      }
-      const items = Array.from(pendingEls);
-      pendingEls.clear();
-      // Prioritize largest visible photos first so hero results blur immediately ahead of small thumbnails
-      items.sort((a, b) => {
-        const ra = a.getBoundingClientRect();
-        const rb = b.getBoundingClientRect();
-        const aa = (ra.width * ra.height) || ((a.naturalWidth || 0) * (a.naturalHeight || 0));
-        const ab = (rb.width * rb.height) || ((b.naturalWidth || 0) * (b.naturalHeight || 0));
-        return ab - aa;
-      });
-      for (const el of items) scanElementNow(el);
     };
 
     const queueElement = (el) => {
       if (!blurActive) return;
       pendingEls.add(el);
-      if (!flushTimer) flushTimer = setTimeout(flushPending, 25);
+      schedulePump(20);
     };
 
     const io = new IntersectionObserver(
@@ -498,6 +816,7 @@
 
     const watchBgEl = (el) => {
       if (!(el instanceof HTMLElement) || el instanceof HTMLImageElement) return;
+      if (el.dataset?.sgOverlay === "1") return;
       if (!extractInlineBgUrl(el)) return;
       if (el.dataset.sgObserved === "1") {
         const src = extractInlineBgUrl(el);
@@ -525,14 +844,29 @@
       });
     };
 
+    const scheduleFixedReposition = () => {
+      if (rafReposition) return;
+      rafReposition = requestAnimationFrame(() => {
+        rafReposition = 0;
+        for (const [el, entry] of blurredMap.entries()) {
+          if (entry.hostMode === "fixed") positionOverlayNodes(el, entry);
+        }
+      });
+    };
+    window.addEventListener("scroll", scheduleFixedReposition, { capture: true, passive: true });
+    window.addEventListener("resize", scheduleFixedReposition, { passive: true });
+
     const mo = new MutationObserver((mutations) => {
       for (const m of mutations) {
         if (m.type === "attributes") {
+          if (m.target?.dataset?.sgOverlay === "1" || m.target?.id === "sg-blur-layer") continue;
+          if (m.attributeName === "style" && m.target?.dataset?.sgPosPatched === "1") continue;
           if (m.target instanceof HTMLImageElement) watchImg(m.target);
           else if (m.target instanceof HTMLElement && m.attributeName === "style") watchBgEl(m.target);
           continue;
         }
         for (const node of m.addedNodes) {
+          if (node?.dataset?.sgOverlay === "1" || node?.id === "sg-blur-layer") continue;
           if (node instanceof HTMLImageElement) watchImg(node);
           else if (node instanceof Element) {
             if (node instanceof HTMLElement && node.style?.backgroundImage) watchBgEl(node);
@@ -561,6 +895,7 @@
       const nextActive = isDomBlurEnabled(settings);
       if (!nextActive) {
         blurActive = false;
+        pendingEls.clear();
         clearAllDomBlurs();
         return;
       }
@@ -589,6 +924,7 @@
       if (!blurActive || document.visibilityState !== "visible") return;
       const vh = window.innerHeight || 900;
       document.querySelectorAll("img, [style*='background-image']").forEach((el) => {
+        if (el.dataset?.sgOverlay === "1") return;
         const r = el.getBoundingClientRect();
         if (r.bottom < -200 || r.top > vh + 200) return;
         if (el instanceof HTMLImageElement) {
@@ -605,11 +941,15 @@
 
     cleanupFns.push(() => {
       if (flushTimer) clearTimeout(flushTimer);
+      if (rafReposition) cancelAnimationFrame(rafReposition);
       clearInterval(sweepId);
       io.disconnect();
       mo.disconnect();
+      window.removeEventListener("scroll", scheduleFixedReposition, true);
+      window.removeEventListener("resize", scheduleFixedReposition);
       chrome.storage?.onChanged?.removeListener(onStorageChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      clearAllDomBlurs();
     });
 
     if (blurActive) {

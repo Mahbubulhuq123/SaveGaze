@@ -9,6 +9,30 @@
   -webkit-filter: blur(24px) brightness(0.45) !important;
 }
 
+.sg-box-overlay {
+  pointer-events: none !important;
+  box-sizing: border-box !important;
+  z-index: 2147483640 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+#sg-blur-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  z-index: 2147483640 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
 .cg-lockout-overlay {
   position: fixed !important;
   top: 0 !important;

@@ -92,7 +92,7 @@ internal static class Program
         var user = WindowsIdentity.GetCurrent().User;
         if (user != null)
         {
-            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
         }
         return NamedPipeServerStreamAcl.Create(
             BrandConfig.PipeName,
@@ -192,7 +192,8 @@ internal static class Program
         var user = WindowsIdentity.GetCurrent().User;
         if (user != null)
         {
-            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            // FullControl includes CreateNewInstance so multi-instance listening never throws UnauthorizedAccessException
+            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
         }
         return NamedPipeServerStreamAcl.Create(
             BrandConfig.ScanPipeName,
@@ -209,6 +210,7 @@ internal static class Program
     {
         Task.Run(async () =>
         {
+            long lastPipeErrMs = 0;
             while (!form.IsDisposed)
             {
                 NamedPipeServerStream? server = null;
@@ -245,9 +247,15 @@ internal static class Program
                         }
                     });
                 }
-                catch
+                catch (Exception ex)
                 {
                     server?.Dispose();
+                    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (now - lastPipeErrMs >= 10_000)
+                    {
+                        lastPipeErrMs = now;
+                        DiagLog.Write($"SCAN PIPE ERROR: {ex.GetType().Name}: {ex.Message}");
+                    }
                     await Task.Delay(200);
                 }
             }

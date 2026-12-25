@@ -784,9 +784,9 @@ async function scanImageForBlur(src, dataUrl, tabId) {
 
   let res = null;
   if (state.nativeConnected) {
-    res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 12_000);
+    res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 15_000);
     if (res?.status === "error" || res?.status === "disconnected") {
-      res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 12_000);
+      res = await sendNativePortMessage({ action: "scan_image", data: { imageBase64: imageDataUrl } }, 15_000);
     }
     if (res?.status === "ok") {
       activeEngine = "onnx";
