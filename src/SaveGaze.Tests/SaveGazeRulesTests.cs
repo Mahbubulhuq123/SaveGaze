@@ -1143,6 +1143,37 @@ public sealed class SaveGazeRulesTests
         Assert.NotNull(s2);
     }
 
+    [Fact]
+    public void NativeHostWrapperGuardsUpdatingMarkerAndLockedFileRenameAsideSucceeds()
+    {
+        string cmd = InstallerEngine.BuildNativeHostCmd(@"K:\SaveGaze-PC\runtime\SaveGaze.exe");
+        Assert.Contains("if exist \"%~dp0.updating\" exit /b 0", cmd);
+        Assert.Contains("\"K:\\SaveGaze-PC\\runtime\\SaveGaze.exe\" --native-host %*", cmd);
+
+        string tempDir = Path.Combine(@"K:\SaveGaze-PC\.tools\tmp", $"sg_upd_test_{Guid.NewGuid():N}");
+        string trashDir = Path.Combine(tempDir, ".update-trash");
+        string dllPath = Path.Combine(tempDir, "clrjit.dll");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(dllPath, "old-dll");
+            using (var lockHandle = new FileStream(dllPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                Assert.Throws<IOException>(() => File.WriteAllText(dllPath, "new-dll-direct"));
+
+                Directory.CreateDirectory(trashDir);
+                string movedPath = Path.Combine(trashDir, "clrjit.dll." + Guid.NewGuid().ToString("N"));
+                File.Move(dllPath, movedPath);
+                File.WriteAllText(dllPath, "new-dll-replaced");
+                Assert.Equal("new-dll-replaced", File.ReadAllText(dllPath));
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
     private sealed class SolidRegionSampler(
         int width,
         int height,

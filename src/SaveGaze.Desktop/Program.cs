@@ -71,6 +71,12 @@ internal static class Program
         }
 
         ProcessGuard.ClearGracefulExitMarker();
+        try
+        {
+            string trashDir = Path.Combine(AppContext.BaseDirectory, ".update-trash");
+            if (Directory.Exists(trashDir)) Directory.Delete(trashDir, true);
+        }
+        catch { }
         bool minimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         bool tamperRestarted = args.Any(a => a.Equals("--tamper-restarted", StringComparison.OrdinalIgnoreCase));
         var form = new MainForm(startMinimized: minimized, tamperRestarted: tamperRestarted);

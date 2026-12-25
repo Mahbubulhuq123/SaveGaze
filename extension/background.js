@@ -72,6 +72,7 @@ function isDomainMatch(urlOrHost, domains) {
 
 // ── Single Persistent Native Messaging Port (zero .NET 8 fork-bombs) ──
 let nativePort = null;
+let nativeBackoffUntilMs = 0;
 let nativeQueue = Promise.resolve();
 let pendingNativeResolve = null;
 let lastNativeConnected = false;
@@ -89,9 +90,11 @@ let cachedSettings = { ...DEFAULT_SETTINGS };
 
 function ensureNativePort() {
   if (nativePort) return nativePort;
+  if (Date.now() < nativeBackoffUntilMs) return null;
   try {
     nativePort = chrome.runtime.connectNative(NATIVE_HOST);
     nativePort.onMessage.addListener((msg) => {
+      nativeBackoffUntilMs = 0;
       if (pendingNativeResolve) {
         const fn = pendingNativeResolve;
         pendingNativeResolve = null;
@@ -100,6 +103,7 @@ function ensureNativePort() {
     });
     nativePort.onDisconnect.addListener(() => {
       nativePort = null;
+      nativeBackoffUntilMs = Date.now() + 2500;
       lastNativeConnected = false;
       if (pendingNativeResolve) {
         const fn = pendingNativeResolve;

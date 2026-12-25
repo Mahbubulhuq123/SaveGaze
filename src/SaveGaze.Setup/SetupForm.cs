@@ -155,6 +155,48 @@ internal static class SetupEngine
             BrandConfig.AppName);
     }
 
+    private static bool StopRunningSaveGazeProcesses(int selfPid)
+    {
+        bool anyProtectedProcessSurvived = false;
+        foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var p in Process.GetProcessesByName(procName))
+            {
+                if (p.Id == selfPid) continue;
+                try
+                {
+                    if (p.HasExited) continue;
+                    p.Kill();
+                    p.WaitForExit(3000);
+                }
+                catch
+                {
+                    bool cleared = procName.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) &&
+                                   TryClearStuckDenyDacl(p.Id);
+                    if (cleared)
+                    {
+                        try
+                        {
+                            p.Kill();
+                            p.WaitForExit(3000);
+                            continue;
+                        }
+                        catch { }
+                    }
+                    try
+                    {
+                        if (!p.HasExited) anyProtectedProcessSurvived = true;
+                    }
+                    catch
+                    {
+                        anyProtectedProcessSurvived = true;
+                    }
+                }
+            }
+        }
+        return anyProtectedProcessSurvived;
+    }
+
     public static bool InstallFromEmbeddedPayload(
         string installDir,
         string? password,
@@ -212,144 +254,157 @@ internal static class SetupEngine
                 }
             }
 
-            onProgress?.Invoke("Stopping existing SaveGaze / ContentGuard processes...");
-            WriteGracefulExitMarkers(installDir);
+            Directory.CreateDirectory(installDir);
+            string updatingMarker = Path.Combine(installDir, ".updating");
+            string nativeCmdPath = Path.Combine(installDir, "savegaze-native-host.cmd");
+            string trashDir = Path.Combine(installDir, ".update-trash");
+            string exePath = Path.Combine(installDir, "SaveGaze.exe");
+            string? origNativeCmd = null;
+            bool nativeHostRestored = false;
+            var utf8NoBom = new System.Text.UTF8Encoding(false);
 
-            // Give v1.4.1+ host / watchdog processes a clean window to exit on their own first
-            if (fromHost)
-            {
-                for (int w = 0; w < 17; w++)
-                {
-                    bool anyRunning = Process.GetProcessesByName(BrandConfig.AppName).Any(p => p.Id != selfPid);
-                    if (!anyRunning) break;
-                    Thread.Sleep(150);
-                }
-            }
-            else
-            {
-                Thread.Sleep(350);
-            }
+            try { if (Directory.Exists(trashDir)) Directory.Delete(trashDir, true); } catch { }
 
-            bool anyProtectedProcessSurvived = false;
-            foreach (string procName in new[] { BrandConfig.AppName, "SaveGaze", "ContentGuard" }.Distinct(StringComparer.OrdinalIgnoreCase))
+            try
             {
-                foreach (var p in Process.GetProcessesByName(procName))
+                try { File.WriteAllText(updatingMarker, DateTime.UtcNow.ToString("O")); } catch { }
+                // Pause the native-host shim immediately so Brave cannot respawn SaveGaze.exe mid-extraction
+                try
                 {
-                    if (p.Id == selfPid) continue;
-                    try
+                    if (File.Exists(nativeCmdPath))
                     {
-                        if (p.HasExited) continue;
-                        p.Kill();
-                        p.WaitForExit(3000);
+                        origNativeCmd = File.ReadAllText(nativeCmdPath);
+                        File.WriteAllText(nativeCmdPath, "@echo off\r\nexit /b 0\r\n", utf8NoBom);
                     }
-                    catch
+                }
+                catch { }
+
+                onProgress?.Invoke("Stopping existing SaveGaze / ContentGuard processes...");
+                WriteGracefulExitMarkers(installDir);
+
+                // Give v1.4.1+ host / watchdog processes a clean window to exit on their own first
+                if (fromHost)
+                {
+                    for (int w = 0; w < 17; w++)
                     {
-                        bool cleared = procName.Equals(BrandConfig.AppName, StringComparison.OrdinalIgnoreCase) &&
-                                       TryClearStuckDenyDacl(p.Id);
-                        if (cleared)
+                        bool anyRunning = Process.GetProcessesByName(BrandConfig.AppName).Any(p => p.Id != selfPid);
+                        if (!anyRunning) break;
+                        Thread.Sleep(150);
+                    }
+                }
+                else
+                {
+                    Thread.Sleep(350);
+                }
+
+                StopRunningSaveGazeProcesses(selfPid);
+                Thread.Sleep(250);
+                bool anyProtectedProcessSurvived = StopRunningSaveGazeProcesses(selfPid);
+
+                // Fallback for elevated SaveGaze processes: re-launch installer elevated once cleanly
+                if (anyProtectedProcessSurvived && !isElevatedRetry && File.Exists(selfExe))
+                {
+                    onProgress?.Invoke("Requesting administrator permission to update elevated SaveGaze...");
+                    using var elev = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = selfExe,
+                        Arguments = $"--silent --from-host --elevated --dir \"{installDir.TrimEnd('\\', '/')}\"",
+                        Verb = "runas",
+                        UseShellExecute = true
+                    });
+                    elev?.WaitForExit();
+                    bool elevOk = elev != null && elev.ExitCode == 0;
+                    if (elevOk) nativeHostRestored = true;
+                    return elevOk;
+                }
+
+                using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SaveGaze.Setup.payload.zip");
+                if (stream == null)
+                {
+                    onProgress?.Invoke("Error: Embedded payload not found in installer.");
+                    return false;
+                }
+
+                onProgress?.Invoke($"Extracting {BrandConfig.DesktopDisplayName} files to {installDir}...");
+                string fullRoot = Path.GetFullPath(installDir);
+                if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString())) fullRoot += Path.DirectorySeparatorChar;
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue;
+                        string destPath = Path.GetFullPath(Path.Combine(fullRoot, entry.FullName));
+                        if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                        string? parent = Path.GetDirectoryName(destPath);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        for (int attempt = 1; ; attempt++)
                         {
                             try
                             {
-                                p.Kill();
-                                p.WaitForExit(3000);
-                                continue;
+                                entry.ExtractToFile(destPath, overwrite: true);
+                                break;
                             }
-                            catch { }
-                        }
-                        try
-                        {
-                            if (!p.HasExited) anyProtectedProcessSurvived = true;
-                        }
-                        catch
-                        {
-                            anyProtectedProcessSurvived = true;
-                        }
-                    }
-                }
-            }
-
-            // Fallback for elevated SaveGaze processes: re-launch installer elevated once cleanly
-            if (anyProtectedProcessSurvived && !isElevatedRetry && File.Exists(selfExe))
-            {
-                onProgress?.Invoke("Requesting administrator permission to update elevated SaveGaze...");
-                using var elev = Process.Start(new ProcessStartInfo
-                {
-                    FileName = selfExe,
-                    Arguments = $"--silent --from-host --elevated --dir \"{installDir.TrimEnd('\\', '/')}\"",
-                    Verb = "runas",
-                    UseShellExecute = true
-                });
-                elev?.WaitForExit();
-                return elev != null && elev.ExitCode == 0;
-            }
-
-            Directory.CreateDirectory(installDir);
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SaveGaze.Setup.payload.zip");
-            if (stream == null)
-            {
-                onProgress?.Invoke("Error: Embedded payload not found in installer.");
-                return false;
-            }
-
-            onProgress?.Invoke($"Extracting {BrandConfig.DesktopDisplayName} files to {installDir}...");
-            string fullRoot = Path.GetFullPath(installDir);
-            if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString())) fullRoot += Path.DirectorySeparatorChar;
-            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
-            {
-                foreach (var entry in archive.Entries)
-                {
-                    if (string.IsNullOrEmpty(entry.Name)) continue;
-                    string destPath = Path.GetFullPath(Path.Combine(fullRoot, entry.FullName));
-                    if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
-                    string? parent = Path.GetDirectoryName(destPath);
-                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                    for (int attempt = 1; ; attempt++)
-                    {
-                        try
-                        {
-                            entry.ExtractToFile(destPath, overwrite: true);
-                            break;
-                        }
-                        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 8)
-                        {
-                            Thread.Sleep(300 * attempt);
+                            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 8)
+                            {
+                                StopRunningSaveGazeProcesses(selfPid);
+                                if (attempt >= 2 && File.Exists(destPath))
+                                {
+                                    // NTFS allows renaming image-mapped DLLs (e.g. clrjit.dll) even while held open
+                                    try
+                                    {
+                                        Directory.CreateDirectory(trashDir);
+                                        File.Move(destPath, Path.Combine(trashDir, Path.GetFileName(destPath) + "." + Guid.NewGuid().ToString("N")));
+                                    }
+                                    catch { }
+                                }
+                                Thread.Sleep(150 * attempt);
+                            }
                         }
                     }
                 }
-            }
 
-            onProgress?.Invoke("Configuring Windows integration, Native Messaging, and Incognito shield...");
-            string exePath = Path.Combine(installDir, "SaveGaze.exe");
-            var argList = new List<string> { "--install" };
-            if (!string.IsNullOrWhiteSpace(password))
-            {
-                argList.Add("--password");
-                argList.Add($"\"{password!.Replace("\"", "\\\"")}\"");
-            }
-            if (!string.IsNullOrWhiteSpace(extensionId))
-            {
-                argList.Add("--extension-id");
-                argList.Add($"\"{extensionId!.Replace("\"", "")}\"");
-            }
+                onProgress?.Invoke("Configuring Windows integration, Native Messaging, and Incognito shield...");
+                var argList = new List<string> { "--install" };
+                if (!string.IsNullOrWhiteSpace(password))
+                {
+                    argList.Add("--password");
+                    argList.Add($"\"{password!.Replace("\"", "\\\"")}\"");
+                }
+                if (!string.IsNullOrWhiteSpace(extensionId))
+                {
+                    argList.Add("--extension-id");
+                    argList.Add($"\"{extensionId!.Replace("\"", "")}\"");
+                }
 
-            using (var proc = Process.Start(new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = string.Join(" ", argList),
-                WorkingDirectory = installDir,
-                CreateNoWindow = true,
-                UseShellExecute = false
-            }))
-            {
-                proc?.WaitForExit(20000);
-            }
+                using (var proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = string.Join(" ", argList),
+                    WorkingDirectory = installDir,
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                }))
+                {
+                    bool exited = proc != null && proc.WaitForExit(20000);
+                    if (exited && proc!.ExitCode == 0) nativeHostRestored = true;
+                }
 
-            CreateShortcut(
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"{BrandConfig.DesktopDisplayName}.lnk"),
-                exePath, installDir);
-            CreateShortcut(
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{BrandConfig.DesktopDisplayName}.lnk"),
-                exePath, installDir);
+                CreateShortcut(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"{BrandConfig.DesktopDisplayName}.lnk"),
+                    exePath, installDir);
+                CreateShortcut(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{BrandConfig.DesktopDisplayName}.lnk"),
+                    exePath, installDir);
+            }
+            finally
+            {
+                try { if (File.Exists(updatingMarker)) File.Delete(updatingMarker); } catch { }
+                if (!nativeHostRestored && origNativeCmd != null)
+                {
+                    try { File.WriteAllText(nativeCmdPath, origNativeCmd, utf8NoBom); } catch { }
+                }
+                try { if (Directory.Exists(trashDir)) Directory.Delete(trashDir, true); } catch { }
+            }
 
             onProgress?.Invoke("Installation complete!");
             if (launchAfter && File.Exists(exePath))

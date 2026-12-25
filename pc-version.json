@@ -1,11 +1,11 @@
 ﻿{
-    "installerSize":  185663488,
-    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-Setup-win-x64.exe",
-    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-PC-win-x64.zip",
-    "releaseNotes":  "SaveGaze PC v1.7.1: fixes the multi-instance NamedPipe UnauthorizedAccessException lockout (PipeAccessRights.FullControl), renders exact body-only DOM blur boxes respecting Blur Faces OFF and object-fit cropping, and adds a 2-slot viewport-first priority queue.",
-    "tagName":  "pc-v1.7.1",
-    "publishedAt":  "2026-12-25T07:17:45Z",
-    "versionName":  "1.7.1",
-    "versionCode":  10701,
-    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.1/SaveGaze-Extension.zip"
+    "installerSize":  185665024,
+    "downloadUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.2/SaveGaze-Setup-win-x64.exe",
+    "portableUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.2/SaveGaze-PC-win-x64.zip",
+    "releaseNotes":  "SaveGaze PC v1.7.2: fixes auto-updater clrjit.dll file-lock errors by pausing Brave native-host respawns and renaming locked DLLs aside during extraction; adds 2.5s extension reconnect backoff; retains v1.7.1 NamedPipe FullControl ACL and body-only DOM blur box fixes.",
+    "tagName":  "pc-v1.7.2",
+    "publishedAt":  "2026-12-25T07:39:23Z",
+    "versionName":  "1.7.2",
+    "versionCode":  10702,
+    "extensionUrl":  "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/pc-v1.7.2/SaveGaze-Extension.zip"
 }

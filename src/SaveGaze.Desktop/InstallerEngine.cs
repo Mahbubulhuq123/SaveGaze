@@ -135,11 +135,14 @@ public static class InstallerEngine
         catch { }
     }
 
+    public static string BuildNativeHostCmd(string exePath) =>
+        $"@echo off\r\nif exist \"%~dp0.updating\" exit /b 0\r\n\"{exePath}\" --native-host %*\r\n";
+
     public static void RegisterNativeMessagingHost(string installDir, string extensionId, List<string>? logs = null)
     {
         string exePath = Path.Combine(installDir, "SaveGaze.exe");
         string batPath = Path.Combine(installDir, "savegaze-native-host.cmd");
-        File.WriteAllText(batPath, $"@echo off\r\n\"{exePath}\" --native-host %*\r\n");
+        File.WriteAllText(batPath, BuildNativeHostCmd(exePath), new System.Text.UTF8Encoding(false));
 
         var allowed = new List<string> { $"chrome-extension://{BrandConfig.DefaultExtensionId}/" };
         if (!string.IsNullOrWhiteSpace(extensionId) &&

@@ -19,6 +19,8 @@ public static class NativeMessagingHost
 
     public static int RunLoop()
     {
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, ".updating"))) return 0;
+
         using var stdin = Console.OpenStandardInput();
         using var stdout = Console.OpenStandardOutput();
 
