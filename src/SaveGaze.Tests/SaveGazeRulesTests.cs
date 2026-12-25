@@ -1150,7 +1150,7 @@ public sealed class SaveGazeRulesTests
         Assert.Contains("if exist \"%~dp0.updating\" exit /b 0", cmd);
         Assert.Contains("\"K:\\SaveGaze-PC\\runtime\\SaveGaze.exe\" --native-host %*", cmd);
 
-        string tempDir = Path.Combine(@"K:\SaveGaze-PC\.tools\tmp", $"sg_upd_test_{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(Path.GetTempPath(), $"sg_upd_test_{Guid.NewGuid():N}");
         string trashDir = Path.Combine(tempDir, ".update-trash");
         string dllPath = Path.Combine(tempDir, "clrjit.dll");
         Directory.CreateDirectory(tempDir);
