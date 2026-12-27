@@ -97,6 +97,22 @@ object SevereNudityRules {
         "stremio", "nuvio", "google.", "bing.", "duckduckgo.", "youtube.", "youtu.be"
     )
 
+    private val SOCIAL_FEED_OR_CHAT_PACKAGES = setOf(
+        "com.facebook.katana", "com.facebook.lite", "com.facebook.orca",
+        "com.instagram.android", "com.instagram.barcelona",
+        "com.whatsapp", "com.whatsapp.w4b",
+        "com.reddit.frontpage", "com.twitter.android", "com.x.android",
+        "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+        "org.telegram.messenger", "org.telegram.plus",
+        "com.snapchat.android", "com.discord", "com.linkedin.android", "com.viber.voip"
+    )
+
+    private val AMBIGUOUS_EVERYDAY_TITLES = setOf(
+        "the boys", "normal people", "poor things", "365 days",
+        "american pie", "the dreamers", "the housemaid", "dark desire",
+        "sex life", "true blood", "black sails", "basic instinct", "magic mike"
+    )
+
     /**
      * Built-in list of IMDb Parents Guide verified Severe/Extreme nudity movies and series
      * so blocking works in 0ms (offline too) alongside live api.tiffara.com checks and user entries.
@@ -172,6 +188,31 @@ object SevereNudityRules {
         val lower = pkg.lowercase(Locale.US)
         return STREAMING_APP_HINTS.any { lower.contains(it) } ||
             lower in ContentGuardLists.DRM_PROTECTED_PACKAGES
+    }
+
+    fun isSocialFeedOrChatApp(pkg: String): Boolean {
+        val lower = pkg.lowercase(Locale.US)
+        return lower in SOCIAL_FEED_OR_CHAT_PACKAGES
+    }
+
+    fun shouldScanVisibleScreenText(
+        pkg: String,
+        urls: List<String>,
+        searchTexts: List<String>,
+        activePlaybackTitle: String?
+    ): Boolean {
+        if (isStreamingOrVideoApp(pkg)) return true
+        if (isSocialFeedOrChatApp(pkg)) return false
+        val lower = pkg.lowercase(Locale.US)
+        if (lower in ContentGuardLists.BROWSER_PACKAGES) {
+            return !activePlaybackTitle.isNullOrBlank() ||
+                urls.any { u ->
+                    val dec = ContentGuardRules.safeUrlDecode(u).lowercase(Locale.US)
+                    hasMediaIntent(dec) || SEARCH_OR_MEDIA_HOST_HINTS.any { dec.contains(it) }
+                } ||
+                searchTexts.any { hasMediaIntent(it) }
+        }
+        return !activePlaybackTitle.isNullOrBlank() || searchTexts.any { hasMediaIntent(it) }
     }
 
     fun hasMediaIntent(text: String): Boolean =
@@ -426,7 +467,8 @@ object SevereNudityRules {
             val normKey = entry.key.ifBlank { normalizeTitleKey(entry.title) }
             if (normKey.length < 4) continue
             val wordCount = normKey.split(' ').count { it.isNotBlank() }
-            val allowMatch = if (wordCount >= 2) {
+            val isEverydayPhrase = normKey in AMBIGUOUS_EVERYDAY_TITLES
+            val allowMatch = if (wordCount >= 2 && !isEverydayPhrase) {
                 normKey.length >= 6
             } else {
                 isMediaContext && normKey.length >= 5

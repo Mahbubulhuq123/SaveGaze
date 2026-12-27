@@ -1205,11 +1205,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (severeNudityBlockerEnabled && !skipTextGuard && effectivePkg != packageName) {
                 val activePlaybackTitle = SaveGazeMediaListenerService.getActivePlaybackSnapshot(this, effectivePkg)?.title
                 val isNuvioApp = effectivePkg.contains("nuvio", ignoreCase = true)
+                val allowAllTextSevereScan = SevereNudityRules.shouldScanVisibleScreenText(
+                    pkg = effectivePkg,
+                    urls = urls,
+                    searchTexts = searchTexts,
+                    activePlaybackTitle = activePlaybackTitle
+                )
                 val isMediaContext = SevereNudityRules.isStreamingOrVideoApp(effectivePkg) ||
                     !activePlaybackTitle.isNullOrBlank() ||
                     urls.any { SevereNudityRules.hasMediaIntent(it) } ||
                     searchTexts.any { SevereNudityRules.hasMediaIntent(it) } ||
-                    SevereNudityRules.hasMediaIntent(allText.take(2_000))
+                    (allowAllTextSevereScan && SevereNudityRules.hasMediaIntent(allText.take(2_000)))
 
                 // 1. Instant zero-network block when Nuvio itself displays Severe/Extreme Nudity warning
                 if (isNuvioApp && SevereNudityRules.detectSevereNudityInNuvioUi(allText)) {
@@ -1252,7 +1258,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             return
                         }
                     }
-                    if (allText.isNotEmpty()) {
+                    if (allowAllTextSevereScan && allText.isNotEmpty()) {
                         SevereNudityRules.matchesBlockedSevereTitle(allText, activeSevereList, isMediaContext = isMediaContext)?.let { hit ->
                             blockSevereNudityTitle(hit.title, effectivePkg)
                             return
@@ -1263,7 +1269,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 // 3. Live api.tiffara.com Parents Guide check for IMDb IDs & media title candidates
                 val liveQueries = LinkedHashSet<String>()
                 for (u in urls) SevereNudityRules.extractImdbId(u)?.let { liveQueries.add(it) }
-                SevereNudityRules.extractImdbId(allText.take(4_000))?.let { liveQueries.add(it) }
+                if (allowAllTextSevereScan) {
+                    SevereNudityRules.extractImdbId(allText.take(4_000))?.let { liveQueries.add(it) }
+                }
                 SevereNudityRules.extractMediaTitleCandidates(
                     pkg = effectivePkg,
                     urls = urls,

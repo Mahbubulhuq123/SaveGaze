@@ -192,4 +192,40 @@ class SevereNudityRulesTest {
         )
         assertTrue("Expected Poor Things in $plainGoogleSearch", plainGoogleSearch.any { it.equals("Poor Things", ignoreCase = true) })
     }
+
+    @Test
+    fun socialFeedsSkipPassiveAllTextAndEverydayPhrasesRequireMediaContext() {
+        assertFalse(SevereNudityRules.shouldScanVisibleScreenText("com.facebook.katana", emptyList(), emptyList(), null))
+        assertFalse(SevereNudityRules.shouldScanVisibleScreenText("com.instagram.android", emptyList(), emptyList(), null))
+        assertFalse(SevereNudityRules.shouldScanVisibleScreenText("com.whatsapp", emptyList(), emptyList(), null))
+        assertFalse(SevereNudityRules.shouldScanVisibleScreenText("com.facebook.orca", emptyList(), emptyList(), null))
+        assertFalse(
+            SevereNudityRules.shouldScanVisibleScreenText(
+                "com.android.chrome",
+                listOf("https://m.facebook.com/"),
+                emptyList(),
+                null
+            )
+        )
+        assertTrue(SevereNudityRules.shouldScanVisibleScreenText("com.nuvio.app", emptyList(), emptyList(), null))
+        assertTrue(SevereNudityRules.shouldScanVisibleScreenText("com.netflix.mediaclient", emptyList(), emptyList(), null))
+        assertTrue(
+            SevereNudityRules.shouldScanVisibleScreenText(
+                "com.android.chrome",
+                listOf("https://www.imdb.com/title/tt0944947/"),
+                emptyList(),
+                null
+            )
+        )
+
+        val active = SevereNudityRules.buildActiveSevereTitles(emptyList())
+        assertNull(SevereNudityRules.matchesBlockedSevereTitle("365 days of 2026 memories!", active, isMediaContext = false))
+        assertNull(SevereNudityRules.matchesBlockedSevereTitle("Hanging out with the boys today", active, isMediaContext = false))
+        assertNull(SevereNudityRules.matchesBlockedSevereTitle("Just normal people doing great work", active, isMediaContext = false))
+        assertNull(SevereNudityRules.matchesBlockedSevereTitle("Oh those poor things in the rain", active, isMediaContext = false))
+
+        assertNotNull(SevereNudityRules.matchesBlockedSevereTitle("Watch 365 Days online", active, isMediaContext = true))
+        assertNotNull(SevereNudityRules.matchesBlockedSevereTitle("The Boys S04E01", active, isMediaContext = true))
+        assertNotNull(SevereNudityRules.matchesBlockedSevereTitle("Poor Things 2023", active, isMediaContext = true))
+    }
 }

@@ -1232,4 +1232,100 @@ class HybridGenderFilterTest {
             )
         )
     }
+
+    @Test
+    fun singleSideWallOrHandDoesNotTriggerNeckToAnkleWhileTrueWomenStillPass() {
+        // Alan Rickman raised hand on one side with covered collar
+        assertFalse(
+            ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(
+                neckRatio = 0f,
+                vneckRatio = 0.088f,
+                deepVneckRatio = 0.123f,
+                shoulderRatio = 0.495f,
+                legsRatio = 0f,
+                minShoulderRatio = 0f
+            )
+        )
+        // Mahhi-Amrapali real exposed shoulders/arms/neck
+        assertTrue(
+            ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(
+                neckRatio = 0.509f,
+                vneckRatio = 0.481f,
+                deepVneckRatio = 0.260f,
+                shoulderRatio = 0.333f,
+                legsRatio = 0f,
+                minShoulderRatio = 0.246f
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(
+                neckRatio = 0.082f,
+                vneckRatio = 0.194f,
+                deepVneckRatio = 0.207f,
+                shoulderRatio = 0.36f,
+                legsRatio = 0f,
+                minShoulderRatio = 0.08f
+            )
+        )
+    }
+
+    @Test
+    fun headlessBackExposureAndMonochromeSyntheticRulesWorkAccurately() {
+        assertTrue(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.34f,
+                lowerBackFrac = 0.20f,
+                shoulderSpanFrac = 0.28f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.05f
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.28f,
+                lowerBackFrac = 0.15f,
+                shoulderSpanFrac = 0.20f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.55f
+            )
+        )
+        // Real B&W photograph must NOT be rejected as synthetic CGI/cartoon
+        assertFalse(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.34f,
+                insideUniqueColors = 47,
+                outerZeroDiffRatio = 0.70f,
+                outerDominantBgRatio = 0.65f,
+                sideZeroDiffRatio = 0.85f,
+                sideTop2BinRatio = 0.85f,
+                sideUniqueColors = 12,
+                hasConfidentRealFace = false,
+                isMonochrome = true
+            )
+        )
+        // Flat B&W vector icon stays rejected
+        assertTrue(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.90f,
+                insideUniqueColors = 12,
+                outerZeroDiffRatio = 0.90f,
+                outerDominantBgRatio = 0.90f,
+                isMonochrome = true
+            )
+        )
+    }
+
+    @Test
+    fun cleanShavenMaleChestOverridesMisclassifiedFemaleFaceInFemaleOnly() {
+        val cleanShavenFace = Detection(NudeLabel.FACE_FEMALE, 0.65f, BoundingBox(200f, 100f, 320f, 220f))
+        val maleChest = Detection(NudeLabel.MALE_BREAST_EXPOSED, 0.22f, BoundingBox(170f, 270f, 350f, 410f))
+        val pordaFemale = PersonGenderBox(PersonGender.FEMALE, 0.58f, BoundingBox(120f, 80f, 400f, 700f), 0.04f)
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(cleanShavenFace, maleChest),
+            personDetections = listOf(pordaFemale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Masculine chest must override clean-shaven FACE_FEMALE and stay unblurred", filtered.hasNsfwContent)
+    }
 }

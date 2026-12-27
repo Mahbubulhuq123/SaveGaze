@@ -376,12 +376,71 @@ object ExposureAndFacialHairRules {
         vneckRatio: Float,
         deepVneckRatio: Float,
         shoulderRatio: Float,
-        legsRatio: Float
+        legsRatio: Float,
+        minShoulderRatio: Float = 0f
     ): Boolean {
         return (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.14f) || vneckRatio >= 0.50f)) ||
-            shoulderRatio >= 0.34f ||
+            (shoulderRatio >= 0.34f && (neckRatio >= 0.06f || vneckRatio >= 0.14f || minShoulderRatio >= 0.24f)) ||
             legsRatio >= 0.18f
     }
+
+    fun isMonochromeMetrics(chromaFrac: Float, totalMidtones: Int): Boolean =
+        totalMidtones >= 10 && chromaFrac < 0.08f
+
+    fun isHeadlessFemaleBackOrBodyExposed(
+        upperBackFrac: Float,
+        lowerBackFrac: Float,
+        shoulderSpanFrac: Float,
+        legsFrac: Float,
+        bgSkinFrac: Float = 0f
+    ): Boolean {
+        val highSkinBg = bgSkinFrac >= 0.45f
+        val upperMin = if (highSkinBg) 0.42f else 0.26f
+        val lowerMin = if (highSkinBg) 0.44f else 0.30f
+        return upperBackFrac >= upperMin ||
+            (!highSkinBg && upperBackFrac >= 0.16f && (lowerBackFrac >= 0.20f || shoulderSpanFrac >= 0.26f)) ||
+            lowerBackFrac >= lowerMin ||
+            (!highSkinBg && legsFrac >= 0.24f)
+    }
+}
+
+/**
+ * Returns true if the region around [box] is grayscale/black-and-white (chroma < 8% of midtones).
+ */
+fun Bitmap.isMonochromeRegion(box: BoundingBox): Boolean {
+    val bW = this.width
+    val bH = this.height
+    if (bW < 8 || bH < 8) return false
+    val w = maxOf(box.width, 1f)
+    val h = maxOf(box.height, 1f)
+    val l = (box.x1 - w * 0.25f).toInt().coerceIn(0, bW - 1)
+    val t = (box.y1 - h * 0.25f).toInt().coerceIn(0, bH - 1)
+    val r = (box.x2 + w * 0.25f).toInt().coerceIn(l + 1, bW)
+    val b = (box.y2 + h * 0.25f).toInt().coerceIn(t + 1, bH)
+    val sx = maxOf(1, (r - l) / 12)
+    val sy = maxOf(1, (b - t) / 12)
+    var chromaHits = 0
+    var midtones = 0
+    var yy = t
+    while (yy < b) {
+        var xx = l
+        while (xx < r) {
+            val p = this.getPixel(xx, yy)
+            val pr = (p shr 16) and 0xFF
+            val pg = (p shr 8) and 0xFF
+            val pb = p and 0xFF
+            val maxC = maxOf(pr, pg, pb)
+            val minC = minOf(pr, pg, pb)
+            if (maxC > 18 && minC < 242) {
+                midtones++
+                if (maxC - minC >= 14) chromaHits++
+            }
+            xx += sx
+        }
+        yy += sy
+    }
+    val chromaFrac = if (midtones > 0) chromaHits.toFloat() / midtones.toFloat() else 0f
+    return ExposureAndFacialHairRules.isMonochromeMetrics(chromaFrac, midtones)
 }
 
 /**
@@ -597,6 +656,7 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val refYs = ArrayList<Float>(196)
     val refCbs = ArrayList<Float>(196)
     val refCrs = ArrayList<Float>(196)
+    val refGBs = ArrayList<Float>(196)
     var totalFaceSamples = 0
     var fy = ft
     while (fy < fb) {
@@ -611,16 +671,19 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                 refYs.add(0.299f * r + 0.587f * g + 0.114f * b)
                 refCbs.add(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f)
                 refCrs.add(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f)
+                refGBs.add((g - b).toFloat())
             }
             fx += fStepX
         }
         fy += fStepY
     }
     var useStageLit = false
+    var useMonochrome = false
     if (refYs.size < 8 || refYs.size < totalFaceSamples * 0.25f) {
         refYs.clear()
         refCbs.clear()
         refCrs.clear()
+        refGBs.clear()
         useStageLit = true
         var sfy = ft
         while (sfy < fb) {
@@ -634,17 +697,45 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                     refYs.add(0.299f * r + 0.587f * g + 0.114f * b)
                     refCbs.add(-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f)
                     refCrs.add(0.5000f * r - 0.4187f * g - 0.0813f * b + 128f)
+                    refGBs.add((g - b).toFloat())
                 }
                 sfx += fStepX
             }
             sfy += fStepY
         }
     }
+    if (refYs.size < 8 && this.isMonochromeRegion(faceBox)) {
+        useStageLit = false
+        useMonochrome = true
+        refYs.clear()
+        var mfy = ft
+        while (mfy < fb) {
+            var mfx = fl
+            while (mfx < fr) {
+                val p = this.getPixel(mfx, mfy)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
+                if (yLuma in 45f..235f) refYs.add(yLuma)
+                mfx += fStepX
+            }
+            mfy += fStepY
+        }
+        if (refYs.size >= 8) {
+            refYs.sort()
+            val mp10 = refYs[((refYs.size - 1) * 0.10f).toInt()]
+            val mp90 = refYs[((refYs.size - 1) * 0.90f).toInt()]
+            if (mp90 - mp10 < 20f) refYs.clear()
+        }
+    }
     if (refYs.size < 8) return false
-    refYs.sort(); refCbs.sort(); refCrs.sort()
+    refYs.sort()
     val refY = refYs[refYs.size / 2]
-    val refCb = refCbs[refCbs.size / 2]
-    val refCr = refCrs[refCrs.size / 2]
+    val refCb = if (refCbs.isNotEmpty()) { refCbs.sort(); refCbs[refCbs.size / 2] } else 128f
+    val refCr = if (refCrs.isNotEmpty()) { refCrs.sort(); refCrs[refCrs.size / 2] } else 128f
+    val refGB = if (refGBs.isNotEmpty()) { refGBs.sort(); refGBs[refGBs.size / 2] } else 0f
+    val faceIsWarmNatural = !useStageLit && !useMonochrome && refCb <= 118.5f && refGB >= 6f
 
     val clampLeft = personBox?.x1 ?: 0f
     val clampRight = personBox?.x2 ?: bW.toFloat()
@@ -689,14 +780,28 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                     val r = (p shr 16) and 0xFF
                     val g = (p shr 8) and 0xFF
                     val b = p and 0xFF
-                    if (if (useStageLit) isStageLitFaceSkinPixel(r, g, b) else isWarmOrDeepSkinPixel(r, g, b)) {
+                    if (useMonochrome) {
+                        val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
+                        val dy = yLuma - refY
+                        val np = this.getPixel((xx + 2).coerceAtMost(bW - 1), yy)
+                        val ny = 0.299f * ((np shr 16) and 0xFF) + 0.587f * ((np shr 8) and 0xFF) + 0.114f * (np and 0xFF)
+                        if (yLuma in 50f..minOf(228f, refY + 24f) &&
+                            dy in -40f..24f &&
+                            kotlin.math.abs(yLuma - ny) <= 18f
+                        ) {
+                            matched++
+                        }
+                    } else if (if (useStageLit) isStageLitFaceSkinPixel(r, g, b) else isWarmOrDeepSkinPixel(r, g, b)) {
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
                         val dy = yLuma - refY
                         val isWarmLitPaleCloth = !useStageLit && dy > 12f && (refCr - cr) > 4f
+                        val isPinkCloth = faceIsWarmNatural &&
+                            ((g - b) <= minOf(refGB - 5f, 7f)) &&
+                            (dy > 4f || cb > refCb + 2.5f)
                         val dyMax = if (useStageLit) 46f else 32f
-                        if (!isWarmLitPaleCloth &&
+                        if (!isWarmLitPaleCloth && !isPinkCloth &&
                             kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 22f &&
                             dy in -58f..dyMax
                         ) {
@@ -719,32 +824,104 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val deepv = zoneMatchFrac(fcx - fw * 0.20f, fy2 + fh * 0.58f, fcx + fw * 0.20f, fy2 + fh * 1.10f, torsoBottom, minH = deepvMinH)
     val shMinW = minOf(24, maxOf(12, (fw * 0.32f).toInt()))
     val shMinH = maxOf(14, (fh * 0.35f).toInt())
-    val shldrBase = if (fh >= 42f) {
-        maxOf(
-            zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH),
-            zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH)
-        )
+    val shL = if (fh >= 42f) {
+        zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.32f, fcx - fw * 0.58f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH)
+    } else 0f
+    val shR = if (fh >= 42f) {
+        zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH)
     } else 0f
     // For large foreground portraits where a headline banner crops personBox.y2, scan past the banner for bare arms/back
-    val shldrExt = if (fh >= 120f && fw <= bW * 0.50f) {
-        val extBottom = minOf(maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f)), nextBelowFaceY)
-        maxOf(
-            zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH),
-            zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
-        )
+    val extBottom = minOf(maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f)), nextBelowFaceY)
+    val shExtL = if (fh >= 120f && fw <= bW * 0.50f) {
+        zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
     } else 0f
-    val shldr = maxOf(shldrBase, shldrExt)
-    val legs = if (personBox != null && (personBox.y2 - fy2) >= fh * 2.5f) {
+    val shExtR = if (fh >= 120f && fw <= bW * 0.50f) {
+        zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
+    } else 0f
+    val shldr = maxOf(shL, shR, shExtL, shExtR)
+    val minShldr = maxOf(minOf(shL, shR), minOf(shExtL, shExtR))
+    val legs = if (personBox != null && (personBox.y2 - fy2) >= fh * 3.8f) {
         zoneMatchFrac(
             personBox.x1 + personBox.width * 0.12f,
-            fy2 + fh * 2.8f,
+            fy2 + fh * 3.2f,
             personBox.x2 - personBox.width * 0.12f,
             personBox.y2,
-            personBox.y2
+            personBox.y2,
+            minW = maxOf(12, (fw * 0.35f).toInt()),
+            minH = maxOf(20, (fh * 0.50f).toInt())
         )
     } else 0f
 
-    return ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(neck, vneck, deepv, shldr, legs)
+    return ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(neck, vneck, deepv, shldr, legs, minShldr)
+}
+
+/**
+ * Checks whether a headless confirmed female person box (e.g. facing away from the camera)
+ * shows substantial bare back, shoulders, lower back, or bare legs relative to background skin tone.
+ */
+fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
+    val bW = this.width
+    val bH = this.height
+    val pw = personBox.width
+    val ph = personBox.height
+    if (pw < 48f || ph < 72f) return false
+    if (this.isMonochromeRegion(personBox)) return false
+
+    fun backSkinFrac(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val zl = x1.toInt().coerceIn(0, bW - 1)
+        val zt = y1.toInt().coerceIn(0, bH - 1)
+        val zr = x2.toInt().coerceIn(0, bW)
+        val zb = y2.toInt().coerceIn(0, bH)
+        if (zr - zl < 8 || zb - zt < 8) return 0f
+        val sx = maxOf(1, (zr - zl) / 14)
+        val sy = maxOf(1, (zb - zt) / 14)
+        var skin = 0
+        var total = 0
+        var yy = zt
+        while (yy < zb) {
+            var xx = zl
+            while (xx < zr) {
+                val p = this.getPixel(xx, yy)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val chroma = maxOf(r, g, b) - minOf(r, g, b)
+                if (isWarmOrDeepSkinPixel(r, g, b) && chroma >= 16 && luma in 30f..235f && b <= g + 6) {
+                    skin++
+                }
+                total++
+                xx += sx
+            }
+            yy += sy
+        }
+        return if (total >= 8) skin.toFloat() / total.toFloat() else 0f
+    }
+
+    val px1 = personBox.x1
+    val py1 = personBox.y1
+    val px2 = personBox.x2
+    val py2 = personBox.y2
+    val upperBackFrac = backSkinFrac(px1 + pw * 0.22f, py1 + ph * 0.20f, px2 - pw * 0.22f, py1 + ph * 0.48f)
+    val lowerBackFrac = backSkinFrac(px1 + pw * 0.24f, py1 + ph * 0.42f, px2 - pw * 0.24f, py1 + ph * 0.64f)
+    val shoulderSpanFrac = maxOf(
+        backSkinFrac(px1 + pw * 0.12f, py1 + ph * 0.18f, px1 + pw * 0.32f, py1 + ph * 0.42f),
+        backSkinFrac(px2 - pw * 0.32f, py1 + ph * 0.18f, px2 - pw * 0.12f, py1 + ph * 0.42f)
+    )
+    val legsFrac = if (ph >= pw * 1.50f) {
+        backSkinFrac(px1 + pw * 0.18f, py1 + ph * 0.65f, px2 - pw * 0.18f, py2 - ph * 0.04f)
+    } else 0f
+    val bgLeft = backSkinFrac(px1 - pw * 0.25f, py1 + ph * 0.20f, px1 - 4f, py1 + ph * 0.64f)
+    val bgRight = backSkinFrac(px2 + 4f, py1 + ph * 0.20f, px2 + pw * 0.25f, py1 + ph * 0.64f)
+    val bgSkinFrac = (bgLeft + bgRight) / 2f
+
+    return ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+        upperBackFrac = upperBackFrac,
+        lowerBackFrac = lowerBackFrac,
+        shoulderSpanFrac = shoulderSpanFrac,
+        legsFrac = legsFrac,
+        bgSkinFrac = bgSkinFrac
+    )
 }
 
 /**
@@ -1101,8 +1278,13 @@ object SyntheticImageRules {
         sideZeroDiffRatio: Float = 0f,
         sideTop2BinRatio: Float = 0f,
         sideUniqueColors: Int = Int.MAX_VALUE,
-        hasConfidentRealFace: Boolean = false
+        hasConfidentRealFace: Boolean = false,
+        isMonochrome: Boolean = false
     ): Boolean {
+        // Real B&W photos only occupy ~12-16 RGB 4-bit buckets, so use stricter line-art/icon thresholds on monochrome
+        if (isMonochrome) {
+            return insideFlatRatio >= 0.86f && insideUniqueColors <= 20
+        }
         // 1. Flat 2D cartoons, vector graphics, icons, anime cel-shading
         if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true
         // Backdrop-based 3D CGI rules must NOT reject real studio human photos with a confident real face
@@ -1140,7 +1322,10 @@ fun Bitmap.isLikelySyntheticOrAnimation(
     val stepY = maxOf(1, ih / 16)
     var flatPairs = 0
     var totalPairs = 0
+    var chromaHits = 0
+    var midtoneHits = 0
     val quantizedColors = HashSet<Int>(64)
+    val quantizedLuma6 = HashSet<Int>(64)
 
     var y = iy1
     while (y < iy2 - 1) {
@@ -1150,8 +1335,16 @@ fun Bitmap.isLikelySyntheticOrAnimation(
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
-            if (maxOf(r, g, b) > 5) {
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            if (maxC > 18 && minC < 242) {
+                midtoneHits++
+                if (maxC - minC >= 14) chromaHits++
+            }
+            if (maxC > 5) {
                 quantizedColors.add(((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4))
+                val luma = (0.299f * r + 0.587f * g + 0.114f * b).toInt().coerceIn(0, 255)
+                quantizedLuma6.add(luma shr 2)
                 val pr = this.getPixel(x + 1, y)
                 val rr = (pr shr 16) and 0xFF
                 val gr = (pr shr 8) and 0xFF
@@ -1177,7 +1370,9 @@ fun Bitmap.isLikelySyntheticOrAnimation(
     }
 
     val insideFlatRatio = if (totalPairs > 0) flatPairs.toFloat() / totalPairs.toFloat() else 0f
-    val uniqueColors = quantizedColors.size
+    val chromaFrac = if (midtoneHits > 0) chromaHits.toFloat() / midtoneHits.toFloat() else 0f
+    val isMonochrome = ExposureAndFacialHairRules.isMonochromeMetrics(chromaFrac, midtoneHits)
+    val uniqueColors = if (isMonochrome) quantizedLuma6.size else quantizedColors.size
 
     // Sample 1.35x expanded outer region around the candidate box for rendered studio backdrop
     val padX = (iw * 0.35f).toInt().coerceAtLeast(16)
@@ -1333,7 +1528,8 @@ fun Bitmap.isLikelySyntheticOrAnimation(
         sideZeroDiffRatio = sideZeroDiffRatio,
         sideTop2BinRatio = sideTop2BinRatio,
         sideUniqueColors = sideUniqueColors,
-        hasConfidentRealFace = hasConfidentRealFace
+        hasConfidentRealFace = hasConfidentRealFace,
+        isMonochrome = isMonochrome
     )
 }
 
