@@ -1328,4 +1328,53 @@ class HybridGenderFilterTest {
         )
         assertFalse("Masculine chest must override clean-shaven FACE_FEMALE and stay unblurred", filtered.hasNsfwContent)
     }
+
+    @Test
+    fun matchesFaceCalibratedColorSkinAcceptsOverheadLitVNeckAndRejectsCreamAndPinkCloth() {
+        // Gallery Favorites #1 & #2 (TellyChakkar right woman): shaded face vs overhead-lit bare V-neck
+        assertTrue(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 179.4f,
+                cb = 99.4f,
+                cr = 162.3f,
+                gMinusB = 36f,
+                refY = 127.9f,
+                refCb = 95.2f,
+                refCr = 166.5f,
+                refGB = 41f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+        // Qazi cream jacket (pale cloth with lower Cr < 150)
+        assertFalse(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 202f,
+                cb = 116f,
+                cr = 142f,
+                gMinusB = 10f,
+                refY = 170f,
+                refCb = 112f,
+                refCr = 150f,
+                refGB = 18f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+        // Cine Therapy pastel pink dupatta on warm natural face
+        assertFalse(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 145f,
+                cb = 128.8f,
+                cr = 151f,
+                gMinusB = -22f,
+                refY = 133f,
+                refCb = 116.4f,
+                refCr = 148.7f,
+                refGB = 10f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+    }
 }

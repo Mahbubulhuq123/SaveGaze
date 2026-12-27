@@ -402,6 +402,37 @@ object ExposureAndFacialHairRules {
             lowerBackFrac >= lowerMin ||
             (!highSkinBg && legsFrac >= 0.24f)
     }
+
+    fun matchesFaceCalibratedColorSkin(
+        yLuma: Float,
+        cb: Float,
+        cr: Float,
+        gMinusB: Float,
+        refY: Float,
+        refCb: Float,
+        refCr: Float,
+        refGB: Float,
+        useStageLit: Boolean,
+        faceIsWarmNatural: Boolean
+    ): Boolean {
+        val dy = yLuma - refY
+        val chromaDist = kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr)
+        if (chromaDist > 22f) return false
+        val isWarmLitPaleCloth = !useStageLit && dy > 12f &&
+            ((refCr - cr) > 7f || ((refCr - cr) > 4f && cr < 150f))
+        if (isWarmLitPaleCloth) return false
+        val isPinkCloth = faceIsWarmNatural &&
+            (gMinusB <= minOf(refGB - 5f, 7f)) &&
+            (dy > 4f || cb > refCb + 2.5f)
+        if (isPinkCloth) return false
+        val isTightLitSkin = !useStageLit && chromaDist <= 14f && cr >= 148f && (refCr - cr) <= 7f
+        val dyMax = when {
+            useStageLit -> 46f
+            isTightLitSkin -> 62f
+            else -> 32f
+        }
+        return dy in -58f..dyMax
+    }
 }
 
 /**
@@ -795,15 +826,18 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
-                        val dy = yLuma - refY
-                        val isWarmLitPaleCloth = !useStageLit && dy > 12f && (refCr - cr) > 4f
-                        val isPinkCloth = faceIsWarmNatural &&
-                            ((g - b) <= minOf(refGB - 5f, 7f)) &&
-                            (dy > 4f || cb > refCb + 2.5f)
-                        val dyMax = if (useStageLit) 46f else 32f
-                        if (!isWarmLitPaleCloth && !isPinkCloth &&
-                            kotlin.math.abs(cb - refCb) + kotlin.math.abs(cr - refCr) <= 22f &&
-                            dy in -58f..dyMax
+                        if (ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                                yLuma = yLuma,
+                                cb = cb,
+                                cr = cr,
+                                gMinusB = (g - b).toFloat(),
+                                refY = refY,
+                                refCb = refCb,
+                                refCr = refCr,
+                                refGB = refGB,
+                                useStageLit = useStageLit,
+                                faceIsWarmNatural = faceIsWarmNatural
+                            )
                         ) {
                             matched++
                         }
