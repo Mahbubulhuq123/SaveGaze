@@ -1,8 +1,8 @@
 {
-  "versionCode": 53100,
-  "versionName": "5.31",
-  "publishedAt": "2026-12-27T18:30:03Z",
-  "releaseNotes": "• Fix: Stop Severe Nudity Blocker from scanning passive social feed/chat text (fixes unexpected Facebook feed reloads/Home kicks on everyday phrases like \"365 days\" or \"the boys\"); everyday phrases now require media context.\n• Fix: Support black-and-white (monochrome) photos and videos across skin/parts filtering, neck-to-ankle exposure checks, and synthetic/animation rejection.\n• Fix: Detect and blur back-facing/headless exposed female backs, shoulders, and lower bodies inside confident female detections.\n• Fix: Enforce clean-shaven masculine-vs-feminine chest rule, reject single-side hand/wall shoulder false blurs and pastel-pink cloth matches, and tighten waist-up leg scan floor (fixes Saved Posts #1, #2, and #3 false blurs and yellow-dress detection).",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.31/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111013438
+  "versionCode": 53200,
+  "versionName": "5.32",
+  "publishedAt": "2026-12-27T19:21:07Z",
+  "releaseNotes": "• Fix: Allow tight warm overhead-lit bare skin (up to +62 luma delta when chrominance stays tightly matched and Cr >= 148) in neck-to-ankle detection while continuing to reject pale/cream jackets and pastel pink cloth (fixes missed right black V-neck woman in TellyChakkar collage).",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.32/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111013510
 }
