@@ -1,8 +1,8 @@
 {
-  "versionCode": 53300,
-  "versionName": "5.33",
-  "publishedAt": "2026-12-28T15:45:50Z",
-  "releaseNotes": "• Added: Challenge-gated \"Pause for banking\" button on Home screen. Confirms and verifies your active unlock method (when Uninstall Protection is on), stops SaveGaze VPN, posts a tap-to-resume Accessibility Settings notification, and disables SaveGaze's Accessibility Service via Android's disableSelf() API so strict banking apps like DBBL NexusPay can open. Re-enabling SaveGaze automatically clears the reminder and restores the VPN if it was active.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.33/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111018302
+  "versionCode": 53400,
+  "versionName": "5.34",
+  "publishedAt": "2026-12-28T16:15:30Z",
+  "releaseNotes": "• Updated: \"Pause for banking\" now starts without requiring the Uninstall Protection challenge. While Banking Mode is active, SaveGaze Accessibility and VPN stop so strict banking apps (like DBBL NexusPay / Rocket) can open, and all non-banking apps (browsers, social media, video, galleries, etc.) are locked behind a full-screen overlay until you resume SaveGaze. Turning SaveGaze Accessibility back on automatically unlocks all apps and restores VPN if it was active.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.34/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111028974
 }
