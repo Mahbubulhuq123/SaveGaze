@@ -1,8 +1,8 @@
 {
-  "versionCode": 53200,
-  "versionName": "5.32",
-  "publishedAt": "2026-12-27T19:21:07Z",
-  "releaseNotes": "• Fix: Allow tight warm overhead-lit bare skin (up to +62 luma delta when chrominance stays tightly matched and Cr >= 148) in neck-to-ankle detection while continuing to reject pale/cream jackets and pastel pink cloth (fixes missed right black V-neck woman in TellyChakkar collage).",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.32/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111013510
+  "versionCode": 53300,
+  "versionName": "5.33",
+  "publishedAt": "2026-12-28T15:45:50Z",
+  "releaseNotes": "• Added: Challenge-gated \"Pause for banking\" button on Home screen. Confirms and verifies your active unlock method (when Uninstall Protection is on), stops SaveGaze VPN, posts a tap-to-resume Accessibility Settings notification, and disables SaveGaze's Accessibility Service via Android's disableSelf() API so strict banking apps like DBBL NexusPay can open. Re-enabling SaveGaze automatically clears the reminder and restores the VPN if it was active.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.33/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111018302
 }
