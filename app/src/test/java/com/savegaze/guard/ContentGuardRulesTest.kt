@@ -162,6 +162,13 @@ class ContentGuardRulesTest {
                 "Installed apps SaveGaze On"
             )
         )
+        // Allow granting Usage data access (needed for Banking Mode lock)
+        assertFalse(
+            ContentGuardRules.isTamperSettingsScreen(
+                "com.android.settings",
+                "Usage data access SaveGaze Allow usage tracking"
+            )
+        )
         // Block launcher uninstall popups while allowing normal home screen
         assertTrue(
             ContentGuardRules.isTamperSettingsScreen(
@@ -504,8 +511,50 @@ class ContentGuardRulesTest {
     }
 
     @Test
-    fun bankingPauseRequiresChallengeOnlyWhenTamperProtectionIsOn() {
-        assertTrue(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = true))
+    fun bankingPauseStartsWithoutChallengeAndBlocksNonBankingApps() {
+        assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = true))
         assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = false))
+        assertTrue(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true))
+        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = false))
+    }
+
+    @Test
+    fun bankingPauseAllowsOnlyBankingAndEssentialSystemApps() {
+        val own = "com.savegaze"
+        val allowed = listOf(
+            "com.dbbl.nexus.pay",
+            "com.dbbl.mbs.apps.main",
+            "com.bKash.customerapp",
+            "com.konasl.nagad",
+            "com.thecitybank.citytouch",
+            "com.savegaze",
+            "com.sec.android.app.launcher",
+            "com.samsung.android.app.galaxyfinder",
+            "com.android.settings",
+            "com.samsung.accessibility",
+            "com.samsung.android.honeyboard",
+            "dev.jason.com.google.android.inputmethod.latin",
+            "com.samsung.android.messaging",
+            "com.android.systemui"
+        )
+        allowed.forEach { pkg ->
+            assertTrue("Expected allowed in banking mode: $pkg", ContentGuardRules.isAllowedDuringBankingPause(pkg, own))
+        }
+        val blocked = listOf(
+            "com.android.chrome",
+            "com.brave.browser",
+            "com.google.android.googlequicksearchbox",
+            "com.facebook.katana",
+            "com.instagram.android",
+            "com.google.android.youtube",
+            "app.morphe.android.youtube",
+            "org.telegram.messenger",
+            "com.nuvio.app",
+            "com.sec.android.gallery3d",
+            "com.google.android.apps.photos"
+        )
+        blocked.forEach { pkg ->
+            assertFalse("Expected blocked in banking mode: $pkg", ContentGuardRules.isAllowedDuringBankingPause(pkg, own))
+        }
     }
 }

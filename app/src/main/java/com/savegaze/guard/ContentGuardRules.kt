@@ -295,7 +295,44 @@ object ContentGuardRules {
         targetOpacityPercent: Int
     ): Boolean = isBlurProtectionActive(tamperEnabled, genderFilter) && targetOpacityPercent < 50
 
-    fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = tamperEnabled
+    fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = false
+
+    fun requiresChallengeToBypassBankingLock(tamperEnabled: Boolean): Boolean = tamperEnabled
+
+    fun isAllowedDuringBankingPause(pkg: String?, ownPkg: String): Boolean {
+        if (pkg.isNullOrBlank()) return true
+        val p = pkg.trim()
+        val lower = p.lowercase()
+        if (p.equals(ownPkg, ignoreCase = true) || isTrustedFinanceApp(p)) return true
+        // Home / launchers / app finder (exclude quicksearchbox — Google app has a built-in browser & Discover feed)
+        if (lower.contains("launcher") ||
+            lower == "com.miui.home" ||
+            lower.contains("trebuchet") ||
+            lower.endsWith(".home") ||
+            lower.contains("galaxyfinder")
+        ) {
+            return true
+        }
+        return lower == "com.android.systemui" ||
+            lower == "com.android.settings" ||
+            lower == "com.samsung.accessibility" ||
+            lower.contains("permissioncontroller") ||
+            lower.contains("inputmethod") ||
+            lower.contains("keyboard") ||
+            lower.contains("gboard") ||
+            lower.contains("honeyboard") ||
+            lower.contains("biometrics") ||
+            lower == "com.google.android.gms" ||
+            lower == "com.android.intentresolver" ||
+            lower == "android" ||
+            lower == "com.samsung.android.messaging" ||
+            lower == "com.google.android.apps.messaging" ||
+            lower == "com.android.mms" ||
+            lower == "com.android.phone" ||
+            lower == "com.android.server.telecom" ||
+            lower.contains("incallui") ||
+            lower.contains("dialer")
+    }
 
     fun resolveEffectiveWindowPackage(eventPkg: String, activeWindowPkg: String?): String {
         val active = activeWindowPkg?.trim().orEmpty()

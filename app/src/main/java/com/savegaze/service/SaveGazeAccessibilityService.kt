@@ -49,6 +49,7 @@ import com.savegaze.MainActivity
 import com.savegaze.R
 import com.savegaze.data.BlurStyle
 import com.savegaze.data.PreferencesManager
+import com.savegaze.guard.BankingLockForegroundService
 import com.savegaze.guard.ChallengeActivity
 import com.savegaze.guard.ContentGuardLists
 import com.savegaze.guard.ContentGuardRules
@@ -531,57 +532,38 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
         }
 
-        private const val BANKING_PAUSE_PREFS = "savegaze_banking_pause"
+        private const val BANKING_PAUSE_PREFS = BankingLockForegroundService.PREFS_NAME
         private const val KEY_RESUME_VPN_ON_RECONNECT = "resume_vpn_on_reconnect"
 
         fun pauseForBanking(context: Context): Boolean {
             val appCtx = context.applicationContext
+            if (!BankingLockForegroundService.hasRequiredPermissions(appCtx)) return false
+            val svc = instance ?: return false
             val shouldRestoreVpn = SaveGazeVpnService.isRunningFlow.value || SaveGazeVpnService.isPausedForFinance()
             appCtx.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_RESUME_VPN_ON_RECONNECT, shouldRestoreVpn)
                 .apply()
             SaveGazeVpnService.stop(appCtx)
-
-            val nm = appCtx.getSystemService(NotificationManager::class.java)
-            if (nm != null) {
-                val channel = NotificationChannel(
-                    Constants.NOTIFICATION_CHANNEL_ID,
-                    appCtx.getString(R.string.service_notification_channel),
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = appCtx.getString(R.string.accessibility_service_description)
-                    setShowBadge(false)
-                }
-                nm.createNotificationChannel(channel)
-                nm.cancel(Constants.NOTIFICATION_ID)
-
-                val resumeIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val pendingIntent = PendingIntent.getActivity(
-                    appCtx,
-                    Constants.BANKING_PAUSE_NOTIFICATION_ID,
-                    resumeIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val reminder = NotificationCompat.Builder(appCtx, Constants.NOTIFICATION_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_launcher_foreground)
-                    .setContentTitle("SaveGaze paused for banking")
-                    .setContentText("Tap to open Accessibility settings and turn SaveGaze back on when done.")
-                    .setContentIntent(pendingIntent)
-                    .setOngoing(false)
-                    .setAutoCancel(false)
-                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                    .build()
-                nm.notify(Constants.BANKING_PAUSE_NOTIFICATION_ID, reminder)
-            }
-
-            val svc = instance ?: return false
+            appCtx.getSystemService(NotificationManager::class.java)?.cancel(Constants.NOTIFICATION_ID)
+            BankingLockForegroundService.start(appCtx)
             svc.overlayManager?.clearBlurRegionsNow()
             svc.disableSelf()
             return true
+        }
+
+        fun endBankingPauseWithoutResuming(context: Context) {
+            val appCtx = context.applicationContext
+            BankingLockForegroundService.stop(appCtx)
+            runCatching {
+                val prefs = appCtx.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
+                if (prefs.getBoolean(KEY_RESUME_VPN_ON_RECONNECT, false)) {
+                    prefs.edit().remove(KEY_RESUME_VPN_ON_RECONNECT).apply()
+                    if (VpnService.prepare(appCtx) == null) {
+                        SaveGazeVpnService.start(appCtx)
+                    }
+                }
+            }
         }
 
         fun refreshAudioCapture() {
@@ -719,6 +701,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         publishHealth { ProtectionHealth(serviceRunning = true) }
 
         runCatching {
+            BankingLockForegroundService.stop(applicationContext)
             getSystemService(NotificationManager::class.java)?.cancel(Constants.BANKING_PAUSE_NOTIFICATION_ID)
             val prefs = applicationContext.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
             if (prefs.getBoolean(KEY_RESUME_VPN_ON_RECONNECT, false)) {

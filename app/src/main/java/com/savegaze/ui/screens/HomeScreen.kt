@@ -3,6 +3,7 @@ package com.savegaze.ui.screens
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -65,6 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.savegaze.data.BlurStyle
 import com.savegaze.data.PreferencesManager
+import com.savegaze.guard.BankingLockForegroundService
 import com.savegaze.guard.BlockPChallengeDialog
 import com.savegaze.guard.ContentGuardRules
 import com.savegaze.guard.EmailOtpConfig
@@ -159,6 +161,7 @@ fun HomeScreen(
     var isMediaSyncEnabled by remember { mutableStateOf(SaveGazeMediaListenerService.isNotificationAccessEnabled(context)) }
     val masterEnabled by preferencesManager.isEnabledFlow.collectAsState(initial = null)
     val health by SaveGazeAccessibilityService.healthFlow.collectAsState()
+    val bankingLockActive by BankingLockForegroundService.isRunningFlow.collectAsState()
     val vpnRunning by SaveGazeVpnService.isRunningFlow.collectAsState()
     val masterHash by preferencesManager.masterPasswordHashFlow.collectAsState(initial = null)
     val unlockMethod by preferencesManager.unlockMethodFlow.collectAsState(initial = UnlockMethod.PASSWORD_AND_SENTENCE)
@@ -171,6 +174,8 @@ fun HomeScreen(
     var pendingChallengeTitle by remember { mutableStateOf<String?>(null) }
     var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showBankingPauseConfirm by remember { mutableStateOf(false) }
+    var hasUsageAccess by remember { mutableStateOf(BankingLockForegroundService.hasUsageAccess(context)) }
+    var hasOverlayPerm by remember { mutableStateOf(BankingLockForegroundService.hasOverlayPermission(context)) }
 
     fun runGatedIfProtected(title: String, action: () -> Unit) {
         if (tamperEnabled) {
@@ -202,18 +207,64 @@ fun HomeScreen(
     }
 
     if (showBankingPauseConfirm) {
+        val permsReady = hasUsageAccess && hasOverlayPerm
         AlertDialog(
             onDismissRequest = { showBankingPauseConfirm = false },
             title = { Text("Pause for banking?") },
             text = {
-                Text(
-                    "Turns off SaveGaze accessibility and VPN so banking apps like NexusPay can open. " +
-                        "You may also need to turn off Developer Options and other active accessibility apps if your bank asks. " +
-                        "Tap the SaveGaze notification afterward to turn protection back on."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (permsReady) {
+                            "Turns off SaveGaze accessibility and VPN so banking apps like NexusPay can open, " +
+                                "and locks all other apps until you resume SaveGaze. " +
+                                "No unlock challenge is required to start banking mode."
+                        } else {
+                            "To lock other apps while SaveGaze is paused for banking, grant the one-time permissions below first."
+                        }
+                    )
+                    if (!hasUsageAccess) {
+                        OutlinedButton(
+                            onClick = {
+                                val pkgIntent = Intent(
+                                    Settings.ACTION_USAGE_ACCESS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(pkgIntent) }
+                                    .onFailure {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                        }
+                                    }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow Usage access")
+                        }
+                    }
+                    if (!hasOverlayPerm) {
+                        OutlinedButton(
+                            onClick = {
+                                val overlayIntent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(overlayIntent) }
+                                    .onFailure {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                                        }
+                                    }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow display over other apps")
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
+                    enabled = permsReady,
                     onClick = {
                         showBankingPauseConfirm = false
                         val executePause: () -> Unit = {
@@ -223,7 +274,7 @@ fun HomeScreen(
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "SaveGaze paused for banking. Tap the notification to re-enable when done.",
+                                    "Banking mode active. Other apps are locked until you resume SaveGaze.",
                                     Toast.LENGTH_LONG
                                 ).show()
                                 coroutineScope.launch {
@@ -264,13 +315,26 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                isServiceEnabled = isAccessibilityServiceEnabled(context)
+                val enabledNow = isAccessibilityServiceEnabled(context)
+                isServiceEnabled = enabledNow
                 isMediaSyncEnabled = SaveGazeMediaListenerService.isNotificationAccessEnabled(context)
+                hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
+                hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
+                if (BankingLockForegroundService.isBankingPausePersistedActive(context) &&
+                    !enabledNow &&
+                    !BankingLockForegroundService.isRunningFlow.value &&
+                    hasUsageAccess &&
+                    hasOverlayPerm
+                ) {
+                    BankingLockForegroundService.start(context)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         isServiceEnabled = isAccessibilityServiceEnabled(context)
         isMediaSyncEnabled = SaveGazeMediaListenerService.isNotificationAccessEnabled(context)
+        hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
+        hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
@@ -288,11 +352,13 @@ fun HomeScreen(
         else -> ProtectionState.ACTIVE
     }
 
-    val statusDotColor = when (protectionState) {
-        ProtectionState.ACTIVE -> ext.positive
-        ProtectionState.PAUSED, ProtectionState.STARTING -> ext.warning
-        ProtectionState.ERROR -> ext.destructive
-        ProtectionState.OFF, ProtectionState.CHECKING -> MaterialTheme.colorScheme.outline
+    val bankingModeShown = bankingLockActive && !systemEnabled
+    val statusDotColor = when {
+        bankingModeShown -> ext.warning
+        protectionState == ProtectionState.ACTIVE -> ext.positive
+        protectionState == ProtectionState.PAUSED || protectionState == ProtectionState.STARTING -> ext.warning
+        protectionState == ProtectionState.ERROR -> ext.destructive
+        else -> MaterialTheme.colorScheme.outline
     }
 
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -399,26 +465,28 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = when (protectionState) {
-                            ProtectionState.CHECKING -> "Checking status"
-                            ProtectionState.OFF -> "Accessibility off"
-                            ProtectionState.PAUSED -> "Protection paused"
-                            ProtectionState.STARTING -> "Starting"
-                            ProtectionState.ERROR -> "Needs attention"
-                            ProtectionState.ACTIVE -> "Protection active"
+                        text = when {
+                            bankingModeShown -> "Banking mode active"
+                            protectionState == ProtectionState.CHECKING -> "Checking status"
+                            protectionState == ProtectionState.OFF -> "Accessibility off"
+                            protectionState == ProtectionState.PAUSED -> "Protection paused"
+                            protectionState == ProtectionState.STARTING -> "Starting"
+                            protectionState == ProtectionState.ERROR -> "Needs attention"
+                            else -> "Protection active"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = when (protectionState) {
-                            ProtectionState.CHECKING -> "Checking accessibility service"
-                            ProtectionState.OFF -> "Enable accessibility access to start"
-                            ProtectionState.PAUSED -> "Scanning and blurring are off"
-                            ProtectionState.STARTING -> "Loading detector and overlay"
-                            ProtectionState.ERROR -> health.lastError ?: "Could not start — reopen the app"
-                            ProtectionState.ACTIVE -> if (selectedGender == GenderFilter.NONE) {
+                        text = when {
+                            bankingModeShown -> "Only banking apps allowed. Resume SaveGaze when done."
+                            protectionState == ProtectionState.CHECKING -> "Checking accessibility service"
+                            protectionState == ProtectionState.OFF -> "Enable accessibility access to start"
+                            protectionState == ProtectionState.PAUSED -> "Scanning and blurring are off"
+                            protectionState == ProtectionState.STARTING -> "Loading detector and overlay"
+                            protectionState == ProtectionState.ERROR -> health.lastError ?: "Could not start — reopen the app"
+                            else -> if (selectedGender == GenderFilter.NONE) {
                                 "Running — select a gender below to blur content"
                             } else {
                                 "Blurring ${genderDisplayLabel(selectedGender).lowercase(Locale.getDefault())} content"
@@ -444,7 +512,46 @@ fun HomeScreen(
                 )
             }
 
-            if (protectionState == ProtectionState.OFF) {
+            if (bankingModeShown) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    colors = ctaButtonColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Resume SaveGaze")
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        val endLock: () -> Unit = {
+                            SaveGazeAccessibilityService.endBankingPauseWithoutResuming(context)
+                        }
+                        if (ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled)) {
+                            runGatedIfProtected("Turn Off Banking Lock", endLock)
+                        } else {
+                            endLock()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Turn off banking pause")
+                }
+            } else if (protectionState == ProtectionState.OFF) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Button(
                     onClick = {
@@ -466,10 +573,14 @@ fun HomeScreen(
                 }
             }
 
-            if (systemEnabled) {
+            if (systemEnabled && !bankingLockActive) {
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
-                    onClick = { showBankingPauseConfirm = true },
+                    onClick = {
+                        hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
+                        hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
+                        showBankingPauseConfirm = true
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 44.dp),
