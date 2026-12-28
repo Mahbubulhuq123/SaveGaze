@@ -558,7 +558,7 @@ fun HomeScreen(
                             val endLock: () -> Unit = {
                                 SaveGazeAccessibilityService.endBankingPauseWithoutResuming(context)
                             }
-                            if (ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled)) {
+                            if (ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled, canAutoResume)) {
                                 runGatedIfProtected("Turn Off Banking Lock", endLock)
                             } else {
                                 endLock()
@@ -569,7 +569,7 @@ fun HomeScreen(
                             .defaultMinSize(minHeight = 44.dp),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Turn off banking pause")
+                        Text(if (tamperEnabled) "Turn off without resuming" else "Turn off banking pause")
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(

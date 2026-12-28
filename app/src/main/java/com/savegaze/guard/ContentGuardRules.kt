@@ -297,7 +297,10 @@ object ContentGuardRules {
 
     fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = false
 
-    fun requiresChallengeToBypassBankingLock(tamperEnabled: Boolean): Boolean = false
+    fun requiresChallengeToBypassBankingLock(
+        tamperEnabled: Boolean,
+        canAutoResume: Boolean = false
+    ): Boolean = tamperEnabled && !canAutoResume
 
     fun addAccessibilityService(existingEnabled: String?, componentFlattened: String): String {
         val target = componentFlattened.trim()

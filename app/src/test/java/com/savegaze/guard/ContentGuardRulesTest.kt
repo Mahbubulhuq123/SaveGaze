@@ -514,8 +514,10 @@ class ContentGuardRulesTest {
     fun bankingPauseStartsWithoutChallengeAndBlocksNonBankingApps() {
         assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = true))
         assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = false))
-        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true))
-        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = false))
+        assertTrue(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true, canAutoResume = false))
+        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true, canAutoResume = true))
+        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = false, canAutoResume = false))
+        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = false, canAutoResume = true))
     }
 
     @Test
