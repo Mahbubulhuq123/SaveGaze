@@ -297,7 +297,30 @@ object ContentGuardRules {
 
     fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = false
 
-    fun requiresChallengeToBypassBankingLock(tamperEnabled: Boolean): Boolean = tamperEnabled
+    fun requiresChallengeToBypassBankingLock(tamperEnabled: Boolean): Boolean = false
+
+    fun addAccessibilityService(existingEnabled: String?, componentFlattened: String): String {
+        val target = componentFlattened.trim()
+        if (target.isEmpty()) return existingEnabled.orEmpty()
+        val targetNorm = normalizeComponentName(target)
+        val entries = existingEnabled
+            ?.split(':')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && it.contains('/') }
+            .orEmpty()
+        if (entries.any { normalizeComponentName(it) == targetNorm }) {
+            return entries.joinToString(":")
+        }
+        return (entries + target).joinToString(":")
+    }
+
+    private fun normalizeComponentName(flattened: String): String {
+        val slash = flattened.indexOf('/')
+        if (slash <= 0 || slash >= flattened.lastIndex) return flattened
+        val pkg = flattened.substring(0, slash)
+        val cls = flattened.substring(slash + 1)
+        return if (cls.startsWith(".")) "$pkg/$pkg$cls" else "$pkg/$cls"
+    }
 
     fun isAllowedDuringBankingPause(pkg: String?, ownPkg: String): Boolean {
         if (pkg.isNullOrBlank()) return true

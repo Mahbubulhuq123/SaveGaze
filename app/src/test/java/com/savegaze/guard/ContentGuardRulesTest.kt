@@ -514,8 +514,31 @@ class ContentGuardRulesTest {
     fun bankingPauseStartsWithoutChallengeAndBlocksNonBankingApps() {
         assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = true))
         assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = false))
-        assertTrue(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true))
+        assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = true))
         assertFalse(ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled = false))
+    }
+
+    @Test
+    fun addAccessibilityServicePreservesOtherServicesAndDeduplicates() {
+        val saveGazeFull = "com.savegaze/com.savegaze.service.SaveGazeAccessibilityService"
+        val saveGazeShort = "com.savegaze/.service.SaveGazeAccessibilityService"
+        val others = "com.focusguard.app/com.focusguard.app.service.FocusAccessibilityService:" +
+            "com.teqtic.lockmeout/com.teqtic.lockmeout.services.DetectionAccessibilityService"
+
+        assertEquals(saveGazeFull, ContentGuardRules.addAccessibilityService(null, saveGazeFull))
+        assertEquals(saveGazeFull, ContentGuardRules.addAccessibilityService("", saveGazeFull))
+        assertEquals(
+            "$others:$saveGazeFull",
+            ContentGuardRules.addAccessibilityService(others, saveGazeFull)
+        )
+        assertEquals(
+            "$others:$saveGazeFull",
+            ContentGuardRules.addAccessibilityService("$others:$saveGazeFull", saveGazeFull)
+        )
+        assertEquals(
+            "$others:$saveGazeShort",
+            ContentGuardRules.addAccessibilityService("$others:$saveGazeShort", saveGazeFull)
+        )
     }
 
     @Test

@@ -30,6 +30,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.savegaze.R
@@ -51,6 +52,7 @@ class BankingLockForegroundService : Service() {
 
     companion object {
         const val PREFS_NAME = "savegaze_banking_pause"
+        const val ACTION_RESUME_SAVEGAZE = "com.savegaze.action.RESUME_FROM_BANKING"
         private const val KEY_BANKING_PAUSE_ACTIVE = "banking_pause_active"
 
         private val _isRunning = MutableStateFlow(false)
@@ -135,6 +137,10 @@ class BankingLockForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RESUME_SAVEGAZE) {
+            handleResumeAction()
+            return START_NOT_STICKY
+        }
         if (!isBankingPausePersistedActive(this)) {
             stopSelf()
             return START_NOT_STICKY
@@ -165,20 +171,36 @@ class BankingLockForegroundService : Service() {
         }
         nm?.createNotificationChannel(channel)
 
-        val resumeIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val canAutoResume = SaveGazeAccessibilityService.canAutoResumeAccessibility(this)
+        val pendingIntent = if (canAutoResume) {
+            val resumeServiceIntent = Intent(this, BankingLockForegroundService::class.java).apply {
+                action = ACTION_RESUME_SAVEGAZE
+            }
+            PendingIntent.getService(
+                this,
+                Constants.BANKING_PAUSE_NOTIFICATION_ID,
+                resumeServiceIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            val resumeIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            PendingIntent.getActivity(
+                this,
+                Constants.BANKING_PAUSE_NOTIFICATION_ID,
+                resumeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            Constants.BANKING_PAUSE_NOTIFICATION_ID,
-            resumeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
         val notification = NotificationCompat.Builder(this, Constants.NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Banking mode active")
-            .setContentText("Other apps are locked. Tap to re-enable SaveGaze when done.")
+            .setContentText(
+                if (canAutoResume) "Other apps are locked. Tap to resume SaveGaze."
+                else "Other apps are locked. Tap to re-enable SaveGaze when done."
+            )
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -349,7 +371,7 @@ class BankingLockForegroundService : Service() {
                 setColor(Color.parseColor("#4ADE80"))
                 cornerRadius = dp(10f).toFloat()
             }
-            setOnClickListener { openAccessibilitySettings() }
+            setOnClickListener { handleResumeAction() }
         }
 
         val homeButton = Button(this).apply {
@@ -395,13 +417,20 @@ class BankingLockForegroundService : Service() {
         return root
     }
 
-    private fun openAccessibilitySettings() {
+    private fun handleResumeAction() {
         suppressOverlayUntilMs = System.currentTimeMillis() + 800L
-        hideLockOverlay()
-        runCatching {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            })
+        mainHandler.post { hideLockOverlay() }
+        if (SaveGazeAccessibilityService.resumeFromBankingPause(this)) {
+            mainHandler.post {
+                Toast.makeText(applicationContext, "SaveGaze resumed", Toast.LENGTH_SHORT).show()
+            }
+            stopSelf()
+        } else {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                })
+            }
         }
     }
 

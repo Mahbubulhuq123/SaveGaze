@@ -7,6 +7,7 @@ import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -552,10 +553,35 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             return true
         }
 
-        fun endBankingPauseWithoutResuming(context: Context) {
+        fun canAutoResumeAccessibility(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(
+                context.applicationContext,
+                Manifest.permission.WRITE_SECURE_SETTINGS
+            ) == PackageManager.PERMISSION_GRANTED
+
+        fun resumeFromBankingPause(context: Context): Boolean {
             val appCtx = context.applicationContext
-            BankingLockForegroundService.stop(appCtx)
+            if (!canAutoResumeAccessibility(appCtx)) return false
+            val component = ComponentName(appCtx, SaveGazeAccessibilityService::class.java).flattenToString()
+            val enabled = runCatching {
+                val cr = appCtx.contentResolver
+                val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                val updated = ContentGuardRules.addAccessibilityService(existing, component)
+                val wroteList = Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated)
+                val wroteFlag = Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                wroteList && wroteFlag
+            }.getOrDefault(false)
+            if (enabled) {
+                BankingLockForegroundService.stop(appCtx)
+                restoreVpnIfPausedForBanking(appCtx)
+            }
+            return enabled
+        }
+
+        private fun restoreVpnIfPausedForBanking(appCtx: Context) {
             runCatching {
+                appCtx.getSystemService(NotificationManager::class.java)
+                    ?.cancel(Constants.BANKING_PAUSE_NOTIFICATION_ID)
                 val prefs = appCtx.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
                 if (prefs.getBoolean(KEY_RESUME_VPN_ON_RECONNECT, false)) {
                     prefs.edit().remove(KEY_RESUME_VPN_ON_RECONNECT).apply()
@@ -564,6 +590,12 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+        }
+
+        fun endBankingPauseWithoutResuming(context: Context) {
+            val appCtx = context.applicationContext
+            BankingLockForegroundService.stop(appCtx)
+            restoreVpnIfPausedForBanking(appCtx)
         }
 
         fun refreshAudioCapture() {
@@ -700,17 +732,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         cachedAudioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
         publishHealth { ProtectionHealth(serviceRunning = true) }
 
-        runCatching {
-            BankingLockForegroundService.stop(applicationContext)
-            getSystemService(NotificationManager::class.java)?.cancel(Constants.BANKING_PAUSE_NOTIFICATION_ID)
-            val prefs = applicationContext.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_RESUME_VPN_ON_RECONNECT, false)) {
-                prefs.edit().remove(KEY_RESUME_VPN_ON_RECONNECT).apply()
-                if (VpnService.prepare(applicationContext) == null) {
-                    SaveGazeVpnService.start(applicationContext)
-                }
-            }
-        }
+        BankingLockForegroundService.stop(applicationContext)
+        restoreVpnIfPausedForBanking(applicationContext)
 
         preferencesManager = PreferencesManager(this)
         overlayManager = OverlayManager(this).also { manager ->

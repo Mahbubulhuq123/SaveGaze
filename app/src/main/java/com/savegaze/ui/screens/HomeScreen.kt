@@ -176,6 +176,21 @@ fun HomeScreen(
     var showBankingPauseConfirm by remember { mutableStateOf(false) }
     var hasUsageAccess by remember { mutableStateOf(BankingLockForegroundService.hasUsageAccess(context)) }
     var hasOverlayPerm by remember { mutableStateOf(BankingLockForegroundService.hasOverlayPermission(context)) }
+    var canAutoResume by remember { mutableStateOf(SaveGazeAccessibilityService.canAutoResumeAccessibility(context)) }
+
+    val resumeSaveGaze: () -> Unit = {
+        if (SaveGazeAccessibilityService.resumeFromBankingPause(context)) {
+            Toast.makeText(context, "SaveGaze resumed", Toast.LENGTH_SHORT).show()
+            coroutineScope.launch {
+                delay(350L)
+                isServiceEnabled = isAccessibilityServiceEnabled(context)
+                delay(650L)
+                isServiceEnabled = isAccessibilityServiceEnabled(context)
+            }
+        } else {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+    }
 
     fun runGatedIfProtected(title: String, action: () -> Unit) {
         if (tamperEnabled) {
@@ -320,6 +335,7 @@ fun HomeScreen(
                 isMediaSyncEnabled = SaveGazeMediaListenerService.isNotificationAccessEnabled(context)
                 hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
                 hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
+                canAutoResume = SaveGazeAccessibilityService.canAutoResumeAccessibility(context)
                 if (BankingLockForegroundService.isBankingPausePersistedActive(context) &&
                     !enabledNow &&
                     !BankingLockForegroundService.isRunningFlow.value &&
@@ -335,6 +351,7 @@ fun HomeScreen(
         isMediaSyncEnabled = SaveGazeMediaListenerService.isNotificationAccessEnabled(context)
         hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
         hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
+        canAutoResume = SaveGazeAccessibilityService.canAutoResumeAccessibility(context)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
@@ -480,7 +497,11 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = when {
-                            bankingModeShown -> "Only banking apps allowed. Resume SaveGaze when done."
+                            bankingModeShown -> if (canAutoResume) {
+                                "Only banking apps allowed. Tap below to resume SaveGaze."
+                            } else {
+                                "Only banking apps allowed. Resume SaveGaze when done."
+                            }
                             protectionState == ProtectionState.CHECKING -> "Checking accessibility service"
                             protectionState == ProtectionState.OFF -> "Enable accessibility access to start"
                             protectionState == ProtectionState.PAUSED -> "Scanning and blurring are off"
@@ -515,9 +536,7 @@ fun HomeScreen(
             if (bankingModeShown) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Button(
-                    onClick = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
+                    onClick = resumeSaveGaze,
                     colors = ctaButtonColors(),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -532,31 +551,37 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Resume SaveGaze")
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = {
-                        val endLock: () -> Unit = {
-                            SaveGazeAccessibilityService.endBankingPauseWithoutResuming(context)
-                        }
-                        if (ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled)) {
-                            runGatedIfProtected("Turn Off Banking Lock", endLock)
-                        } else {
-                            endLock()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("Turn off banking pause")
+                if (!canAutoResume) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val endLock: () -> Unit = {
+                                SaveGazeAccessibilityService.endBankingPauseWithoutResuming(context)
+                            }
+                            if (ContentGuardRules.requiresChallengeToBypassBankingLock(tamperEnabled)) {
+                                runGatedIfProtected("Turn Off Banking Lock", endLock)
+                            } else {
+                                endLock()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Turn off banking pause")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tip: grant WRITE_SECURE_SETTINGS once via ADB for 1-tap auto-resume without opening Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             } else if (protectionState == ProtectionState.OFF) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Button(
-                    onClick = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
+                    onClick = resumeSaveGaze,
                     colors = ctaButtonColors(),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -569,7 +594,7 @@ fun HomeScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open accessibility settings")
+                    Text(if (canAutoResume) "Resume SaveGaze" else "Open accessibility settings")
                 }
             }
 
