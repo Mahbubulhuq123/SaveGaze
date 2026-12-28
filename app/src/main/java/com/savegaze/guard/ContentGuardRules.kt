@@ -295,6 +295,8 @@ object ContentGuardRules {
         targetOpacityPercent: Int
     ): Boolean = isBlurProtectionActive(tamperEnabled, genderFilter) && targetOpacityPercent < 50
 
+    fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = tamperEnabled
+
     fun resolveEffectiveWindowPackage(eventPkg: String, activeWindowPkg: String?): String {
         val active = activeWindowPkg?.trim().orEmpty()
         return if (active.isNotEmpty()) active else eventPkg.trim()

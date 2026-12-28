@@ -502,4 +502,10 @@ class ContentGuardRulesTest {
         assertFalse(ContentGuardRules.shouldSkipGuardWindow("com.facebook.katana", "com.facebook.katana", own))
         assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.samsung.android.app.galaxyfinder", "Rocket"))
     }
+
+    @Test
+    fun bankingPauseRequiresChallengeOnlyWhenTamperProtectionIsOn() {
+        assertTrue(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = true))
+        assertFalse(ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled = false))
+    }
 }

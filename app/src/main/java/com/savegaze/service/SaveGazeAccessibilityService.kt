@@ -7,6 +7,7 @@ import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -26,11 +27,13 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -528,6 +531,59 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
         }
 
+        private const val BANKING_PAUSE_PREFS = "savegaze_banking_pause"
+        private const val KEY_RESUME_VPN_ON_RECONNECT = "resume_vpn_on_reconnect"
+
+        fun pauseForBanking(context: Context): Boolean {
+            val appCtx = context.applicationContext
+            val shouldRestoreVpn = SaveGazeVpnService.isRunningFlow.value || SaveGazeVpnService.isPausedForFinance()
+            appCtx.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_RESUME_VPN_ON_RECONNECT, shouldRestoreVpn)
+                .apply()
+            SaveGazeVpnService.stop(appCtx)
+
+            val nm = appCtx.getSystemService(NotificationManager::class.java)
+            if (nm != null) {
+                val channel = NotificationChannel(
+                    Constants.NOTIFICATION_CHANNEL_ID,
+                    appCtx.getString(R.string.service_notification_channel),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = appCtx.getString(R.string.accessibility_service_description)
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(channel)
+                nm.cancel(Constants.NOTIFICATION_ID)
+
+                val resumeIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    appCtx,
+                    Constants.BANKING_PAUSE_NOTIFICATION_ID,
+                    resumeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val reminder = NotificationCompat.Builder(appCtx, Constants.NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setContentTitle("SaveGaze paused for banking")
+                    .setContentText("Tap to open Accessibility settings and turn SaveGaze back on when done.")
+                    .setContentIntent(pendingIntent)
+                    .setOngoing(false)
+                    .setAutoCancel(false)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .build()
+                nm.notify(Constants.BANKING_PAUSE_NOTIFICATION_ID, reminder)
+            }
+
+            val svc = instance ?: return false
+            svc.overlayManager?.clearBlurRegionsNow()
+            svc.disableSelf()
+            return true
+        }
+
         fun refreshAudioCapture() {
             instance?.serviceScope?.launch(Dispatchers.Main) {
                 if (instance?.mediaProjection == null && mediaProjectionData != null) {
@@ -661,6 +717,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         keyguardManager = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
         cachedAudioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
         publishHealth { ProtectionHealth(serviceRunning = true) }
+
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(Constants.BANKING_PAUSE_NOTIFICATION_ID)
+            val prefs = applicationContext.getSharedPreferences(BANKING_PAUSE_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(KEY_RESUME_VPN_ON_RECONNECT, false)) {
+                prefs.edit().remove(KEY_RESUME_VPN_ON_RECONNECT).apply()
+                if (VpnService.prepare(applicationContext) == null) {
+                    SaveGazeVpnService.start(applicationContext)
+                }
+            }
+        }
 
         preferencesManager = PreferencesManager(this)
         overlayManager = OverlayManager(this).also { manager ->
@@ -3262,6 +3329,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         windowShotFallbackUntilByPkg.clear()
         windowShotFailStreakByPkg.clear()
         notificationShown = false
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(Constants.NOTIFICATION_ID) }
 
         virtualDisplay?.release(); virtualDisplay = null
         imageReader?.close(); imageReader = null

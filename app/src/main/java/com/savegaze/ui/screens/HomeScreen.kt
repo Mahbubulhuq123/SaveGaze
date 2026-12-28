@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -167,6 +170,7 @@ fun HomeScreen(
 
     var pendingChallengeTitle by remember { mutableStateOf<String?>(null) }
     var pendingChallengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showBankingPauseConfirm by remember { mutableStateOf(false) }
 
     fun runGatedIfProtected(title: String, action: () -> Unit) {
         if (tamperEnabled) {
@@ -193,6 +197,57 @@ fun HomeScreen(
             onDismiss = {
                 pendingChallengeTitle = null
                 pendingChallengeAction = null
+            }
+        )
+    }
+
+    if (showBankingPauseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBankingPauseConfirm = false },
+            title = { Text("Pause for banking?") },
+            text = {
+                Text(
+                    "Turns off SaveGaze accessibility and VPN so banking apps like NexusPay can open. " +
+                        "You may also need to turn off Developer Options and other active accessibility apps if your bank asks. " +
+                        "Tap the SaveGaze notification afterward to turn protection back on."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBankingPauseConfirm = false
+                        val executePause: () -> Unit = {
+                            val disabled = SaveGazeAccessibilityService.pauseForBanking(context)
+                            if (!disabled) {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "SaveGaze paused for banking. Tap the notification to re-enable when done.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                coroutineScope.launch {
+                                    delay(400L)
+                                    isServiceEnabled = isAccessibilityServiceEnabled(context)
+                                    delay(600L)
+                                    isServiceEnabled = isAccessibilityServiceEnabled(context)
+                                }
+                            }
+                        }
+                        if (ContentGuardRules.requiresChallengeForBankingPause(tamperEnabled)) {
+                            runGatedIfProtected("Pause for Banking", executePause)
+                        } else {
+                            executePause()
+                        }
+                    }
+                ) {
+                    Text("Pause now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBankingPauseConfirm = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -408,6 +463,19 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Open accessibility settings")
+                }
+            }
+
+            if (systemEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showBankingPauseConfirm = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Pause for banking")
                 }
             }
 

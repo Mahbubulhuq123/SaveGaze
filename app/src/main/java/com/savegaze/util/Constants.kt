@@ -13,6 +13,7 @@ object Constants {
 
     const val NOTIFICATION_CHANNEL_ID = "savegaze_protection"
     const val NOTIFICATION_ID = 1001
+    const val BANKING_PAUSE_NOTIFICATION_ID = 1004
 
     // Labels that should trigger blur when detected (NSFW body parts)
     // Includes both exposed AND covered intimate parts for semi-nude detection
