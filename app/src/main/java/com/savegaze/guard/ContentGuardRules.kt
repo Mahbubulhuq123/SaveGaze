@@ -295,6 +295,44 @@ object ContentGuardRules {
         targetOpacityPercent: Int
     ): Boolean = isBlurProtectionActive(tamperEnabled, genderFilter) && targetOpacityPercent < 50
 
+    data class DeviceOwnerPolicySpec(
+        val blockUninstall: Boolean,
+        val disallowSafeBoot: Boolean,
+        val disallowDebuggingFeatures: Boolean
+    )
+
+    fun deviceOwnerPoliciesForState(
+        tamperEnabled: Boolean,
+        blockAdbDebugging: Boolean
+    ): DeviceOwnerPolicySpec = DeviceOwnerPolicySpec(
+        blockUninstall = tamperEnabled,
+        disallowSafeBoot = tamperEnabled,
+        disallowDebuggingFeatures = tamperEnabled && blockAdbDebugging
+    )
+
+    fun isSafeModePrompt(packageName: String, visibleText: String): Boolean {
+        val pkg = packageName.trim().lowercase()
+        val isSystemOrSettings = pkg == "com.android.systemui" ||
+            pkg == "android" ||
+            pkg in ContentGuardLists.SETTINGS_PACKAGES
+        if (!isSystemOrSettings) return false
+        val lower = visibleText.lowercase()
+        val mentionsSafeMode = lower.contains("safe mode") ||
+            lower.contains("সেফ মোড") ||
+            lower.contains("নিরাপদ মোড")
+        if (!mentionsSafeMode) return false
+        return lower.contains("reboot") ||
+            lower.contains("restart") ||
+            lower.contains("third-party") ||
+            lower.contains("third party") ||
+            lower.contains("disable all") ||
+            lower.contains("downloaded apps") ||
+            lower.contains("tap again") ||
+            lower.contains("turn off") ||
+            lower.contains("রিস্টার্ট") ||
+            lower.contains("রিবুট")
+    }
+
     fun requiresChallengeForBankingPause(tamperEnabled: Boolean): Boolean = false
 
     fun requiresChallengeToBypassBankingLock(

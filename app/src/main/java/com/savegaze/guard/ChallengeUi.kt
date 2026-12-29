@@ -5,6 +5,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.UserManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -654,10 +655,54 @@ fun EnableUninstallProtectionDialog(
 
 object DeviceAdminHelper {
     private const val REQUEST_CODE_ADD_ADMIN = 9042
+    const val DEVICE_OWNER_ADB_COMMAND =
+        "adb shell dpm set-device-owner com.savegaze/.guard.SaveGazeDeviceAdminReceiver"
 
     fun isActive(context: Context): Boolean {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
         return dpm.isAdminActive(SaveGazeDeviceAdminReceiver.componentName(context))
+    }
+
+    fun isDeviceOwner(context: Context): Boolean {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+        return dpm.isDeviceOwnerApp(context.packageName)
+    }
+
+    fun syncDeviceOwnerPolicies(
+        context: Context,
+        tamperEnabled: Boolean,
+        blockAdbDebugging: Boolean
+    ) {
+        if (!isDeviceOwner(context)) return
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
+        val comp = SaveGazeDeviceAdminReceiver.componentName(context)
+        val spec = ContentGuardRules.deviceOwnerPoliciesForState(tamperEnabled, blockAdbDebugging)
+        runCatching { dpm.setUninstallBlocked(comp, context.packageName, spec.blockUninstall) }
+        runCatching {
+            if (spec.disallowSafeBoot) {
+                dpm.addUserRestriction(comp, UserManager.DISALLOW_SAFE_BOOT)
+            } else {
+                dpm.clearUserRestriction(comp, UserManager.DISALLOW_SAFE_BOOT)
+            }
+        }
+        runCatching {
+            if (spec.disallowDebuggingFeatures) {
+                dpm.addUserRestriction(comp, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            } else {
+                dpm.clearUserRestriction(comp, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            }
+        }
+    }
+
+    fun clearDeviceOwner(context: Context): Boolean {
+        if (!isDeviceOwner(context)) return false
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+        syncDeviceOwnerPolicies(context, tamperEnabled = false, blockAdbDebugging = false)
+        @Suppress("DEPRECATION")
+        return runCatching {
+            dpm.clearDeviceOwnerApp(context.packageName)
+            true
+        }.getOrDefault(false)
     }
 
     fun requestEnable(context: Context) {
@@ -709,6 +754,11 @@ object DeviceAdminHelper {
 
     fun disable(context: Context) {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
+        if (isDeviceOwner(context)) {
+            // Keep Device Owner enrolled so re-enabling Uninstall lock takes 1 tap; just lift restrictions.
+            syncDeviceOwnerPolicies(context, tamperEnabled = false, blockAdbDebugging = false)
+            return
+        }
         val comp = SaveGazeDeviceAdminReceiver.componentName(context)
         if (dpm.isAdminActive(comp)) {
             dpm.removeActiveAdmin(comp)

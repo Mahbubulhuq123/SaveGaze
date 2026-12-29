@@ -654,6 +654,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var cgKeywordEnabled = false
     @Volatile private var cgAppEnabled = false
     @Volatile private var cgTamperEnabled = false
+    @Volatile private var cgBlockAdbWhenProtected = false
     @Volatile private var cgActiveDomains: Set<String> = ContentGuardLists.DEFAULT_ADULT_DOMAINS
     @Volatile private var cgCustomKeywords: Set<String> = emptySet()
     @Volatile private var cgBlockedApps: Set<String> = emptySet()
@@ -854,7 +855,18 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         serviceScope.launch { pm.websiteBlockerEnabledFlow.collect { cgWebsiteEnabled = it } }
         serviceScope.launch { pm.keywordBlockerEnabledFlow.collect { cgKeywordEnabled = it } }
         serviceScope.launch { pm.appBlockerEnabledFlow.collect { cgAppEnabled = it } }
-        serviceScope.launch { pm.tamperGuardEnabledFlow.collect { cgTamperEnabled = it } }
+        serviceScope.launch {
+            pm.tamperGuardEnabledFlow.collect { enabled ->
+                cgTamperEnabled = enabled
+                DeviceAdminHelper.syncDeviceOwnerPolicies(applicationContext, enabled, cgBlockAdbWhenProtected)
+            }
+        }
+        serviceScope.launch {
+            pm.blockAdbWhenProtectedFlow.collect { blockAdb ->
+                cgBlockAdbWhenProtected = blockAdb
+                DeviceAdminHelper.syncDeviceOwnerPolicies(applicationContext, cgTamperEnabled, blockAdb)
+            }
+        }
         serviceScope.launch { pm.customKeywordsFlow.collect { cgCustomKeywords = it } }
         serviceScope.launch { pm.blockedAppsFlow.collect { cgBlockedApps = it } }
         serviceScope.launch { pm.tamperUnlockUntilMsFlow.collect { cgTamperUnlockUntilMs = it } }
@@ -1205,6 +1217,20 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun collectLimitedNodeText(node: AccessibilityNodeInfo?, out: StringBuilder, remaining: IntArray) {
+        if (node == null || remaining[0] <= 0) return
+        remaining[0]--
+        node.text?.let { if (it.isNotBlank()) out.append(it).append(' ') }
+        node.contentDescription?.let { if (it.isNotBlank()) out.append(it).append(' ') }
+        for (i in 0 until minOf(node.childCount, 24)) {
+            if (remaining[0] <= 0) break
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            collectLimitedNodeText(child, out, remaining)
+            @Suppress("DEPRECATION")
+            try { child.recycle() } catch (_: Exception) {}
+        }
+    }
+
     private fun checkContentGuardWindow(pkg: String, forceCheck: Boolean) {
         val now = System.currentTimeMillis()
         if (!forceCheck && now - lastGuardCheckMs < 450L) return
@@ -1218,7 +1244,23 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
         try {
             val rootPkg = root.packageName?.toString() ?: ""
+            val effectivePkg = ContentGuardRules.resolveEffectiveWindowPackage(pkg, rootPkg)
             if (ContentGuardRules.shouldSkipGuardWindow(pkg, rootPkg, packageName)) {
+                if (cgTamperEnabled && now > cgTamperUnlockUntilMs &&
+                    (effectivePkg == "com.android.systemui" || effectivePkg == "android")
+                ) {
+                    val sysText = StringBuilder()
+                    collectLimitedNodeText(root, sysText, intArrayOf(80))
+                    if (ContentGuardRules.isSafeModePrompt(effectivePkg, sysText.toString())) {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                        overlayManager?.showBlockBanner(
+                            "SaveGaze Protection Shield",
+                            "Safe Mode is blocked while Uninstall Protection is active."
+                        )
+                        return
+                    }
+                }
                 if (rootPkg == packageName && !projectionPromptOpen) {
                     lastForegroundPackage = packageName
                     trackedBoxes.clear()
@@ -1228,7 +1270,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            val effectivePkg = ContentGuardRules.resolveEffectiveWindowPackage(pkg, rootPkg)
 
             val urls = mutableListOf<String>()
             val searchTexts = mutableListOf<String>()
@@ -1249,6 +1290,15 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 effectivePkg.contains("launcher", ignoreCase = true) ||
                 effectivePkg == "com.miui.home"
             if (cgTamperEnabled && now > cgTamperUnlockUntilMs && isTamperCandidate) {
+                if (ContentGuardRules.isSafeModePrompt(effectivePkg, allText)) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    overlayManager?.showBlockBanner(
+                        "SaveGaze Protection Shield",
+                        "Safe Mode is blocked while Uninstall Protection is active."
+                    )
+                    return
+                }
                 if (ContentGuardRules.isTamperSettingsScreen(effectivePkg, allText, DeviceAdminHelper.isActive(this))) {
                     performGlobalAction(GLOBAL_ACTION_BACK)
                     performGlobalAction(GLOBAL_ACTION_HOME)

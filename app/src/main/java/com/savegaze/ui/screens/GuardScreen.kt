@@ -114,6 +114,7 @@ fun GuardScreen(
     val keywordEnabled by preferencesManager.keywordBlockerEnabledFlow.collectAsState(initial = false)
     val appEnabled by preferencesManager.appBlockerEnabledFlow.collectAsState(initial = false)
     val tamperEnabled by preferencesManager.tamperGuardEnabledFlow.collectAsState(initial = false)
+    val blockAdbWhenProtected by preferencesManager.blockAdbWhenProtectedFlow.collectAsState(initial = false)
     val lockoutEnabled by preferencesManager.crossBlockLockoutEnabledFlow.collectAsState(initial = false)
     val socialBlocked by preferencesManager.blockSocialDistractionsFlow.collectAsState(initial = false)
     val severeNudityEnabled by preferencesManager.severeNudityBlockerEnabledFlow.collectAsState(initial = false)
@@ -130,10 +131,12 @@ fun GuardScreen(
     val vpnRunning by SaveGazeVpnService.isRunningFlow.collectAsState()
 
     var adminActive by remember { mutableStateOf(DeviceAdminHelper.isActive(context)) }
+    var isDeviceOwner by remember { mutableStateOf(DeviceAdminHelper.isDeviceOwner(context)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 adminActive = DeviceAdminHelper.isActive(context)
+                isDeviceOwner = DeviceAdminHelper.isDeviceOwner(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -143,6 +146,7 @@ fun GuardScreen(
     var challengeTitle by remember { mutableStateOf<String?>(null) }
     var challengeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showEnableTamperConfirm by remember { mutableStateOf(false) }
+    var showDeviceOwnerGuide by remember { mutableStateOf(false) }
 
     // Current-email verification gate (required whenever changing or removing a verified email)
     var pendingEmailCurrentCheck by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -157,10 +161,49 @@ fun GuardScreen(
                 showEnableTamperConfirm = false
                 scope.launch {
                     preferencesManager.setTamperGuardEnabled(true)
-                    DeviceAdminHelper.requestEnable(context)
+                    if (DeviceAdminHelper.isDeviceOwner(context)) {
+                        DeviceAdminHelper.syncDeviceOwnerPolicies(context, true, blockAdbWhenProtected)
+                    } else {
+                        DeviceAdminHelper.requestEnable(context)
+                    }
                 }
             },
             onDismiss = { showEnableTamperConfirm = false }
+        )
+    }
+
+    if (showDeviceOwnerGuide) {
+        AlertDialog(
+            onDismissRequest = { showDeviceOwnerGuide = false },
+            containerColor = ext.cardSurface,
+            title = { Text("Safe Mode & ADB lock setup", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "Standard Device Admin blocks direct uninstall and power-menu Safe Mode, but Android allows " +
+                        "hardware Safe Mode boot and 'adb uninstall' unless SaveGaze is set as Device Owner.\n\n" +
+                        "One-time setup (Android allows only one Device Owner per device):\n" +
+                        "1. Temporarily remove Google/Samsung accounts and disable Secure Folder.\n" +
+                        "2. Connect to PC and run:\n${DeviceAdminHelper.DEVICE_OWNER_ADB_COMMAND}\n" +
+                        "3. Sign back into your accounts.\n\n" +
+                        "Once active, OS-level Safe Mode boot and ADB uninstall stay blocked while in-app updates keep working."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(DeviceAdminHelper.DEVICE_OWNER_ADB_COMMAND))
+                        Toast.makeText(context, "ADB command copied", Toast.LENGTH_SHORT).show()
+                        showDeviceOwnerGuide = false
+                    }
+                ) {
+                    Text("Copy command")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeviceOwnerGuide = false }) {
+                    Text("Close")
+                }
+            }
         )
     }
 
@@ -579,6 +622,7 @@ fun GuardScreen(
                                 preferencesManager.setTamperGuardEnabled(false)
                                 DeviceAdminHelper.disable(context)
                                 adminActive = DeviceAdminHelper.isActive(context)
+                                isDeviceOwner = DeviceAdminHelper.isDeviceOwner(context)
                             }
                         }
                     } else {
@@ -592,23 +636,72 @@ fun GuardScreen(
         SettingsSectionHeader(title = "Uninstall lock & verification")
         SaveGazeCard {
             Text(
-                text = "Device admin",
+                text = if (isDeviceOwner) "Device owner · Active" else "Device admin",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (adminActive) {
-                    "Active — uninstalling is blocked until deactivated"
-                } else {
-                    "Enable device admin to prevent uninstalling SaveGaze"
+                text = when {
+                    isDeviceOwner && tamperEnabled ->
+                        "OS-level lock active — Safe Mode boot and ADB uninstall are blocked (updates still work)"
+                    isDeviceOwner ->
+                        "Ready — turn on Uninstall lock above to lock Safe Mode boot and ADB uninstall"
+                    adminActive ->
+                        "Blocks direct uninstall, adb uninstall, and power-menu Safe Mode. Activate Device Owner for OS-level Safe Mode & ADB lock."
+                    else ->
+                        "Enable device admin to prevent uninstalling SaveGaze"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (isDeviceOwner) {
+                Spacer(modifier = Modifier.height(6.dp))
+                GuardToggleRow(
+                    title = "Block USB debugging (ADB)",
+                    subtitle = "Turns off ADB completely while Uninstall lock is on (in-app updates still work)",
+                    checked = blockAdbWhenProtected,
+                    onCheckedChange = { wantOn ->
+                        val apply: () -> Unit = {
+                            scope.launch {
+                                preferencesManager.setBlockAdbWhenProtected(wantOn)
+                                DeviceAdminHelper.syncDeviceOwnerPolicies(context, tamperEnabled, wantOn)
+                            }
+                        }
+                        if (!wantOn && tamperEnabled) {
+                            runGatedIfProtected("Allow USB Debugging (ADB)", apply)
+                        } else {
+                            apply()
+                        }
+                    }
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!adminActive) {
+                if (isDeviceOwner) {
+                    OutlinedButton(
+                        onClick = {
+                            requireChallenge("Remove Device Owner") {
+                                scope.launch {
+                                    preferencesManager.grantTemporaryTamperUnlock(90_000L)
+                                    preferencesManager.setTamperGuardEnabled(false)
+                                    val cleared = DeviceAdminHelper.clearDeviceOwner(context)
+                                    adminActive = DeviceAdminHelper.isActive(context)
+                                    isDeviceOwner = DeviceAdminHelper.isDeviceOwner(context)
+                                    val msg = if (cleared) {
+                                        "Device owner removed. Settings unlocked for 90s"
+                                    } else {
+                                        "Could not remove device owner"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Remove device owner")
+                    }
+                } else if (!adminActive) {
                     Button(
                         onClick = { DeviceAdminHelper.requestEnable(context) },
                         colors = ctaButtonColors(),
@@ -627,6 +720,7 @@ fun GuardScreen(
                                     preferencesManager.setTamperGuardEnabled(false)
                                     DeviceAdminHelper.disable(context)
                                     adminActive = DeviceAdminHelper.isActive(context)
+                                    isDeviceOwner = DeviceAdminHelper.isDeviceOwner(context)
                                     Toast.makeText(context, "Device admin removed. Settings unlocked for 90s", Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -649,6 +743,15 @@ fun GuardScreen(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Unlock settings")
+                }
+            }
+            if (!isDeviceOwner) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showDeviceOwnerGuide = true },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Safe Mode & ADB lock setup")
                 }
             }
 

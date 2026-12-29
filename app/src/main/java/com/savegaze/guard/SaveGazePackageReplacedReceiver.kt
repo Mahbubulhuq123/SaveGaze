@@ -22,6 +22,11 @@ class SaveGazePackageReplacedReceiver : BroadcastReceiver() {
                 if (prefs.getWebsiteBlockerEnabled() && VpnService.prepare(context) == null) {
                     runCatching { SaveGazeVpnService.start(context.applicationContext) }
                 }
+                DeviceAdminHelper.syncDeviceOwnerPolicies(
+                    context.applicationContext,
+                    tamperEnabled = prefs.getTamperGuardEnabled(),
+                    blockAdbDebugging = prefs.getBlockAdbWhenProtected()
+                )
             } finally {
                 pendingResult.finish()
             }

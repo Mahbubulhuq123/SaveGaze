@@ -544,6 +544,82 @@ class ContentGuardRulesTest {
     }
 
     @Test
+    fun safeModePromptBlocksRebootDialogsAndIgnoresNormalSystemUi() {
+        assertTrue(
+            ContentGuardRules.isSafeModePrompt(
+                "com.android.systemui",
+                "Reboot to safe mode. Do you want to reboot into safe mode? This will disable all third-party applications."
+            )
+        )
+        assertTrue(
+            ContentGuardRules.isSafeModePrompt(
+                "android",
+                "Safe mode Tap again to restart your phone in Safe mode"
+            )
+        )
+        assertTrue(
+            ContentGuardRules.isSafeModePrompt(
+                "com.android.systemui",
+                "সেফ মোড রিস্টার্ট"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isSafeModePrompt(
+                "com.android.systemui",
+                "Notification: How to use safe mode in games"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isSafeModePrompt(
+                "com.android.systemui",
+                "Power off Restart Emergency call"
+            )
+        )
+        assertFalse(
+            ContentGuardRules.isSafeModePrompt(
+                "com.android.chrome",
+                "Reboot to safe mode"
+            )
+        )
+    }
+
+    @Test
+    fun deviceOwnerPoliciesMatchTamperAndAdbSettings() {
+        assertEquals(
+            ContentGuardRules.DeviceOwnerPolicySpec(
+                blockUninstall = false,
+                disallowSafeBoot = false,
+                disallowDebuggingFeatures = false
+            ),
+            ContentGuardRules.deviceOwnerPoliciesForState(tamperEnabled = false, blockAdbDebugging = false)
+        )
+        assertEquals(
+            ContentGuardRules.DeviceOwnerPolicySpec(
+                blockUninstall = false,
+                disallowSafeBoot = false,
+                disallowDebuggingFeatures = false
+            ),
+            ContentGuardRules.deviceOwnerPoliciesForState(tamperEnabled = false, blockAdbDebugging = true)
+        )
+        assertEquals(
+            ContentGuardRules.DeviceOwnerPolicySpec(
+                blockUninstall = true,
+                disallowSafeBoot = true,
+                disallowDebuggingFeatures = false
+            ),
+            ContentGuardRules.deviceOwnerPoliciesForState(tamperEnabled = true, blockAdbDebugging = false)
+        )
+        assertEquals(
+            ContentGuardRules.DeviceOwnerPolicySpec(
+                blockUninstall = true,
+                disallowSafeBoot = true,
+                disallowDebuggingFeatures = true
+            ),
+            ContentGuardRules.deviceOwnerPoliciesForState(tamperEnabled = true, blockAdbDebugging = true)
+        )
+    }
+
+    @Test
     fun bankingPauseAllowsOnlyBankingAndEssentialSystemApps() {
         val own = "com.savegaze"
         val allowed = listOf(

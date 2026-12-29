@@ -57,6 +57,7 @@ class PreferencesManager(private val context: Context) {
         val KEYWORD_BLOCKER_ENABLED = booleanPreferencesKey("cg_keyword_blocker_enabled")
         val APP_BLOCKER_ENABLED = booleanPreferencesKey("cg_app_blocker_enabled")
         val TAMPER_GUARD_ENABLED = booleanPreferencesKey("cg_tamper_guard_enabled")
+        val BLOCK_ADB_WHEN_PROTECTED = booleanPreferencesKey("cg_block_adb_when_protected")
         val CROSS_BLOCK_LOCKOUT_ENABLED = booleanPreferencesKey("cg_cross_block_lockout_enabled")
         val BLOCK_SOCIAL_DISTRACTIONS = booleanPreferencesKey("cg_block_social_distractions")
         val MASTER_PASSWORD_HASH = stringPreferencesKey("cg_master_password_hash")
@@ -162,6 +163,10 @@ class PreferencesManager(private val context: Context) {
 
     val tamperGuardEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.TAMPER_GUARD_ENABLED] ?: false
+    }
+
+    val blockAdbWhenProtectedFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.BLOCK_ADB_WHEN_PROTECTED] ?: false
     }
 
     val crossBlockLockoutEnabledFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -298,6 +303,7 @@ class PreferencesManager(private val context: Context) {
     suspend fun getKeywordBlockerEnabled(): Boolean = keywordBlockerEnabledFlow.first()
     suspend fun getAppBlockerEnabled(): Boolean = appBlockerEnabledFlow.first()
     suspend fun getTamperGuardEnabled(): Boolean = tamperGuardEnabledFlow.first()
+    suspend fun getBlockAdbWhenProtected(): Boolean = blockAdbWhenProtectedFlow.first()
     suspend fun getCrossBlockLockoutEnabled(): Boolean = crossBlockLockoutEnabledFlow.first()
     suspend fun getBlockSocialDistractions(): Boolean = blockSocialDistractionsFlow.first()
     suspend fun getMasterPasswordHash(): String? = masterPasswordHashFlow.first()
@@ -395,6 +401,10 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setTamperGuardEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.TAMPER_GUARD_ENABLED] = enabled }
+    }
+
+    suspend fun setBlockAdbWhenProtected(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BLOCK_ADB_WHEN_PROTECTED] = enabled }
     }
 
     suspend fun setCrossBlockLockoutEnabled(enabled: Boolean) {
