@@ -1,8 +1,8 @@
 {
-  "versionCode": 53700,
-  "versionName": "5.37",
-  "publishedAt": "2026-12-29T14:10:00Z",
-  "releaseNotes": "• Security: Hardened Uninstall Protection against Safe Mode and ADB uninstall. Adds power-menu Safe Mode prompt blocking in Accessibility Service, OS-level Device Owner policy enforcement (setUninstallBlocked, DISALLOW_SAFE_BOOT, optional Block USB debugging / DISALLOW_DEBUGGING_FEATURES toggle), and a Guard setup dialog with the one-time Device Owner ADB command. In-app updates continue to work.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.37/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111043650
+  "versionCode": 53800,
+  "versionName": "5.38",
+  "publishedAt": "2026-12-30T10:00:00Z",
+  "releaseNotes": "• Detection fixes from Facebook Saved (Antigravity): Removes false blurs on dark-cloak thumbnails, red-on-black text extensions, and gingerbread dough cookies. Catches bright V-neck/cleavage exposure (including orange saree face tie-breaks and seam-clipped faces), extends blur over bare knees/calves and outstretched arms, stops 2-column grid card overshoot, enables settled tile pass on static photo-with-music posts, adds Gray-World white-balance fallback for blue club-lit video, and catches confirmed female bare shins/ankles.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.38/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111052754
 }
