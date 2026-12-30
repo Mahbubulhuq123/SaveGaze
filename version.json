@@ -1,8 +1,8 @@
 {
-  "versionCode": 53800,
-  "versionName": "5.38",
-  "publishedAt": "2026-12-30T10:00:00Z",
-  "releaseNotes": "• Detection fixes from Facebook Saved (Antigravity): Removes false blurs on dark-cloak thumbnails, red-on-black text extensions, and gingerbread dough cookies. Catches bright V-neck/cleavage exposure (including orange saree face tie-breaks and seam-clipped faces), extends blur over bare knees/calves and outstretched arms, stops 2-column grid card overshoot, enables settled tile pass on static photo-with-music posts, adds Gray-World white-balance fallback for blue club-lit video, and catches confirmed female bare shins/ankles.",
-  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.38/SaveGaze-arm64-v8a.apk",
-  "apkSize": 111052754
+  "versionCode": 53900,
+  "versionName": "5.39",
+  "publishedAt": "2026-12-30T11:51:00Z",
+  "releaseNotes": "• Detection & stability fixes from Facebook Saved (Antigravity): Fixes downward-tilted head anatomy (orange saree woman), skin-backed chest detection (crop-top photo), weak side-profile FACE_MALE override (blue-dress left woman), sliding-window outstretched arm blur extension, confirmed zero-male-logit female detection (Woman #4), uniform yellowish dough cookie rejection (faces & headless bodies), ambiguous gym-man grid flicker guard, and stricter reel action-rail detection so static photo-with-music posts and grids keep their blurs stable.",
+  "downloadUrl": "https://github.com/Mahbubulhuq123/SaveGaze/releases/download/v5.39/SaveGaze-arm64-v8a.apk",
+  "apkSize": 111054246
 }
