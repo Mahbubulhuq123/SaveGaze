@@ -78,7 +78,9 @@ import com.savegaze.ml.PersonGender
 import com.savegaze.ml.PersonGenderBox
 import com.savegaze.ml.SceneSafetyScores
 import com.savegaze.util.Constants
+import com.savegaze.util.findStrongBlueCastBand
 import com.savegaze.util.isLikelySyntheticOrAnimation
+import com.savegaze.util.withWhiteBalancedBand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2542,105 +2544,131 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
             val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
-            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
+            val allowSettledReelTiles = isFullScreenReel && screenChange.isStatic && !settledTilePassDone
+            val runQuadrantTiles = (!isFullScreenReel || allowSettledReelTiles) && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
             val markSettled = runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
-            // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
-            val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || recentAudioActive)
-            val (baseDetections: List<Detection>, personBoxes: List<PersonGenderBox>, sceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
-                val nudeJob = async { currentDetector.detect(bitmap, includeQuadrants = runQuadrantTiles) }
-                val genderJob = async { genderPersonDetector?.detect(bitmap, includeTiles = !isFullScreenReel) ?: emptyList() }
-                val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
-                Triple(nudeJob.await(), genderJob.await(), safetyJob.await())
-            }
-            if (sceneSafety != null && clipGeneration.get() == scanGen) {
-                lastSceneSafety = sceneSafety
-            }
-
-            val genderFilter = preferencesManager?.getGenderFilter() ?: GenderFilter.NONE
-            if (lastGenderFilter != null && lastGenderFilter != genderFilter) {
-                trackedBoxes.clear()
-                activeBlurBoxes = emptyList()
-                overlayManager?.clearBlurRegions()
-            }
-            lastGenderFilter = genderFilter
-
-            // Zoom-scan small collage/grid target-gender portraits that fall below NudeNet's 320px full-frame floor
-            val detections = if (runQuadrantTiles && (!didScrollRecently || screenChange.isStatic) && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
-                val cropBoxes = personBoxes
-                    .asSequence()
-                    .filter { pb ->
-                        val matchesGender = when (genderFilter) {
-                            GenderFilter.FEMALE_ONLY -> pb.gender == PersonGender.FEMALE
-                            GenderFilter.MALE_ONLY -> pb.gender == PersonGender.MALE
-                            GenderFilter.BOTH -> true
-                            GenderFilter.NONE -> false
-                        }
-                        val hasOppositeFaceInside = when (genderFilter) {
-                            GenderFilter.FEMALE_ONLY -> baseDetections.any { d ->
-                                d.label == com.savegaze.ml.NudeLabel.FACE_MALE && (
-                                    d.box.iou(pb.box) > 0.05f ||
-                                        (d.box.centerX in pb.box.x1..pb.box.x2 &&
-                                            d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
-                                    )
-                            }
-                            GenderFilter.MALE_ONLY -> baseDetections.any { d ->
-                                d.label == com.savegaze.ml.NudeLabel.FACE_FEMALE && (
-                                    d.box.iou(pb.box) > 0.05f ||
-                                        (d.box.centerX in pb.box.x1..pb.box.x2 &&
-                                            d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
-                                    )
-                            }
-                            else -> false
-                        }
-                        matchesGender &&
-                            !hasOppositeFaceInside &&
-                            pb.confidence >= 0.25f &&
-                            pb.confidence > pb.oppositeConfidence * 2.0f &&
-                            pb.box.width in 70f..(bWidth * 0.38f) &&
-                            pb.box.height in 90f..(bHeight * 0.28f) &&
-                            baseDetections.none { d ->
-                                !d.label.isFace &&
-                                    d.box.centerX in pb.box.x1..pb.box.x2 &&
-                                    d.box.centerY in pb.box.y1..pb.box.y2
-                            }
-                    }
-                    .sortedByDescending { it.confidence }
-                    .take(6)
-                    .map { pb ->
-                        val padX = pb.box.width * 0.12f
-                        val padY = pb.box.height * 0.12f
-                        BoundingBox(
-                            (pb.box.x1 - padX).coerceIn(0f, bWidth),
-                            (pb.box.y1 - padY).coerceIn(0f, bHeight),
-                            (pb.box.x2 + padX).coerceIn(0f, bWidth),
-                            (pb.box.y2 + padY).coerceIn(0f, bHeight)
+            val blueCastBand = bitmap.findStrongBlueCastBand()
+            val inferenceBitmap = if (blueCastBand != null) bitmap.withWhiteBalancedBand(blueCastBand) else bitmap
+            val genderFilter: GenderFilter
+            val shouldBlurFaces: Boolean
+            val personBoxes: List<PersonGenderBox>
+            val sceneSafety: SceneSafetyScores?
+            val detections: List<Detection>
+            val filtered: com.savegaze.ml.FilteredDetections
+            try {
+                // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
+                val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || recentAudioActive)
+                val (baseDetections: List<Detection>, detectedPersonBoxes: List<PersonGenderBox>, detectedSceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
+                    val nudeJob = async {
+                        currentDetector.detect(
+                            inferenceBitmap,
+                            includeQuadrants = runQuadrantTiles,
+                            extraFocusBand = blueCastBand
                         )
                     }
-                    .toList()
-                if (cropBoxes.isNotEmpty()) {
-                    currentDetector.detectInRegions(
-                        bitmap = bitmap,
-                        regions = cropBoxes,
-                        existingDetections = baseDetections,
-                        minCoveredConfidence = 0.39f
-                    )
+                    val genderJob = async {
+                        genderPersonDetector?.detect(
+                            inferenceBitmap,
+                            includeTiles = !isFullScreenReel || allowSettledReelTiles
+                        ) ?: emptyList()
+                    }
+                    val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
+                    Triple(nudeJob.await(), genderJob.await(), safetyJob.await())
+                }
+                personBoxes = detectedPersonBoxes
+                sceneSafety = detectedSceneSafety
+                if (sceneSafety != null && clipGeneration.get() == scanGen) {
+                    lastSceneSafety = sceneSafety
+                }
+
+                genderFilter = preferencesManager?.getGenderFilter() ?: GenderFilter.NONE
+                if (lastGenderFilter != null && lastGenderFilter != genderFilter) {
+                    trackedBoxes.clear()
+                    activeBlurBoxes = emptyList()
+                    overlayManager?.clearBlurRegions()
+                }
+                lastGenderFilter = genderFilter
+
+                // Zoom-scan small collage/grid target-gender portraits that fall below NudeNet's 320px full-frame floor
+                detections = if (runQuadrantTiles && (!didScrollRecently || screenChange.isStatic) && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
+                    val cropBoxes = personBoxes
+                        .asSequence()
+                        .filter { pb ->
+                            val matchesGender = when (genderFilter) {
+                                GenderFilter.FEMALE_ONLY -> pb.gender == PersonGender.FEMALE
+                                GenderFilter.MALE_ONLY -> pb.gender == PersonGender.MALE
+                                GenderFilter.BOTH -> true
+                                GenderFilter.NONE -> false
+                            }
+                            val hasOppositeFaceInside = when (genderFilter) {
+                                GenderFilter.FEMALE_ONLY -> baseDetections.any { d ->
+                                    d.label == com.savegaze.ml.NudeLabel.FACE_MALE && (
+                                        d.box.iou(pb.box) > 0.05f ||
+                                            (d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                                d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
+                                        )
+                                }
+                                GenderFilter.MALE_ONLY -> baseDetections.any { d ->
+                                    d.label == com.savegaze.ml.NudeLabel.FACE_FEMALE && (
+                                        d.box.iou(pb.box) > 0.05f ||
+                                            (d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                                d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
+                                        )
+                                }
+                                else -> false
+                            }
+                            matchesGender &&
+                                !hasOppositeFaceInside &&
+                                pb.confidence >= 0.25f &&
+                                pb.confidence > pb.oppositeConfidence * 2.0f &&
+                                pb.box.width in 70f..(bWidth * 0.38f) &&
+                                pb.box.height in 90f..(bHeight * 0.28f) &&
+                                baseDetections.none { d ->
+                                    !d.label.isFace &&
+                                        d.box.centerX in pb.box.x1..pb.box.x2 &&
+                                        d.box.centerY in pb.box.y1..pb.box.y2
+                                }
+                        }
+                        .sortedByDescending { it.confidence }
+                        .take(6)
+                        .map { pb ->
+                            val padX = pb.box.width * 0.12f
+                            val padY = pb.box.height * 0.12f
+                            BoundingBox(
+                                (pb.box.x1 - padX).coerceIn(0f, bWidth),
+                                (pb.box.y1 - padY).coerceIn(0f, bHeight),
+                                (pb.box.x2 + padX).coerceIn(0f, bWidth),
+                                (pb.box.y2 + padY).coerceIn(0f, bHeight)
+                            )
+                        }
+                        .toList()
+                    if (cropBoxes.isNotEmpty()) {
+                        currentDetector.detectInRegions(
+                            bitmap = inferenceBitmap,
+                            regions = cropBoxes,
+                            existingDetections = baseDetections,
+                            minCoveredConfidence = 0.39f
+                        )
+                    } else {
+                        baseDetections
+                    }
                 } else {
                     baseDetections
                 }
-            } else {
-                baseDetections
-            }
 
-            val shouldBlurFaces = preferencesManager?.getBlurFaces() ?: false
-            val filtered = currentDetector.filterDetections(
-                detections = detections,
-                personDetections = personBoxes,
-                genderFilter = genderFilter,
-                blurFaces = shouldBlurFaces,
-                bitmap = bitmap
-            )
+                shouldBlurFaces = preferencesManager?.getBlurFaces() ?: false
+                filtered = currentDetector.filterDetections(
+                    detections = detections,
+                    personDetections = personBoxes,
+                    genderFilter = genderFilter,
+                    blurFaces = shouldBlurFaces,
+                    bitmap = inferenceBitmap
+                )
+            } finally {
+                if (inferenceBitmap !== bitmap) inferenceBitmap.recycle()
+            }
 
             val matchingFaces = when (genderFilter) {
                 GenderFilter.NONE -> emptyList()

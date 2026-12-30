@@ -6,11 +6,13 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.savegaze.util.findExposedArmExtent
 import com.savegaze.util.findExposedLegExtent
 import com.savegaze.util.findMediaContainerBottom
 import com.savegaze.util.getSkinFraction
 import com.savegaze.util.hasExposedFemaleNeckToAnkle
 import com.savegaze.util.hasExposedHeadlessFemaleBackOrBody
+import com.savegaze.util.hasExposedLegsAboveFoot
 import com.savegaze.util.hasHumanSkin
 import com.savegaze.util.hasLikelyMaleFacialHair
 import com.savegaze.util.isLikelySyntheticOrAnimation
@@ -250,7 +252,9 @@ class NudeNetDetector(
                 )
             }
             val rawFaces = suppressOverlappingOppositeFaces(
-                suppressContainedSameGenderFaces(detections.filter { it.label.isFace })
+                faces = suppressContainedSameGenderFaces(detections.filter { it.label.isFace }),
+                personDetections = personDetections,
+                rawNsfwParts = detections.filter { it.label in NSFW_LABELS }
             )
             val allFaces = if (bitmap != null) {
                 rawFaces.map { f ->
@@ -597,7 +601,7 @@ class NudeNetDetector(
                     val padX = pb.width * 0.10f
                     val hasRawFeminineChestCue = rawNsfwParts.any { det ->
                         (det.label == NudeLabel.FEMALE_BREAST_COVERED || det.label == NudeLabel.FEMALE_BREAST_EXPOSED) &&
-                            det.confidence >= 0.18f &&
+                            det.confidence >= 0.16f &&
                             det.box.centerX in (pb.x1 - padX)..(pb.x2 + padX) &&
                             det.box.centerY in pb.y1..pb.y2
                     }
@@ -616,13 +620,13 @@ class NudeNetDetector(
 
                     if (topFemaleFace != null) {
                         val hasConfidentFemaleGender =
-                            (hasRawFeminineChestCue && pBoxGender.confidence >= 0.48f) ||
+                            (hasRawFeminineChestCue && (pBoxGender.confidence >= 0.48f || (pBoxGender.confidence >= 0.28f && pBoxGender.oppositeConfidence < 0.02f))) ||
                                 (pBoxGender.confidence >= 0.72f && pBoxGender.oppositeConfidence < 0.05f)
                         if (!hasConfidentFemaleGender) continue
                         if (bitmap.hasLikelyMaleFacialHair(topFemaleFace.box, topFemaleFace.confidence)) continue
-                        if (!bitmap.isRealHumanSkinFace(topFemaleFace.box)) continue
+                        if (!bitmap.isRealHumanSkinFace(topFemaleFace.box, topFemaleFace.confidence)) continue
                         val clusterBounds = BoundingBox(c.minX, c.minY, c.maxX, c.maxY)
-                        val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box) }
+                        val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box, it.confidence) }
                         if (bitmap.isLikelySyntheticOrAnimation(clusterBounds, hasConfidentRealFace)) continue
                         val otherFaceBoxes = correctedFaces.filter { it !in c.faces }.map { it.box }
                         if (bitmap.hasExposedFemaleNeckToAnkle(topFemaleFace.box, pb, otherFaceBoxes)) {
@@ -657,7 +661,7 @@ class NudeNetDetector(
                     if (!hasRealMaleBody) continue
                     if (bitmap != null && c.allBoxes.isNotEmpty()) {
                         val clusterBounds = BoundingBox(c.minX, c.minY, c.maxX, c.maxY)
-                        val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box) }
+                        val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box, it.confidence) }
                         if (bitmap.isLikelySyntheticOrAnimation(clusterBounds, hasConfidentRealFace)) continue
                     }
                     maleBodyOnlyClusters.add(c)
@@ -682,16 +686,24 @@ class NudeNetDetector(
                         it.label == NudeLabel.ANUS_COVERED ||
                         (it.label == NudeLabel.BELLY_EXPOSED && it.confidence >= 0.28f) ||
                         (it.label == NudeLabel.ARMPITS_EXPOSED && it.confidence >= 0.72f && c.faces.isNotEmpty()) ||
-                        (it.label == NudeLabel.FEMALE_BREAST_COVERED && (it.confidence >= 0.28f || bitmap != null))
+                        (it.label == NudeLabel.FEMALE_BREAST_COVERED && (it.confidence >= 0.28f || bitmap != null)) ||
+                        (it.label == NudeLabel.FEET_EXPOSED && it.confidence >= 0.16f &&
+                            c.primaryPersonBox?.let { pb -> pb.gender == PersonGender.FEMALE && pb.confidence >= 0.28f && pb.oppositeConfidence < 0.05f } == true &&
+                            c.faces.any { f -> f.label == NudeLabel.FACE_FEMALE } &&
+                            (bitmap == null || bitmap.hasExposedLegsAboveFoot(
+                                it.box,
+                                c.primaryPersonBox!!.box,
+                                c.faces.first { f -> f.label == NudeLabel.FACE_FEMALE }.box
+                            )))
                 }
                 if (!hasSemiOrNudeCue) return@filter false
 
                 // Reject 2D cartoons, vector graphics, masked/metallic figures, and noiseless 3D CGI workout/app animations
                 if (bitmap != null && c.allBoxes.isNotEmpty()) {
                     val clusterBounds = BoundingBox(c.minX, c.minY, c.maxX, c.maxY)
-                    val hasAnyRealHumanFace = c.faces.any { bitmap.isRealHumanSkinFace(it.box) }
-                    val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box) }
-                    val hasStrongExplicitWithFace = c.faces.any { it.confidence >= 0.50f && bitmap.isRealHumanSkinFace(it.box) } &&
+                    val hasAnyRealHumanFace = c.faces.any { bitmap.isRealHumanSkinFace(it.box, it.confidence) }
+                    val hasConfidentRealFace = c.faces.any { it.confidence >= 0.45f && bitmap.isRealHumanSkinFace(it.box, it.confidence) }
+                    val hasStrongExplicitWithFace = c.faces.any { it.confidence >= 0.50f && bitmap.isRealHumanSkinFace(it.box, it.confidence) } &&
                         c.intimateDetections.any {
                             (it.label == NudeLabel.FEMALE_BREAST_EXPOSED || it.label == NudeLabel.FEMALE_GENITALIA_EXPOSED) &&
                                 it.confidence >= 0.55f
@@ -1040,7 +1052,10 @@ class NudeNetDetector(
                         )
                         if (bitmap != null && !(isWideSplitScreenSubject && !hasLower)) {
                             val prelimBox = BoundingBox(finalLeft, topY, finalRight, bottomY)
-                            val legLimit = minOf(face.box.y2 + faceH * 7.4f, verticalCap)
+                            val legLimit = minOf(
+                                maxOf(face.box.y2 + faceH * 11.5f, bottomY + maxOf(pBox?.height ?: 0f, faceH * 4.5f)),
+                                verticalCap
+                            )
                             val legExtent = bitmap.findExposedLegExtent(prelimBox, legLimit)
                             if (legExtent != null) {
                                 bottomY = maxOf(bottomY, minOf(legExtent.bottom + 14f, verticalCap))
@@ -1048,6 +1063,18 @@ class NudeNetDetector(
                                     finalLeft = minOf(finalLeft, (legExtent.left - 8f).coerceAtLeast(0f))
                                     finalRight = maxOf(finalRight, legExtent.right + 8f)
                                 }
+                            }
+                        }
+                        if (bitmap != null && !isWideSplitScreenSubject) {
+                            val armExtent = bitmap.findExposedArmExtent(
+                                bodyBox = BoundingBox(finalLeft, topY, finalRight, bottomY),
+                                faceBox = face.box,
+                                minLeftX = 0f,
+                                maxRightX = bitmap.width.toFloat()
+                            )
+                            if (armExtent != null) {
+                                finalLeft = minOf(finalLeft, armExtent.first)
+                                finalRight = maxOf(finalRight, armExtent.second)
                             }
                         }
                         if (bitmap != null) {
@@ -1306,9 +1333,38 @@ class NudeNetDetector(
         /**
          * Resolves overlapping FACE_FEMALE and FACE_MALE boxes on the exact same face (IoU > 0.40)
          * so a low-confidence phantom opposite-gender face cannot poison cluster gender inference.
+         * When [keepCloseTies] is true (inside NMS), preserves close opposite-gender ties so
+         * [filterDetectionsPure] can break them using Porda gender + chest context.
          */
-        fun suppressOverlappingOppositeFaces(faces: List<Detection>): List<Detection> {
+        fun suppressOverlappingOppositeFaces(
+            faces: List<Detection>,
+            personDetections: List<PersonGenderBox> = emptyList(),
+            rawNsfwParts: List<Detection> = emptyList(),
+            keepCloseTies: Boolean = false
+        ): List<Detection> {
             if (faces.size <= 1) return faces
+            fun hasClearFemaleChestContext(faceBox: BoundingBox): Boolean {
+                if (personDetections.isEmpty() || rawNsfwParts.isEmpty()) return false
+                return personDetections.any { pb ->
+                    pb.gender == PersonGender.FEMALE &&
+                        pb.confidence >= 0.28f &&
+                        pb.oppositeConfidence < 0.02f &&
+                        faceBox.centerX in (pb.box.x1 - pb.box.width * 0.15f)..(pb.box.x2 + pb.box.width * 0.15f) &&
+                        faceBox.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2 &&
+                        rawNsfwParts.any { det ->
+                            (det.label == NudeLabel.FEMALE_BREAST_COVERED || det.label == NudeLabel.FEMALE_BREAST_EXPOSED) &&
+                                det.confidence >= 0.24f &&
+                                det.box.centerX in (pb.box.x1 - pb.box.width * 0.10f)..(pb.box.x2 + pb.box.width * 0.10f) &&
+                                det.box.centerY in pb.box.y1..pb.box.y2
+                        } &&
+                        rawNsfwParts.none { det ->
+                            (det.label == NudeLabel.MALE_BREAST_EXPOSED || det.label == NudeLabel.MALE_GENITALIA_EXPOSED) &&
+                                det.confidence >= 0.18f &&
+                                det.box.centerX in (pb.box.x1 - pb.box.width * 0.10f)..(pb.box.x2 + pb.box.width * 0.10f) &&
+                                det.box.centerY in pb.box.y1..pb.box.y2
+                        }
+                }
+            }
             val sorted = faces.sortedByDescending { it.confidence }
             val kept = mutableListOf<Detection>()
             for (cand in sorted) {
@@ -1329,10 +1385,22 @@ class NudeNetDetector(
                     kept.add(cand)
                 } else {
                     val existing = kept[overlapIdx]
-                    if (existing.label == NudeLabel.FACE_FEMALE &&
+                    if (keepCloseTies) {
+                        if (existing.label != cand.label && cand.confidence >= existing.confidence * 0.55f) {
+                            kept.add(cand)
+                        }
+                    } else if (existing.label == NudeLabel.FACE_MALE &&
+                        cand.label == NudeLabel.FACE_FEMALE &&
+                        existing.confidence < 0.60f &&
+                        cand.confidence >= 0.30f &&
+                        hasClearFemaleChestContext(cand.box)
+                    ) {
+                        kept[overlapIdx] = cand
+                    } else if (existing.label == NudeLabel.FACE_FEMALE &&
                         cand.label == NudeLabel.FACE_MALE &&
                         cand.confidence >= existing.confidence * 0.92f &&
-                        cand.confidence >= 0.30f
+                        cand.confidence >= 0.30f &&
+                        !hasClearFemaleChestContext(existing.box)
                     ) {
                         kept[overlapIdx] = cand
                     }
@@ -1444,7 +1512,11 @@ class NudeNetDetector(
         Log.d(TAG, "NudeNet model loaded successfully")
     }
 
-    suspend fun detect(bitmap: Bitmap, includeQuadrants: Boolean = true): List<Detection> = withContext(Dispatchers.Default) {
+    suspend fun detect(
+        bitmap: Bitmap,
+        includeQuadrants: Boolean = true,
+        extraFocusBand: BoundingBox? = null
+    ): List<Detection> = withContext(Dispatchers.Default) {
         mutex.withLock {
             if (isClosed) return@withContext emptyList()
 
@@ -1471,7 +1543,7 @@ class NudeNetDetector(
                     try {
                         val tile = Bitmap.createBitmap(bitmap, t[0], t[1], w, h)
                         val hits = runInference(tile, t[0].toFloat(), t[1].toFloat()).filterNot { det ->
-                            !det.label.isFace && isTileSeamClipped(
+                            isTileSeamClipped(
                                 box = det.box,
                                 tileX = t[0],
                                 tileY = t[1],
@@ -1515,7 +1587,7 @@ class NudeNetDetector(
                     try {
                         val tile = Bitmap.createBitmap(bitmap, t[0], t[1], w, h)
                         val hits = runInference(tile, t[0].toFloat(), t[1].toFloat()).filterNot { det ->
-                            !det.label.isFace && isTileSeamClipped(
+                            isTileSeamClipped(
                                 box = det.box,
                                 tileX = t[0],
                                 tileY = t[1],
@@ -1531,6 +1603,22 @@ class NudeNetDetector(
                         tile.recycle()
                     } catch (e: Exception) {
                         Log.w(TAG, "Landscape tile skipped at x=${t[0]}", e)
+                    }
+                }
+            }
+
+            if (extraFocusBand != null && extraFocusBand.height < originalHeight * 0.90f) {
+                val bx = extraFocusBand.x1.toInt().coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
+                val by = extraFocusBand.y1.toInt().coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+                val bw = extraFocusBand.x2.toInt().coerceIn(bx, bitmap.width) - bx
+                val bh = extraFocusBand.y2.toInt().coerceIn(by, bitmap.height) - by
+                if (bw > 32 && bh > 32) {
+                    try {
+                        val bandTile = Bitmap.createBitmap(bitmap, bx, by, bw, bh)
+                        allDetections.addAll(runInference(bandTile, bx.toFloat(), by.toFloat()))
+                        bandTile.recycle()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Focus band tile skipped at y=$by", e)
                     }
                 }
             }
@@ -1672,13 +1760,10 @@ class NudeNetDetector(
                 }
             }
 
-            // Only override FACE_FEMALE to FACE_MALE when male face logit strongly matches (never flip clear 0.80+ female faces on 0.14 noise)
+            // Preserve close FACE_MALE ties as a separate candidate so Porda + chest cues resolve them in filterDetectionsPure
             val femaleFaceScore = output[4 + 1][i]
             val maleFaceScore = output[4 + 12][i]
-            if (bestClassIdx == 1 && maleFaceScore >= femaleFaceScore * 0.92f && maleFaceScore >= 0.30f) {
-                bestClassIdx = 12
-                bestClassScore = maleFaceScore
-            }
+            val emitCloseMaleTie = bestClassIdx == 1 && maleFaceScore >= femaleFaceScore * 0.92f && maleFaceScore >= 0.30f
 
             val label = NudeLabel.fromIndex(bestClassIdx) ?: continue
             val minThreshold = when (label) {
@@ -1709,6 +1794,9 @@ class NudeNetDetector(
             )
             if (box.width > 4f && box.height > 4f) {
                 candidates.add(Detection(label, bestClassScore, box))
+                if (emitCloseMaleTie) {
+                    candidates.add(Detection(NudeLabel.FACE_MALE, maleFaceScore, box))
+                }
             }
         }
         return candidates
@@ -1740,7 +1828,8 @@ class NudeNetDetector(
             kept
         }
         val faces = suppressOverlappingOppositeFaces(
-            suppressContainedSameGenderFaces(perClass.filter { it.label.isFace })
+            faces = suppressContainedSameGenderFaces(perClass.filter { it.label.isFace }),
+            keepCloseTies = true
         )
         val nonFaces = perClass.filterNot { it.label.isFace }
         return faces + nonFaces

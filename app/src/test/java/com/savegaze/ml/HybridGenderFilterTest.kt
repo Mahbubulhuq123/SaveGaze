@@ -1376,5 +1376,143 @@ class HybridGenderFilterTest {
                 faceIsWarmNatural = true
             )
         )
+        // Antigravity Post #1 left woman bright blue V-neck
+        assertTrue(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 214f,
+                cb = 108.6f,
+                cr = 149.1f,
+                gMinusB = 25f,
+                refY = 196f,
+                refCb = 104.7f,
+                refCr = 160.0f,
+                refGB = 30f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+    }
+
+    @Test
+    fun antigravityPost8DarkCloakThumbnailAndPost11DoughCookiesRejected() {
+        // Post #8 (Mahek): dark hooded cloak thumbnail with warm lower edge
+        assertFalse(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.03f,
+                lowerBackFrac = 0.33f,
+                shoulderSpanFrac = 0.10f,
+                legsFrac = 0f,
+                bgSkinFrac = 0f,
+                centerCoreFrac = 0.14f
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.34f,
+                lowerBackFrac = 0.25f,
+                shoulderSpanFrac = 0.28f,
+                legsFrac = 0f,
+                bgSkinFrac = 0f,
+                centerCoreFrac = 0.34f
+            )
+        )
+        // Post #11: zoomed & grid gingerbread dough cookies rejected; real human faces kept
+        assertTrue(
+            ExposureAndFacialHairRules.isLikelyNonHumanDoughFace(
+                faceConfidence = 0.48f,
+                faceFlatRatio = 0.53f,
+                medCr = 152f,
+                crStd = 6.0f,
+                medRG = 30f,
+                medGB = 20f
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isLikelyNonHumanDoughFace(
+                faceConfidence = 0.30f,
+                faceFlatRatio = 0.20f,
+                medCr = 143.6f,
+                crStd = 3.1f,
+                medRG = 26f,
+                medGB = 42f
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isLikelyNonHumanDoughFace(
+                faceConfidence = 0.45f,
+                faceFlatRatio = 0.19f,
+                medCr = 157f,
+                crStd = 9.9f,
+                medRG = 38f,
+                medGB = 18f
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isLikelyNonHumanDoughFace(
+                faceConfidence = 0.72f,
+                faceFlatRatio = 0.45f,
+                medCr = 152f,
+                crStd = 5.5f,
+                medRG = 32f,
+                medGB = 20f
+            )
+        )
+    }
+
+    @Test
+    fun antigravityPost6OrangeSareeTieBreakAndSeamClippedFaceDropped() {
+        val pordaF = PersonGenderBox(PersonGender.FEMALE, 0.31f, BoundingBox(301f, 813f, 673f, 1302f), 0.004f)
+        val breastCue = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.27f, BoundingBox(357f, 1123f, 512f, 1266f))
+        val faceM = Detection(NudeLabel.FACE_MALE, 0.51f, BoundingBox(470f, 941f, 597f, 1051f))
+        val faceF = Detection(NudeLabel.FACE_FEMALE, 0.32f, BoundingBox(479f, 956f, 585f, 1064f))
+
+        val resolved = NudeNetDetector.suppressOverlappingOppositeFaces(
+            faces = listOf(faceM, faceF),
+            personDetections = listOf(pordaF),
+            rawNsfwParts = listOf(breastCue),
+            keepCloseTies = false
+        )
+        assertEquals(1, resolved.size)
+        assertEquals(NudeLabel.FACE_FEMALE, resolved.first().label)
+
+        // bot58 sheared face touching the interior cut seam at y=982 inside overlap band [982..1357]
+        assertTrue(
+            NudeNetDetector.isTileSeamClipped(
+                box = BoundingBox(470f, 982f, 588f, 1051f),
+                tileX = 0,
+                tileY = 982,
+                tileW = 1080,
+                tileH = 1358,
+                fullW = 1080,
+                fullH = 2340,
+                overlapMinY = 982,
+                overlapMaxY = 1357
+            )
+        )
+    }
+
+    @Test
+    fun antigravityPost2BlueCastAndPost10ConfirmedFemaleFeetTrigger() {
+        assertTrue(ExposureAndFacialHairRules.hasStrongBlueColorCast(78.3f, 112.4f, 137.9f, 0.074f))
+        assertFalse(ExposureAndFacialHairRules.hasStrongBlueColorCast(95f, 115f, 145f, 0.22f))
+
+        val woman4PBox = PersonGenderBox(PersonGender.FEMALE, 0.35f, BoundingBox(706f, 1210f, 845f, 1445f), 0.001f)
+        val woman4Face = Detection(NudeLabel.FACE_FEMALE, 0.28f, BoundingBox(730f, 1215f, 800f, 1280f))
+        val feet = Detection(NudeLabel.FEET_EXPOSED, 0.17f, BoundingBox(677f, 1530f, 745f, 1598f))
+        val blurred = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(woman4Face, feet),
+            personDetections = listOf(woman4PBox),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Confirmed female with FEET_EXPOSED >= 0.16 must blur", blurred.hasNsfwContent)
+
+        val isolatedFeet = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(feet),
+            personDetections = emptyList(),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Isolated FEET_EXPOSED without confirmed female must NOT blur", isolatedFeet.hasNsfwContent)
     }
 }
