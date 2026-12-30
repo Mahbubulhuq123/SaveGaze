@@ -361,7 +361,9 @@ object ExposureAndFacialHairRules {
         if (personBox == null) return true
         val fh = maxOf(faceBox.height, 1f)
         val ph = maxOf(personBox.height, 1f)
-        if ((faceBox.y1 - personBox.y1) > maxOf(fh * 0.72f, ph * 0.24f)) return false
+        val hasSubstantialTorsoBelow = (personBox.y2 - faceBox.y2) >= fh * 1.40f
+        val maxTopGap = if (hasSubstantialTorsoBelow) maxOf(fh * 0.72f, ph * 0.34f) else maxOf(fh * 0.72f, ph * 0.24f)
+        if ((faceBox.y1 - personBox.y1) > maxTopGap) return false
         if ((personBox.y2 - faceBox.y2) < fh * 0.55f) return false
         return true
     }
@@ -413,8 +415,16 @@ object ExposureAndFacialHairRules {
         medRG: Float,
         medGB: Float
     ): Boolean =
-        (faceConfidence < 0.55f && faceFlatRatio >= 0.42f) ||
-            (faceConfidence < 0.50f && crStd < 3.8f && medCr < 147.5f && medRG < medGB * 0.85f)
+        (faceConfidence < 0.65f && faceFlatRatio >= 0.42f) ||
+            (faceConfidence < 0.72f && crStd < 3.8f && medCr < 147.5f && medRG < medGB * 0.85f)
+
+    fun isUniformYellowishDoughBody(
+        warmSkinFrac: Float,
+        medCr: Float,
+        crStd: Float,
+        medRG: Float,
+        medGB: Float
+    ): Boolean = warmSkinFrac >= 0.55f && crStd < 4.8f && medCr < 147.0f && medRG < medGB * 0.82f
 
     fun hasStrongBlueColorCast(
         meanR: Float,
@@ -616,7 +626,7 @@ fun Bitmap.isRealHumanSkinFace(faceBox: BoundingBox, faceConfidence: Float = 1f)
     if (total < 8) return true
     val skinFrac = skinHits.toFloat() / total.toFloat()
     if (skinFrac >= 0.22f) {
-        if (faceConfidence < 0.55f && !this.isMonochromeRegion(faceBox)) {
+        if (faceConfidence < 0.72f && !this.isMonochromeRegion(faceBox)) {
             var flatPairs = 0
             var totalPairs = 0
             val crs = ArrayList<Float>(196)
@@ -1536,7 +1546,65 @@ private fun Bitmap.calibratedWarmSkinFrac(x1: Int, y1: Int, x2: Int, y2: Int, re
 }
 
 /**
- * Scans horizontally outward from [bodyBox] in 16px strips at upper-torso/shoulder height
+ * Returns true for uniform yellowish sculpted/baked dough figures (e.g. gingerbread cookies)
+ * where most of the body matches warm skin chrominance with unnaturally low Cr variance and R-G < G-B.
+ */
+fun Bitmap.isUniformYellowishDoughBody(box: BoundingBox): Boolean {
+    val bW = this.width
+    val bH = this.height
+    val l = box.x1.toInt().coerceIn(0, (bW - 1).coerceAtLeast(0))
+    val t = box.y1.toInt().coerceIn(0, (bH - 1).coerceAtLeast(0))
+    val r = box.x2.toInt().coerceIn(l, bW)
+    val b = box.y2.toInt().coerceIn(t, bH)
+    if (r - l < 24 || b - t < 24) return false
+    if (this.isMonochromeRegion(box)) return false
+
+    val sx = maxOf(1, (r - l) / 16)
+    val sy = maxOf(1, (b - t) / 16)
+    var warmCount = 0
+    var total = 0
+    val crs = ArrayList<Float>(256)
+    val rgs = ArrayList<Float>(256)
+    val gbs = ArrayList<Float>(256)
+    var yy = t
+    while (yy < b) {
+        var xx = l
+        while (xx < r) {
+            val p = this.getPixel(xx, yy)
+            val pr = (p shr 16) and 0xFF
+            val pg = (p shr 8) and 0xFF
+            val pb = p and 0xFF
+            if (isWarmOrDeepSkinPixel(pr, pg, pb)) {
+                warmCount++
+                crs.add(0.5000f * pr - 0.4187f * pg - 0.0813f * pb + 128f)
+                rgs.add((pr - pg).toFloat())
+                gbs.add((pg - pb).toFloat())
+            }
+            total++
+            xx += sx
+        }
+        yy += sy
+    }
+    if (total < 16 || crs.size < 12) return false
+    val meanCr = crs.sum() / crs.size
+    var varSum = 0f
+    for (c in crs) {
+        val d = c - meanCr
+        varSum += d * d
+    }
+    val crStd = kotlin.math.sqrt(varSum / crs.size)
+    crs.sort(); rgs.sort(); gbs.sort()
+    return ExposureAndFacialHairRules.isUniformYellowishDoughBody(
+        warmSkinFrac = warmCount.toFloat() / total.toFloat(),
+        medCr = crs[crs.size / 2],
+        crStd = crStd,
+        medRG = rgs[rgs.size / 2],
+        medGB = gbs[gbs.size / 2]
+    )
+}
+
+/**
+ * Scans horizontally outward from [bodyBox] in 16px strips using a 36px sliding vertical window
  * to cover outstretched bare arms matching [faceBox]'s calibrated skin tone.
  */
 fun Bitmap.findExposedArmExtent(
@@ -1549,27 +1617,67 @@ fun Bitmap.findExposedArmExtent(
     val ref = this.calibrateWarmFaceSkin(faceBox) ?: return null
 
     val stripW = 16
-    val maxReach = faceBox.width * 3.0f
-    val bandATop = bodyBox.y1.toInt()
-    val bandABot = minOf(bodyBox.y2, bodyBox.y1 + faceBox.height * 2.0f).toInt()
-    val bandBTop = minOf(bodyBox.y2, bodyBox.y1 + faceBox.height * 1.4f).toInt()
-    val bandBBot = minOf(bodyBox.y2, bodyBox.y1 + faceBox.height * 3.4f).toInt()
+    val winH = 36
+    val winStep = 16
+    val maxReach = faceBox.width * 3.2f
+    val scanTop = bodyBox.y1.toInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+    val scanBot = minOf(bodyBox.y2, bodyBox.y1 + faceBox.height * 3.8f).toInt().coerceIn(scanTop, height)
+    if (scanBot - scanTop < 12) return null
 
-    fun stripFrac(sx1: Int, sx2: Int): Float = maxOf(
-        this.calibratedWarmSkinFrac(sx1, bandATop, sx2, bandABot, ref),
-        this.calibratedWarmSkinFrac(sx1, bandBTop, sx2, bandBBot, ref)
-    )
+    fun maxWindowSkinFrac(sx1: Int, sx2: Int): Float {
+        val l = sx1.coerceIn(0, width - 1)
+        val r = sx2.coerceIn(l, width)
+        if (r - l < 4) return 0f
+        var best = 0f
+        var wy = scanTop
+        while (wy < scanBot) {
+            val wyEnd = minOf(wy + winH, scanBot)
+            if (wyEnd - wy >= 12) {
+                var hits = 0
+                var total = 0
+                var py = wy
+                while (py < wyEnd) {
+                    var px = l
+                    while (px < r) {
+                        val p = this.getPixel(px, py)
+                        val pr = (p shr 16) and 0xFF
+                        val pg = (p shr 8) and 0xFF
+                        val pb = p and 0xFF
+                        if (isWarmOrDeepSkinPixel(pr, pg, pb)) {
+                            val yLuma = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                            val cb = -0.1687f * pr - 0.3313f * pg + 0.5000f * pb + 128f
+                            val cr = 0.5000f * pr - 0.4187f * pg - 0.0813f * pb + 128f
+                            if (kotlin.math.abs(cb - ref.refCb) + kotlin.math.abs(cr - ref.refCr) <= 34f &&
+                                (yLuma - ref.refY) in -65f..65f
+                            ) {
+                                hits++
+                            }
+                        }
+                        total++
+                        px += 4
+                    }
+                    py += 4
+                }
+                if (total >= 8) {
+                    val f = hits.toFloat() / total.toFloat()
+                    if (f > best) best = f
+                }
+            }
+            wy += winStep
+        }
+        return best
+    }
 
     var extLeft = bodyBox.x1
     val leftLimit = maxOf(minLeftX, bodyBox.x1 - maxReach).toInt()
     var lx = bodyBox.x1.toInt()
     var leftMiss = 0
     while (lx - stripW >= leftLimit) {
-        val frac = stripFrac(lx - stripW, lx)
-        if (frac >= 0.12f) {
+        val frac = maxWindowSkinFrac(lx - stripW, lx)
+        if (frac >= 0.24f) {
             extLeft = (lx - stripW).toFloat()
             leftMiss = 0
-        } else if (frac >= 0.08f && leftMiss == 0) {
+        } else if (frac >= 0.16f && leftMiss == 0) {
             leftMiss = 1
         } else {
             break
@@ -1582,11 +1690,11 @@ fun Bitmap.findExposedArmExtent(
     var rx = bodyBox.x2.toInt()
     var rightMiss = 0
     while (rx + stripW <= rightLimit) {
-        val frac = stripFrac(rx, rx + stripW)
-        if (frac >= 0.12f) {
+        val frac = maxWindowSkinFrac(rx, rx + stripW)
+        if (frac >= 0.24f) {
             extRight = (rx + stripW).toFloat()
             rightMiss = 0
-        } else if (frac >= 0.08f && rightMiss == 0) {
+        } else if (frac >= 0.16f && rightMiss == 0) {
             rightMiss = 1
         } else {
             break

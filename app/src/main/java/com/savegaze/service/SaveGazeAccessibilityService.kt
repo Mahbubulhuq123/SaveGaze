@@ -1280,9 +1280,12 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (lastWindowClassName.isNotBlank()) treeHints.add(lastWindowClassName)
             val hasPlayerFlag = booleanArrayOf(false)
             val texts = StringBuilder()
-            val rightEdgeActions = IntArray(1)
+            val rightEdgeActionCats = mutableSetOf<String>()
             val tmpRect = Rect()
-            collectNodeInfo(root, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth = 0, visited = intArrayOf(0))
+            collectNodeInfo(root, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActionCats, tmpRect, depth = 0, visited = intArrayOf(0))
+            if (rightEdgeActionCats.size >= 3 && "post_comment_composer" !in treeHints) {
+                treeHints.add("reel_right_action_stack")
+            }
             lastTreeHints = treeHints
             lastHasSeekBarOrPlayer = hasPlayerFlag[0]
             val allText = texts.toString()
@@ -1494,6 +1497,16 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             l.contains("audio page") || l.contains("original audio")
     }
 
+    private fun reelRailActionCategory(l: String): String? = when {
+        !isReelRailActionLabel(l) -> null
+        l == "like" || l.startsWith("like ") || l.contains("like button") -> "like"
+        l == "comment" || l.startsWith("comment") || l.contains("comment button") -> "comment"
+        l == "share" || l.startsWith("share") || l.contains("share button") || l == "send" -> "share"
+        l == "save" || l == "remix" -> "save"
+        l == "more" || l == "more options" -> "more"
+        else -> "audio"
+    }
+
     private fun collectNodeInfo(
         node: AccessibilityNodeInfo?,
         urls: MutableList<String>,
@@ -1502,7 +1515,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         texts: StringBuilder,
         treeHints: MutableSet<String>,
         hasPlayerFlag: BooleanArray,
-        rightEdgeActions: IntArray,
+        rightEdgeActionCats: MutableSet<String>,
         tmpRect: Rect,
         depth: Int,
         visited: IntArray
@@ -1539,18 +1552,19 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (labelLower.contains("fast forward") || labelLower.contains("skip forward")) {
                 hasPlayerFlag[0] = true
             }
-            if (labelLower.length <= 36 && isReelRailActionLabel(labelLower)) {
+            if (labelLower.contains("write a public comment")) {
+                treeHints.add("post_comment_composer")
+            }
+            val railCategory = if (labelLower.length <= 36) reelRailActionCategory(labelLower) else null
+            if (railCategory != null) {
                 val dispW = resources.displayMetrics.widthPixels
                 val dispH = resources.displayMetrics.heightPixels
                 node.getBoundsInScreen(tmpRect)
                 if (dispW > 0 && tmpRect.width() > 0 && tmpRect.height() > 0 &&
-                    tmpRect.left >= (dispW * 0.68f).toInt() &&
-                    tmpRect.top >= (dispH * 0.30f).toInt()
+                    tmpRect.left >= (dispW * 0.78f).toInt() &&
+                    tmpRect.top >= (dispH * 0.35f).toInt()
                 ) {
-                    rightEdgeActions[0]++
-                    if (rightEdgeActions[0] >= 2) {
-                        treeHints.add("reel_right_action_stack")
-                    }
+                    rightEdgeActionCats.add(railCategory)
                 }
             }
         }
@@ -1583,7 +1597,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         val count = minOf(node.childCount, 50)
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
-            collectNodeInfo(child, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActions, tmpRect, depth + 1, visited)
+            collectNodeInfo(child, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActionCats, tmpRect, depth + 1, visited)
             @Suppress("DEPRECATION")
             try { child.recycle() } catch (_: Exception) {}
         }
@@ -2526,7 +2540,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 scanGen = clipGeneration.get()
             }
 
-            if (staticCleanConfirmed && screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
+            if (staticCleanConfirmed && screenChange.isStatic && (!isActiveVideoPlayback || screenChange.isStatic) && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
                 publishHealth {
                     it.copy(
                         lastFrameAtMillis = now,
@@ -2544,8 +2558,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
             val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
-            val allowSettledReelTiles = isFullScreenReel && screenChange.isStatic && !settledTilePassDone
-            val runQuadrantTiles = (!isFullScreenReel || allowSettledReelTiles) && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
+            val allowStaticReelTiles = isFullScreenReel && screenChange.isStatic
+            val runQuadrantTiles = (!isFullScreenReel || allowStaticReelTiles) && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
             val markSettled = runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
@@ -2571,7 +2585,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     val genderJob = async {
                         genderPersonDetector?.detect(
                             inferenceBitmap,
-                            includeTiles = !isFullScreenReel || allowSettledReelTiles
+                            includeTiles = !isFullScreenReel || allowStaticReelTiles
                         ) ?: emptyList()
                     }
                     val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
@@ -3208,7 +3222,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val searches = mutableListOf<String>()
             val lines = mutableListOf<String>()
             val sb = StringBuilder()
-            collectNodeInfo(root, urls, searches, lines, sb, hints, hasPlayer, IntArray(1), Rect(), depth = 0, visited = intArrayOf(0))
+            val railCats = mutableSetOf<String>()
+            collectNodeInfo(root, urls, searches, lines, sb, hints, hasPlayer, railCats, Rect(), depth = 0, visited = intArrayOf(0))
+            if (railCats.size >= 3 && "post_comment_composer" !in hints) {
+                hints.add("reel_right_action_stack")
+            }
         } finally {
             @Suppress("DEPRECATION")
             try { root.recycle() } catch (_: Exception) {}

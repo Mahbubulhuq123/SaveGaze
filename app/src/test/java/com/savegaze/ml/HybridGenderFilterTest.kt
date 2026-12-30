@@ -1515,4 +1515,73 @@ class HybridGenderFilterTest {
         )
         assertFalse("Isolated FEET_EXPOSED without confirmed female must NOT blur", isolatedFeet.hasNsfwContent)
     }
+
+    @Test
+    fun v539AntigravityAnatomyDoughCookieWeakMaleFaceAndGymManFlicker() {
+        // Post #3 (khomaa!): downward-tilted head with substantial torso below passes
+        assertTrue(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(479f, 956f, 585f, 1063f),
+                BoundingBox(301f, 813f, 673f, 1302f)
+            )
+        )
+        // Qazi pocket & Sentry head-only remain rejected
+        assertFalse(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(237f, 738f, 508f, 1013f),
+                BoundingBox(17f, 519f, 610f, 1257f)
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(229f, 564f, 567f, 901f),
+                BoundingBox(88f, 480f, 586f, 949f)
+            )
+        )
+
+        // Post #9 cookies: high-conf uniform dough face & headless dough body rejected; real human body passes
+        assertTrue(ExposureAndFacialHairRules.isLikelyNonHumanDoughFace(0.62f, 0.28f, 142.2f, 2.86f, 23f, 35f))
+        assertTrue(ExposureAndFacialHairRules.isUniformYellowishDoughBody(0.96f, 142.3f, 3.95f, 23f, 33f))
+        assertFalse(ExposureAndFacialHairRules.isUniformYellowishDoughBody(0.75f, 142.5f, 13.86f, 25f, 31f))
+
+        // Post #4 (Pet na Kolshi): weak side-profile FACE_MALE 0.212 must NOT flip decisive Porda FEMALE 0.64/0.002
+        val leftWoman = PersonGenderBox(PersonGender.FEMALE, 0.64f, BoundingBox(54f, 835f, 324f, 1832f), 0.002f)
+        val weakMaleProfile = Detection(NudeLabel.FACE_MALE, 0.212f, BoundingBox(194f, 942f, 289f, 1034f))
+        val breastCov = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.414f, BoundingBox(201f, 1100f, 318f, 1227f))
+        val resWeak = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(weakMaleProfile, breastCov),
+            personDetections = listOf(leftWoman),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Decisive Porda FEMALE must stay FEMALE and blur against weak FACE_MALE 0.212", resWeak.hasNsfwContent)
+        assertTrue(resWeak.faces.any { it.label == NudeLabel.FACE_FEMALE })
+
+        // Strong FACE_MALE 0.35 still overrides Porda FEMALE 0.64
+        val strongMale = Detection(NudeLabel.FACE_MALE, 0.35f, BoundingBox(194f, 942f, 289f, 1034f))
+        val resStrong = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(strongMale, breastCov),
+            personDetections = listOf(leftWoman),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Strong FACE_MALE 0.35 must still override to MALE", resStrong.hasNsfwContent)
+
+        // list2 shirtless gym man: weak ambiguous Porda FEMALE 0.27/0.12 + 4 covered/belly cues must stay UNBLURRED
+        val gymManPBox = PersonGenderBox(PersonGender.FEMALE, 0.27f, BoundingBox(164f, 343f, 336f, 542f), 0.12f)
+        val gymManFace = Detection(NudeLabel.FACE_FEMALE, 0.51f, BoundingBox(228f, 366f, 285f, 420f))
+        val gymParts = listOf(
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.35f, BoundingBox(190f, 425f, 250f, 480f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.33f, BoundingBox(250f, 425f, 310f, 480f)),
+            Detection(NudeLabel.BELLY_EXPOSED, 0.36f, BoundingBox(200f, 480f, 300f, 520f)),
+            Detection(NudeLabel.BUTTOCKS_COVERED, 0.31f, BoundingBox(190f, 510f, 310f, 540f))
+        )
+        val resGym = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(gymManFace) + gymParts,
+            personDetections = listOf(gymManPBox),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Weak ambiguous Porda FEMALE 0.27/0.12 gym man must NOT flicker blur in FEMALE_ONLY", resGym.hasNsfwContent)
+    }
 }
