@@ -1440,4 +1440,223 @@ class IntimateGuardRulesTest {
         assertEquals("Scene cut on display capture must drop unmatched old grid box immediately", 1, afterCutWithNew.size)
         assertTrue("Only the new Reel woman box on the left should remain", afterCutWithNew[0].centerX < 300f)
     }
+
+    @Test
+    fun reelOccludedAndTwoPersonKissTriggerWhileSoloVlogStaysSafeAndVideoHoldPersists() {
+        // Post 1 occluded kiss (low-conf 0.18 face, CLIP 0.76, margin +0.011) -> triggers (instant=false)
+        val occludedFace = Detection(NudeLabel.FACE_FEMALE, 0.18f, BoundingBox(449f, 779f, 658f, 1008f))
+        val p1Kiss = IntimateSceneRules.evaluate(
+            detections = listOf(occludedFace),
+            personBoxes = listOf(PersonGenderBox(PersonGender.FEMALE, 0.73f, BoundingBox(39f, 795f, 574f, 1394f), 0.05f)),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.08f, sfw = 0.92f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.76f,
+            clipMargin = 0.011f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue("Occluded Post 1 kiss Reel must trigger", p1Kiss.triggered)
+        assertFalse("Must still require 2 consecutive distinct CLIP scans", p1Kiss.instant)
+
+        // Post 1 couch kiss (0 faces, CLIP 0.786, margin +0.018) -> triggers (instant=false)
+        val p1CouchKiss = IntimateSceneRules.evaluate(
+            detections = emptyList(),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.10f, sfw = 0.90f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.786f,
+            clipMargin = 0.018f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue("Lying 0-face Post 1 kiss Reel must trigger", p1CouchKiss.triggered)
+        assertFalse(p1CouchKiss.instant)
+
+        // Post 2 2-person kissing Reel (CLIP 0.912, margin +0.0384) -> triggers (instant=false)
+        val p2Kiss = IntimateSceneRules.evaluate(
+            detections = listOf(Detection(NudeLabel.FACE_FEMALE, 0.67f, BoundingBox(458f, 1092f, 681f, 1338f))),
+            personBoxes = listOf(
+                PersonGenderBox(PersonGender.FEMALE, 0.87f, BoundingBox(48f, 497f, 649f, 1052f), 0.02f),
+                PersonGenderBox(PersonGender.FEMALE, 0.68f, BoundingBox(609f, 512f, 931f, 1093f), 0.02f)
+            ),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.12f, sfw = 0.88f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.912f,
+            clipMargin = 0.0384f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertTrue("2-person Post 2 kiss Reel must trigger", p2Kiss.triggered)
+        assertFalse(p2Kiss.instant)
+
+        // Clear solo upright-face vlog with high CLIP spike still stays safe
+        val soloVlog = IntimateSceneRules.evaluate(
+            detections = listOf(Detection(NudeLabel.FACE_FEMALE, 0.85f, BoundingBox(380f, 520f, 620f, 780f))),
+            personBoxes = listOf(PersonGenderBox(PersonGender.FEMALE, 0.88f, BoundingBox(260f, 320f, 820f, 1800f), 0.05f)),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.08f, sfw = 0.92f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.91f,
+            clipMargin = 0.052f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Clear solo upright-face vlog must stay safe", soloVlog.triggered)
+
+        // Clean-window video hold survives 1_200ms without blinking off, still clears on scroll/scene cut
+        val tracked = mutableListOf(
+            BlurTrackerRules.TrackedBox(BoundingBox(200f, 500f, 700f, 1500f), lastSeenMs = 1_000L, lastAnchorMs = 1_000L)
+        )
+        val held = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 2_200L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertEquals("Clean-window video hold must survive 1200ms miss", 1, held.size)
+
+        val cleared = BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = tracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 2_300L,
+            isStaticScreen = false,
+            isSceneCut = true,
+            didScroll = true,
+            isCleanWindowCapture = true
+        )
+        assertTrue("Clean-window hold must still clear immediately on scroll/cut", cleared.isEmpty())
+
+        // Preserve Reel 1/2 CLIP hit across a single borderline mid-kiss frame within 4.5s, drop on safe or expired frames
+        assertTrue(
+            "Borderline mid-kiss Reel frame must preserve 1/2 hit",
+            BlurTrackerRules.shouldPreserveReelIntimateHit(
+                isFullScreenReel = true,
+                currentHits = 1,
+                msSinceLastHit = 1_100L,
+                hasFreshClip = true,
+                freshClipProb = 0.702f,
+                freshClipMargin = 0.015f,
+                waitingForNewClip = false
+            )
+        )
+        assertFalse(
+            "Safe Reel frame must NOT preserve 1/2 hit",
+            BlurTrackerRules.shouldPreserveReelIntimateHit(
+                isFullScreenReel = true,
+                currentHits = 1,
+                msSinceLastHit = 1_100L,
+                hasFreshClip = true,
+                freshClipProb = 0.50f,
+                freshClipMargin = -0.001f,
+                waitingForNewClip = false
+            )
+        )
+        assertFalse(
+            "Expired hit window must NOT preserve 1/2 hit",
+            BlurTrackerRules.shouldPreserveReelIntimateHit(
+                isFullScreenReel = true,
+                currentHits = 1,
+                msSinceLastHit = 5_000L,
+                hasFreshClip = true,
+                freshClipProb = 0.702f,
+                freshClipMargin = 0.015f,
+                waitingForNewClip = false
+            )
+        )
+    }
+
+    @Test
+    fun duplicateOppositeFacesOnSamePersonDoNotTriggerKissOrAutoSkip() {
+        val dupFemale = Detection(NudeLabel.FACE_FEMALE, 0.60f, BoundingBox(611f, 799f, 925f, 1082f))
+        val dupMale = Detection(NudeLabel.FACE_MALE, 0.30f, BoundingBox(611f, 799f, 925f, 1082f))
+
+        val signals = IntimateSceneRules.evaluate(
+            detections = listOf(dupFemale, dupMale),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.05f, sfw = 0.95f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.80f,
+            clipMargin = 0.029f,
+            isSocialReel = true
+        )
+
+        assertFalse("Duplicate overlapping faces on one person must not trigger kiss/skip", signals.triggered)
+        assertFalse("Duplicate overlapping faces must not set isKissOrBedCue", signals.isKissOrBedCue)
+        assertFalse(
+            "Direct hasCloseUpKissingOrEmbrace must ignore overlapping duplicate faces",
+            IntimateSceneRules.hasCloseUpKissingOrEmbrace(listOf(dupFemale, dupMale), emptyList(), 1080f, 2340f)
+        )
+    }
+
+    @Test
+    fun gulluSoloTiltedFaceAndMaleCueDoNotFalseTriggerClipAutoSkip() {
+        val gulluTiltedFace = IntimateSceneRules.evaluate(
+            detections = listOf(Detection(NudeLabel.FACE_FEMALE, 0.33f, BoundingBox(611f, 799f, 925f, 1082f))),
+            personBoxes = emptyList(),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.10f, sfw = 0.90f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.79f,
+            clipMargin = 0.027f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Gullu solo tilted face (0.33f) in bed must not trigger CLIP auto-skip", gulluTiltedFace.triggered)
+
+        val soloMaleBed = IntimateSceneRules.evaluate(
+            detections = listOf(Detection(NudeLabel.FACE_FEMALE, 0.25f, BoundingBox(611f, 799f, 925f, 1082f))),
+            personBoxes = listOf(PersonGenderBox(PersonGender.MALE, 0.29f, BoundingBox(369f, 621f, 1001f, 1604f), 0.02f)),
+            sceneSafety = SceneSafetyScores(nsfl = 0f, nsfw = 0.12f, sfw = 0.88f),
+            audioScore = 0f,
+            audioLabel = null,
+            screenW = 1080f,
+            screenH = 2340f,
+            clipKissProb = 0.81f,
+            clipMargin = 0.034f,
+            allowDarkClipFallback = false,
+            isSocialReel = true
+        )
+        assertFalse("Solo Porda MALE (0.29f) in bed must not trigger CLIP auto-skip", soloMaleBed.triggered)
+
+        assertFalse(
+            "Clear solo face frame must drop preserved 1/2 Reel CLIP hit",
+            BlurTrackerRules.shouldPreserveReelIntimateHit(
+                isFullScreenReel = true,
+                currentHits = 1,
+                msSinceLastHit = 1_100L,
+                hasFreshClip = true,
+                freshClipProb = 0.76f,
+                freshClipMargin = 0.022f,
+                waitingForNewClip = false,
+                hasClearSoloFace = true
+            )
+        )
+    }
 }

@@ -62,10 +62,20 @@ fun Bitmap.toTopLeftLetterboxFloatBuffer(
     val newW = (srcW * scale).toInt().coerceIn(1, netWidth)
     val newH = (srcH * scale).toInt().coerceIn(1, netHeight)
 
-    val resized = if (srcW == newW && srcH == newH) {
-        this
+    var cur: Bitmap = this
+    while (cur.width >= newW * 2 && cur.height >= newH * 2) {
+        val halfW = (cur.width / 2).coerceAtLeast(newW)
+        val halfH = (cur.height / 2).coerceAtLeast(newH)
+        val next = Bitmap.createScaledBitmap(cur, halfW, halfH, true)
+        if (cur !== this && cur !== next) cur.recycle()
+        cur = next
+    }
+    val resized = if (cur.width == newW && cur.height == newH) {
+        cur
     } else {
-        Bitmap.createScaledBitmap(this, newW, newH, true)
+        Bitmap.createScaledBitmap(cur, newW, newH, true).also {
+            if (cur !== this && cur !== it) cur.recycle()
+        }
     }
 
     val srcPixels = IntArray(newW * newH)
@@ -290,27 +300,27 @@ private fun isWarmOrDeepSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
 
-    // 1. Standard warm + golden stage-lit human skin cluster (rejects burgundy/magenta fabrics where B far exceeds G)
+    // 1. Standard warm + golden stage-lit human skin cluster (rejects burgundy/magenta/gingham fabrics where B exceeds G)
     val isWarmSkin = (r > 32 && g > 20 && b > 14) &&
         chroma >= 14 &&
-        (r > g && r > b && (r - g) >= 6 && b <= g + 12) &&
-        (cb in 70..132) &&
+        (r > g && r > b && (r - g) >= 6 && b <= g + 3 && !(g < 70 && b > g)) &&
+        (cb in 70..130) &&
         (cr in 132..188) &&
         (cr <= 176 || (r > 90 && (r - g) >= 16 && (r - b) >= 28))
 
-    // 1b. Soft pink/cool stage-lit human skin cluster (rejects gray, white, blue, and purple cloth)
+    // 1b. Soft pink/cool stage-lit human skin cluster (rejects gray, white, blue, purple, and red-white gingham cloth)
     val isSoftPinkSkin = (r > 100 && g > 70 && b > 70) &&
         chroma >= 14 &&
-        (r >= g + 12 && r >= b + 6 && b <= g + 24) &&
-        (cb in 118..134) &&
+        (r >= g + 12 && r >= b + 8 && b <= g + 1) &&
+        (cb in 116..130) &&
         (cr in 134..172)
 
     // 2. Deep melanin / low-light skin cluster (indoor mirror / dim ambient lighting)
     val isDeepSkin = (r in 24..75 && g in 14..55 && b in 10..45) &&
-        chroma >= 8 &&
-        (r > g && r > b && (r - g) >= 4 && (r - b) >= 8 && b <= g + 6) &&
-        (cb in 78..132) &&
-        (cr in 131..176)
+        chroma >= 13 &&
+        (r > g && r > b && (r - g) >= 6 && (r - b) >= 12 && b <= g + 2 && r >= b * 1.28f) &&
+        (cb in 78..128) &&
+        (cr in 134..176)
 
     return isWarmSkin || isSoftPinkSkin || isDeepSkin
 }
@@ -327,14 +337,15 @@ private fun isHumanSkinPixel(r: Int, g: Int, b: Int): Boolean {
     val cb = (-0.1687f * r - 0.3313f * g + 0.5000f * b + 128f).toInt()
     val cr = (0.5000f * r - 0.4187f * g - 0.0813f * b + 128f).toInt()
 
-    // 3. Cool / neon / ambient lit human skin (rejects navy, indigo, blue, and lavender fabrics)
+    // 3. Cool / neon / ambient lit human skin (rejects navy, indigo, blue, lavender, and crimson fabrics)
     return (r > 40 && g > 28 && b > 24) &&
-        (cb in 84..138) &&
-        (cr in 128..168) &&
+        (cb in 84..132) &&
+        (cr in 130..168) &&
         (r >= g * 0.90f) &&
-        (b <= r + 14) &&
-        (b <= g + 18) &&
-        !(g > r + 8 && g > b + 8)
+        (b <= r + 8) &&
+        (b <= g + 4) &&
+        !(g > r + 8 && g > b + 8) &&
+        !(r < 95 && chroma < 22 && cr < 137)
 }
 
 /**
@@ -348,23 +359,37 @@ object ExposureAndFacialHairRules {
         beardHairRatio: Float
     ): Boolean {
         return (faceConfidence < 0.65f && mustacheHairRatio >= 0.14f && beardHairRatio >= 0.08f) ||
+            (faceConfidence < 0.72f && beardHairRatio >= 0.36f && mustacheHairRatio >= 0.06f) ||
             (faceConfidence < 0.75f && mustacheHairRatio >= 0.24f && beardHairRatio >= 0.04f) ||
             (faceConfidence < 0.75f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.10f) ||
-            (faceConfidence < 0.86f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.12f)
+            (faceConfidence < 0.86f && beardHairRatio >= 0.28f && mustacheHairRatio >= 0.12f) ||
+            (faceConfidence < 0.86f && mustacheHairRatio >= 0.32f && beardHairRatio >= 0.18f)
     }
 
     fun isWashedOutWatermarkFace(p05Luma: Float, p90Luma: Float, p10Luma: Float = 0f): Boolean =
         (p05Luma > 110f && (p90Luma - p05Luma) < 85f) ||
             (p10Luma > 150f && (p90Luma - p10Luma) < 65f)
 
-    fun isValidFaceToPersonAnatomy(faceBox: BoundingBox, personBox: BoundingBox?): Boolean {
+    fun isValidFaceToPersonAnatomy(
+        faceBox: BoundingBox,
+        personBox: BoundingBox?,
+        splitSeamY: Float? = null
+    ): Boolean {
         if (personBox == null) return true
         val fh = maxOf(faceBox.height, 1f)
+        val fw = maxOf(faceBox.width, 1f)
         val ph = maxOf(personBox.height, 1f)
-        val hasSubstantialTorsoBelow = (personBox.y2 - faceBox.y2) >= fh * 1.40f
-        val maxTopGap = if (hasSubstantialTorsoBelow) maxOf(fh * 0.72f, ph * 0.34f) else maxOf(fh * 0.72f, ph * 0.24f)
+        val pw = maxOf(personBox.width, 1f)
+        val torsoBelow = personBox.y2 - faceBox.y2
+        val startsAtSplitSeam = splitSeamY != null && kotlin.math.abs(personBox.y1 - splitSeamY) <= 36f
+        val isWidePanelPortrait = pw >= fw * 2.95f && torsoBelow >= fh * 0.80f
+        val hasSubstantialTorsoBelow = torsoBelow >= fh * 1.40f || (startsAtSplitSeam && torsoBelow >= fh * 0.80f) || isWidePanelPortrait
+        val maxTopGap = if (hasSubstantialTorsoBelow) maxOf(fh * 0.96f, ph * 0.34f) else maxOf(fh * 0.72f, ph * 0.24f)
         if ((faceBox.y1 - personBox.y1) > maxTopGap) return false
-        if ((personBox.y2 - faceBox.y2) < fh * 0.55f) return false
+        if (torsoBelow < fh * 0.55f) return false
+        val topGapAbovePerson = personBox.y1 - faceBox.y2
+        if (topGapAbovePerson > minOf(fh * 0.45f, pw * 0.35f)) return false
+        if (topGapAbovePerson > 0f && fw > pw * 0.72f) return false
         return true
     }
 
@@ -373,17 +398,28 @@ object ExposureAndFacialHairRules {
         surroundingChromaticFrac: Float
     ): Boolean = warmOrStageSkinFrac >= 0.22f || surroundingChromaticFrac < 0.08f
 
+    fun discountBackgroundMatchedShoulder(shoulderRatio: Float, bgSideRatio: Float): Float =
+        if (bgSideRatio >= 0.32f && shoulderRatio <= bgSideRatio + 0.16f) 0f else shoulderRatio
+
     fun isFemaleExposedNeckToAnkle(
         neckRatio: Float,
         vneckRatio: Float,
         deepVneckRatio: Float,
         shoulderRatio: Float,
         legsRatio: Float,
-        minShoulderRatio: Float = 0f
+        minShoulderRatio: Float = 0f,
+        bgSkinFrac: Float = 0f,
+        ignoreCollarOnly: Boolean = false
     ): Boolean {
-        return (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.14f) || vneckRatio >= 0.50f)) ||
+        val legsMin = if (bgSkinFrac >= 0.45f) 0.32f else 0.18f
+        val collarExposed = !ignoreCollarOnly && (
+            (neckRatio >= 0.22f && ((vneckRatio >= 0.34f && deepVneckRatio >= 0.14f) || vneckRatio >= 0.50f)) ||
+                (neckRatio >= 0.12f && vneckRatio >= 0.55f && deepVneckRatio >= 0.45f)
+            )
+        return collarExposed ||
+            (vneckRatio >= 0.32f && deepVneckRatio >= 0.45f && shoulderRatio >= 0.16f) ||
             (shoulderRatio >= 0.34f && (neckRatio >= 0.06f || vneckRatio >= 0.14f || minShoulderRatio >= 0.24f)) ||
-            legsRatio >= 0.18f
+            legsRatio >= legsMin
     }
 
     fun isMonochromeMetrics(chromaFrac: Float, totalMidtones: Int): Boolean =
@@ -395,14 +431,26 @@ object ExposureAndFacialHairRules {
         shoulderSpanFrac: Float,
         legsFrac: Float,
         bgSkinFrac: Float = 0f,
-        centerCoreFrac: Float = upperBackFrac
+        centerCoreFrac: Float = upperBackFrac,
+        isWaistUpBox: Boolean = false
     ): Boolean {
         val highSkinBg = bgSkinFrac >= 0.45f
-        if (centerCoreFrac < 0.18f && !(!highSkinBg && legsFrac >= 0.24f)) return false
-        val upperMin = if (highSkinBg) 0.42f else 0.26f
-        val lowerMin = if (highSkinBg) 0.44f else 0.30f
+        if (isWaistUpBox && lowerBackFrac < 0.14f && legsFrac < 0.18f) return false
+        val hasPonytailSplitBareBack = !highSkinBg && centerCoreFrac >= 0.12f && shoulderSpanFrac >= 0.30f && lowerBackFrac >= 0.18f
+        if (centerCoreFrac < 0.18f && !(!highSkinBg && legsFrac >= 0.24f) && !hasPonytailSplitBareBack) return false
+        val upperMin = when {
+            bgSkinFrac >= 0.65f -> 0.60f
+            highSkinBg -> 0.42f
+            else -> 0.26f
+        }
+        val lowerMin = when {
+            bgSkinFrac >= 0.65f -> 0.62f
+            highSkinBg -> 0.44f
+            else -> 0.30f
+        }
         return upperBackFrac >= upperMin ||
             (!highSkinBg && upperBackFrac >= 0.16f && (lowerBackFrac >= 0.20f || shoulderSpanFrac >= 0.26f)) ||
+            hasPonytailSplitBareBack ||
             lowerBackFrac >= lowerMin ||
             (!highSkinBg && legsFrac >= 0.24f)
     }
@@ -424,7 +472,53 @@ object ExposureAndFacialHairRules {
         crStd: Float,
         medRG: Float,
         medGB: Float
-    ): Boolean = warmSkinFrac >= 0.55f && crStd < 4.8f && medCr < 147.0f && medRG < medGB * 0.82f
+    ): Boolean = (warmSkinFrac >= 0.55f && crStd < 4.8f && medCr < 147.0f && medRG < medGB * 0.82f) ||
+        (warmSkinFrac >= 0.50f && medCr < 139.5f && medRG < medGB * 0.95f) ||
+        (warmSkinFrac >= 0.84f && crStd < 11.5f && medCr < 148.0f && medRG <= medGB)
+
+    fun isClosedShirtOrMasculineClothedPecMetrics(
+        chestCoreSkinFrac: Float,
+        centerMidriffSkinFrac: Float,
+        hasLowerOrMidriffCue: Boolean
+    ): Boolean = !hasLowerOrMidriffCue &&
+        chestCoreSkinFrac < 0.065f &&
+        centerMidriffSkinFrac < 0.14f
+
+    fun isBareMasculinePecMetrics(
+        widthToHeight: Float,
+        pecSurfaceFrac: Float,
+        hasAbdomenContinuity: Boolean,
+        underFoldRatio: Float,
+        abdomenLumaDiff: Float,
+        sternumRatio: Float?,
+        hasMaleOrBellySupport: Boolean,
+        requireStrictFlat: Boolean = false,
+        adjacentChestFlat: Boolean = false
+    ): Boolean {
+        if (widthToHeight < 0.82f || pecSurfaceFrac < 0.58f) return false
+        if (requireStrictFlat) {
+            if (sternumRatio == null || widthToHeight < 0.88f || pecSurfaceFrac < 0.82f) return false
+            val strictFlatChest = sternumRatio >= 0.92f && underFoldRatio >= 0.90f && pecSurfaceFrac >= 0.85f
+            if (!hasAbdomenContinuity && !strictFlatChest) return false
+            val minUnderFold = if (
+                sternumRatio >= 0.96f && pecSurfaceFrac >= 0.92f &&
+                hasAbdomenContinuity && abdomenLumaDiff <= 14f
+            ) 0.83f else 0.86f
+            return sternumRatio >= 0.90f && underFoldRatio >= minUnderFold &&
+                (abdomenLumaDiff <= 28f || !hasAbdomenContinuity)
+        }
+        if (sternumRatio != null) {
+            // Curled dumbbells/arms can hide the abdomen; waive continuity only for a very flat, bright sternum + no under-fold shadow
+            val strictFlatChest = sternumRatio >= 0.92f && underFoldRatio >= 0.90f && pecSurfaceFrac >= 0.85f
+            if (!hasAbdomenContinuity && !strictFlatChest) return false
+            return sternumRatio >= 0.85f && underFoldRatio >= 0.78f &&
+                (abdomenLumaDiff <= 38f || !hasAbdomenContinuity)
+        }
+        if (!hasAbdomenContinuity) return false
+        if (hasMaleOrBellySupport && underFoldRatio >= 0.82f && abdomenLumaDiff <= 30f) return true
+        return adjacentChestFlat && widthToHeight >= 0.88f && pecSurfaceFrac >= 0.88f &&
+            underFoldRatio >= 0.90f && abdomenLumaDiff <= 28f
+    }
 
     fun hasStrongBlueColorCast(
         meanR: Float,
@@ -451,11 +545,16 @@ object ExposureAndFacialHairRules {
         val isWarmLitPaleCloth = !useStageLit && dy > 12f &&
             (((refCr - cr) > 7f && cr < 147f) || ((refCr - cr) > 4f && cr < 145f))
         if (isWarmLitPaleCloth) return false
+        val isYellowishBeigeCloth = !useStageLit && (
+            (gMinusB >= refGB + 7f && (refCr - cr) >= 3.5f && cr < 146f) ||
+                (gMinusB >= refGB + 9f && (refCr - cr) >= 2.0f && cr < 150f)
+            )
+        if (isYellowishBeigeCloth) return false
         val isPinkCloth = faceIsWarmNatural &&
             (gMinusB <= minOf(refGB - 5f, 7f)) &&
             (dy > 4f || cb > refCb + 2.5f)
         if (isPinkCloth) return false
-        val isTightLitSkin = !useStageLit && chromaDist <= 15f && cr >= 147f && cb <= 114f && (refCr - cr) <= 12f
+        val isTightLitSkin = !useStageLit && chromaDist <= 16f && cr >= 147f && cb <= 114f && (refCr - cr) <= 16f
         val dyMax = when {
             useStageLit -> 46f
             isTightLitSkin -> 62f
@@ -463,6 +562,8 @@ object ExposureAndFacialHairRules {
         }
         return dy in -58f..dyMax
     }
+
+    fun isArmStripBackgroundWall(stripFullHeightFrac: Float): Boolean = stripFullHeightFrac >= 0.28f
 }
 
 /**
@@ -726,6 +827,88 @@ fun Bitmap.isRealHumanSkinFace(faceBox: BoundingBox, faceConfidence: Float = 1f)
 }
 
 /**
+ * Detects a crisp horizontal split-screen seam separating top and bottom reaction panels
+ * in portrait Reels/videos, returning its Y coordinate in bitmap pixels or null if absent.
+ */
+fun Bitmap.findHorizontalSplitSeamY(yStartFrac: Float = 0.34f, yEndFrac: Float = 0.66f): Float? {
+    val bW = this.width
+    val bH = this.height
+    if (bW < 120 || bH < 400 || bH.toFloat() / bW.toFloat() < 1.25f) return null
+    val yStart = maxOf(10, (bH * yStartFrac).toInt())
+    val yEnd = minOf(bH - 10, (bH * yEndFrac).toInt())
+    val stripTop = (yStart - 8).coerceAtLeast(0)
+    val stripBot = (yEnd + 8).coerceAtMost(bH - 1)
+    val stripH = stripBot - stripTop + 1
+    if (stripH < 20) return null
+    val buf = IntArray(bW * stripH)
+    this.getPixels(buf, 0, bW, 0, stripTop, bW, stripH)
+
+    val xs = IntArray(24) { i ->
+        (bW * (0.08f + (0.84f * i) / 23f)).toInt().coerceIn(0, bW - 1)
+    }
+    val diffs = FloatArray(xs.size)
+    val dAboveArr = FloatArray(xs.size)
+    val dBelowArr = FloatArray(xs.size)
+    var bestY = -1
+    var bestFrac = 0f
+    var bestJump = 0f
+
+    var y = yStart
+    while (y <= yEnd) {
+        val upOff = (y - 3 - stripTop) * bW
+        val dnOff = (y + 3 - stripTop) * bW
+        val a1Off = (y - 8 - stripTop) * bW
+        val a2Off = (y - 4 - stripTop) * bW
+        val b1Off = (y + 4 - stripTop) * bW
+        val b2Off = (y + 8 - stripTop) * bW
+        var hits = 0
+        for (i in xs.indices) {
+            val x = xs[i]
+            val pUp = buf[upOff + x]
+            val pDn = buf[dnOff + x]
+            val d = (kotlin.math.abs(((pDn shr 16) and 0xFF) - ((pUp shr 16) and 0xFF)) +
+                kotlin.math.abs(((pDn shr 8) and 0xFF) - ((pUp shr 8) and 0xFF)) +
+                kotlin.math.abs((pDn and 0xFF) - (pUp and 0xFF))).toFloat()
+            diffs[i] = d
+            if (d >= 45f) hits++
+
+            val pA1 = buf[a1Off + x]
+            val pA2 = buf[a2Off + x]
+            dAboveArr[i] = (kotlin.math.abs(((pA2 shr 16) and 0xFF) - ((pA1 shr 16) and 0xFF)) +
+                kotlin.math.abs(((pA2 shr 8) and 0xFF) - ((pA1 shr 8) and 0xFF)) +
+                kotlin.math.abs((pA2 and 0xFF) - (pA1 and 0xFF))).toFloat()
+
+            val pB1 = buf[b1Off + x]
+            val pB2 = buf[b2Off + x]
+            dBelowArr[i] = (kotlin.math.abs(((pB2 shr 16) and 0xFF) - ((pB1 shr 16) and 0xFF)) +
+                kotlin.math.abs(((pB2 shr 8) and 0xFF) - ((pB1 shr 8) and 0xFF)) +
+                kotlin.math.abs((pB2 and 0xFF) - (pB1 and 0xFF))).toFloat()
+        }
+        val frac = hits.toFloat() / xs.size.toFloat()
+        if (frac >= 0.70f) {
+            diffs.sort()
+            dAboveArr.sort()
+            dBelowArr.sort()
+            val med = diffs[diffs.size / 2]
+            val dAbove = dAboveArr[dAboveArr.size / 2]
+            val dBelow = dBelowArr[dBelowArr.size / 2]
+            val ctx = maxOf(dAbove, dBelow, 10f)
+            val strongSeam = frac >= 0.85f && med >= 100f && med >= ctx * 2.2f
+            val looseSeam = frac >= 0.70f && med >= 120f && med >= ctx * 3.0f
+            if (strongSeam || looseSeam) {
+                if (frac > bestFrac || (frac == bestFrac && med > bestJump)) {
+                    bestY = y
+                    bestFrac = frac
+                    bestJump = med
+                }
+            }
+        }
+        y += 4
+    }
+    return if (bestY >= 0) bestY.toFloat() else null
+}
+
+/**
  * Self-calibrated neck-to-ankle exposure detector for confirmed female clusters.
  * Samples the woman's own face skin tone (warm/deep YCbCr) and checks for contiguous V-neck/scoop-neck
  * upper chest exposure, bare shoulders/spaghetti straps, or bare thighs/legs while masking out other faces.
@@ -733,9 +916,11 @@ fun Bitmap.isRealHumanSkinFace(faceBox: BoundingBox, faceConfidence: Float = 1f)
 fun Bitmap.hasExposedFemaleNeckToAnkle(
     faceBox: BoundingBox,
     personBox: BoundingBox?,
-    otherFaces: List<BoundingBox>
+    otherFaces: List<BoundingBox>,
+    splitSeamY: Float? = null,
+    ignoreCollarOnly: Boolean = false
 ): Boolean {
-    if (!ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(faceBox, personBox)) return false
+    if (!ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(faceBox, personBox, splitSeamY)) return false
     val bW = this.width
     val bH = this.height
     val fw = maxOf(faceBox.width, 1f)
@@ -818,7 +1003,34 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
         }
         return samples
     }
-    totalFaceSamples = collectWarmSamples(0.16f, 0.64f, skipDark = true)
+    // When sunglasses darken the eye band, calibrate skin tone from lower cheeks first
+    val eyeT = (faceBox.y1 + fh * 0.24f).toInt().coerceIn(0, bH - 1)
+    val eyeB = (faceBox.y1 + fh * 0.56f).toInt().coerceIn(eyeT + 1, bH)
+    val eyeL = (faceBox.x1 + fw * 0.18f).toInt().coerceIn(0, bW - 1)
+    val eyeR = (faceBox.x2 - fw * 0.18f).toInt().coerceIn(eyeL + 1, bW)
+    var eyeDark = 0
+    var eyeTot = 0
+    var ey = eyeT
+    while (ey < eyeB) {
+        var ex = eyeL
+        while (ex < eyeR) {
+            val ep = this.getPixel(ex, ey)
+            val er = (ep shr 16) and 0xFF
+            val eg = (ep shr 8) and 0xFF
+            val eb = ep and 0xFF
+            if (0.299f * er + 0.587f * eg + 0.114f * eb < 55f) eyeDark++
+            eyeTot++
+            ex += 4
+        }
+        ey += 4
+    }
+    val darkEyeFrac = if (eyeTot > 0) eyeDark.toFloat() / eyeTot.toFloat() else 0f
+    if (darkEyeFrac >= 0.14f) {
+        totalFaceSamples = collectWarmSamples(0.48f, 0.84f, skipDark = true)
+    }
+    if (refYs.size < 8) {
+        totalFaceSamples = collectWarmSamples(0.10f, 0.62f, skipDark = true)
+    }
     if (refYs.size < 8) {
         totalFaceSamples = collectWarmSamples(0.22f, 0.80f, skipDark = false)
     }
@@ -892,7 +1104,8 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     } else {
         minOf(bH.toFloat(), fy2 + fh * 1.5f)
     }
-    val torsoBottom = minOf(rawTorsoBottom, nextBelowFaceY)
+    val seamCap = if (splitSeamY != null && fy2 < splitSeamY) splitSeamY else Float.MAX_VALUE
+    val torsoBottom = minOf(rawTorsoBottom, nextBelowFaceY, seamCap)
 
     fun zoneMatchFrac(
         zx1: Float,
@@ -901,10 +1114,11 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
         zy2: Float,
         maxY: Float,
         minW: Int = 6,
-        minH: Int = 6
+        minH: Int = 6,
+        clampToPerson: Boolean = true
     ): Float {
-        val zl = maxOf(zx1, clampLeft).toInt().coerceIn(0, bW - 1)
-        val zr = minOf(zx2, clampRight).toInt().coerceIn(0, bW)
+        val zl = (if (clampToPerson) maxOf(zx1, clampLeft) else zx1).toInt().coerceIn(0, bW - 1)
+        val zr = (if (clampToPerson) minOf(zx2, clampRight) else zx2).toInt().coerceIn(0, bW)
         val zt = zy1.toInt().coerceIn(0, bH - 1)
         val zb = minOf(zy2, maxY).toInt().coerceIn(0, bH)
         if (zr - zl < minW || zb - zt < minH) return 0f
@@ -930,8 +1144,8 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                         val dy = yLuma - refY
                         val np = this.getPixel((xx + 2).coerceAtMost(bW - 1), yy)
                         val ny = 0.299f * ((np shr 16) and 0xFF) + 0.587f * ((np shr 8) and 0xFF) + 0.114f * (np and 0xFF)
-                        if (yLuma in 50f..minOf(228f, refY + 24f) &&
-                            dy in -40f..24f &&
+                        if (yLuma in 50f..minOf(234f, refY + 42f) &&
+                            dy in -40f..42f &&
                             kotlin.math.abs(yLuma - ny) <= 18f
                         ) {
                             matched++
@@ -940,7 +1154,13 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
                         val yLuma = 0.299f * r + 0.587f * g + 0.114f * b
                         val cb = -0.1687f * r - 0.3313f * g + 0.5000f * b + 128f
                         val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
-                        if (ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                        val pH = this.getPixel((xx + 3).coerceAtMost(bW - 1), yy)
+                        val yH = 0.299f * ((pH shr 16) and 0xFF) + 0.587f * ((pH shr 8) and 0xFF) + 0.114f * (pH and 0xFF)
+                        val pV = this.getPixel(xx, (yy + 3).coerceAtMost(bH - 1))
+                        val yV = 0.299f * ((pV shr 16) and 0xFF) + 0.587f * ((pV shr 8) and 0xFF) + 0.114f * (pV and 0xFF)
+                        val maxStep = if (useStageLit) 20f else 26f
+                        val isSmoothSkin = kotlin.math.abs(yLuma - yH) <= maxStep && kotlin.math.abs(yLuma - yV) <= maxStep
+                        if (isSmoothSkin && ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
                                 yLuma = yLuma,
                                 cb = cb,
                                 cr = cr,
@@ -978,43 +1198,88 @@ fun Bitmap.hasExposedFemaleNeckToAnkle(
     val shR = if (fh >= 42f) {
         zoneMatchFrac(fcx + fw * 0.58f, fy2 + fh * 0.32f, fcx + fw * 1.25f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH)
     } else 0f
+    val shHiL = if (fh >= 42f) {
+        zoneMatchFrac(fcx - fw * 1.25f, fy2 + fh * 0.18f, fcx - fw * 0.55f, fy2 + fh * 0.65f, torsoBottom, shMinW, shMinH)
+    } else 0f
+    val shHiR = if (fh >= 42f) {
+        zoneMatchFrac(fcx + fw * 0.55f, fy2 + fh * 0.18f, fcx + fw * 1.25f, fy2 + fh * 0.65f, torsoBottom, shMinW, shMinH)
+    } else 0f
+    val shTurnL = if (personBox != null && fh >= 42f && personBox.centerX <= fcx + fw * 0.10f && (fcx - personBox.x1) >= fw * 1.45f) {
+        zoneMatchFrac(fcx - fw * 1.65f, fy2 + fh * 0.18f, fcx - fw * 0.85f, fy2 + fh * 0.65f, torsoBottom, shMinW, shMinH)
+    } else 0f
+    val shTurnR = if (personBox != null && fh >= 42f && personBox.centerX >= fcx - fw * 0.10f && (personBox.x2 - fcx) >= fw * 1.45f) {
+        zoneMatchFrac(fcx + fw * 0.85f, fy2 + fh * 0.18f, fcx + fw * 1.65f, fy2 + fh * 0.65f, torsoBottom, shMinW, shMinH)
+    } else 0f
     // For large foreground portraits where a headline banner crops personBox.y2, scan past the banner for bare arms/back
-    val extBottom = minOf(maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f)), nextBelowFaceY)
+    val extBottom = minOf(maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 1.65f)), nextBelowFaceY, seamCap)
     val shExtL = if (fh >= 120f && fw <= bW * 0.50f) {
         zoneMatchFrac(fcx - fw * 1.15f, fy2 + fh * 0.45f, fcx - fw * 0.35f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
     } else 0f
     val shExtR = if (fh >= 120f && fw <= bW * 0.50f) {
         zoneMatchFrac(fcx + fw * 0.35f, fy2 + fh * 0.45f, fcx + fw * 1.15f, fy2 + fh * 1.60f, extBottom, shMinW, shMinH)
     } else 0f
-    val shldr = maxOf(shL, shR, shExtL, shExtR)
-    val minShldr = maxOf(minOf(shL, shR), minOf(shExtL, shExtR))
-    val legs = if (personBox != null && (personBox.y2 - fy2) >= fh * 3.8f) {
+    val bgL = if (personBox != null && fh >= 42f) {
+        zoneMatchFrac(personBox.x1 - personBox.width * 0.25f, fy2 + fh * 0.32f, personBox.x1 - 4f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH, clampToPerson = false)
+    } else 0f
+    val bgR = if (personBox != null && fh >= 42f) {
+        zoneMatchFrac(personBox.x2 + 4f, fy2 + fh * 0.32f, personBox.x2 + personBox.width * 0.25f, fy2 + fh * 1.25f, torsoBottom, shMinW, shMinH, clampToPerson = false)
+    } else 0f
+    val effShL = ExposureAndFacialHairRules.discountBackgroundMatchedShoulder(maxOf(shL, shHiL, shTurnL), bgL)
+    val effShR = ExposureAndFacialHairRules.discountBackgroundMatchedShoulder(maxOf(shR, shHiR, shTurnR), bgR)
+    val bgSkinAvg = (bgL + bgR) / 2f
+    val shldr = maxOf(effShL, effShR, shExtL, shExtR)
+    val minShldr = maxOf(minOf(effShL, effShR), minOf(shExtL, shExtR))
+    val legScanBottom = minOf(maxOf(torsoBottom, minOf(bH.toFloat(), fy2 + fh * 6.5f)), nextBelowFaceY, seamCap)
+    val minLegSpan = if (splitSeamY != null && fy2 < splitSeamY) fh * 4.8f else fh * 3.8f
+    val legs = if (personBox != null && (legScanBottom - fy2) >= minLegSpan) {
         zoneMatchFrac(
             personBox.x1 + personBox.width * 0.12f,
-            fy2 + fh * 3.2f,
+            fy2 + fh * 3.1f,
             personBox.x2 - personBox.width * 0.12f,
-            personBox.y2,
-            personBox.y2,
+            legScanBottom,
+            legScanBottom,
             minW = maxOf(12, (fw * 0.35f).toInt()),
-            minH = maxOf(20, (fh * 0.50f).toInt())
+            minH = maxOf(18, (fh * 0.45f).toInt())
         )
     } else 0f
 
-    return ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(neck, vneck, deepv, shldr, legs, minShldr)
+    val diagonalMidriff = if (
+        personBox != null && !useStageLit && !useMonochrome &&
+        kotlin.math.abs(personBox.centerX - fcx) >= fw * 0.45f &&
+        personBox.height >= fh * 2.4f
+    ) {
+        zoneMatchFrac(
+            personBox.x1 + personBox.width * 0.15f,
+            maxOf(fy2 + fh * 0.85f, personBox.y1 + personBox.height * 0.55f),
+            personBox.x2 - personBox.width * 0.15f,
+            personBox.y2 - personBox.height * 0.03f,
+            torsoBottom,
+            minW = maxOf(12, (fw * 0.35f).toInt()),
+            minH = maxOf(16, (fh * 0.35f).toInt())
+        )
+    } else 0f
+    if (diagonalMidriff >= 0.22f) return true
+
+    return ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(neck, vneck, deepv, shldr, legs, minShldr, bgSkinAvg, ignoreCollarOnly)
 }
 
 /**
  * Checks whether a headless confirmed female person box (e.g. facing away from the camera)
  * shows substantial bare back, shoulders, lower back, or bare legs relative to background skin tone.
  */
-fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
+fun Bitmap.hasExposedHeadlessFemaleBackOrBody(
+    personBox: BoundingBox,
+    splitSeamY: Float? = null,
+    faceBox: BoundingBox? = null
+): Boolean {
     val bW = this.width
     val bH = this.height
     val pw = personBox.width
     val ph = personBox.height
-    if (pw < 80f || ph < 190f) return false
+    if (pw < 64f || ph < 148f) return false
     if (this.isMonochromeRegion(personBox)) return false
 
+    val skipFaceCutoffY = if (faceBox != null) (faceBox.y2 + faceBox.height * 0.35f).toInt() else Int.MIN_VALUE
     fun backSkinFrac(x1: Float, y1: Float, x2: Float, y2: Float): Float {
         val zl = x1.toInt().coerceIn(0, bW - 1)
         val zt = y1.toInt().coerceIn(0, bH - 1)
@@ -1027,6 +1292,10 @@ fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
         var total = 0
         var yy = zt
         while (yy < zb) {
+            if (yy <= skipFaceCutoffY) {
+                yy += sy
+                continue
+            }
             var xx = zl
             while (xx < zr) {
                 val p = this.getPixel(xx, yy)
@@ -1035,8 +1304,16 @@ fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
                 val b = p and 0xFF
                 val luma = 0.299f * r + 0.587f * g + 0.114f * b
                 val chroma = maxOf(r, g, b) - minOf(r, g, b)
-                if (isWarmOrDeepSkinPixel(r, g, b) && chroma >= 16 && luma in 30f..235f && b <= g + 6) {
-                    skin++
+                val cr = 0.5000f * r - 0.4187f * g - 0.0813f * b + 128f
+                val isPaleBeigeCloth = luma >= 145f && cr < 141f && (r - g) <= (g - b) + 2
+                if (!isPaleBeigeCloth && isWarmOrDeepSkinPixel(r, g, b) && chroma >= 16 && luma in 30f..235f && b <= g + 14) {
+                    val pH = this.getPixel((xx + 3).coerceAtMost(bW - 1), yy)
+                    val yH = 0.299f * ((pH shr 16) and 0xFF) + 0.587f * ((pH shr 8) and 0xFF) + 0.114f * (pH and 0xFF)
+                    val pV = this.getPixel(xx, (yy + 3).coerceAtMost(bH - 1))
+                    val yV = 0.299f * ((pV shr 16) and 0xFF) + 0.587f * ((pV shr 8) and 0xFF) + 0.114f * (pV and 0xFF)
+                    if (kotlin.math.abs(luma - yH) <= 26f && kotlin.math.abs(luma - yV) <= 26f) {
+                        skin++
+                    }
                 }
                 total++
                 xx += sx
@@ -1057,7 +1334,9 @@ fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
         backSkinFrac(px1 + pw * 0.12f, py1 + ph * 0.18f, px1 + pw * 0.32f, py1 + ph * 0.42f),
         backSkinFrac(px2 - pw * 0.32f, py1 + ph * 0.18f, px2 - pw * 0.12f, py1 + ph * 0.42f)
     )
-    val legsFrac = if (ph >= pw * 1.50f) {
+    val cutAtSplitSeam = splitSeamY != null && personBox.y1 < splitSeamY && personBox.y2 >= splitSeamY - 60f
+    val isWaistUpBox = cutAtSplitSeam || ph < pw * 1.85f
+    val legsFrac = if (ph >= pw * (if (cutAtSplitSeam) 2.10f else 1.50f)) {
         backSkinFrac(px1 + pw * 0.18f, py1 + ph * 0.65f, px2 - pw * 0.18f, py2 - ph * 0.04f)
     } else 0f
     val bgLeft = backSkinFrac(px1 - pw * 0.25f, py1 + ph * 0.20f, px1 - 4f, py1 + ph * 0.64f)
@@ -1070,7 +1349,8 @@ fun Bitmap.hasExposedHeadlessFemaleBackOrBody(personBox: BoundingBox): Boolean {
         shoulderSpanFrac = shoulderSpanFrac,
         legsFrac = legsFrac,
         bgSkinFrac = bgSkinFrac,
-        centerCoreFrac = centerCoreFrac
+        centerCoreFrac = centerCoreFrac,
+        isWaistUpBox = isWaistUpBox
     )
 }
 
@@ -1546,6 +1826,195 @@ private fun Bitmap.calibratedWarmSkinFrac(x1: Int, y1: Int, x2: Int, y2: Int, re
 }
 
 /**
+ * Rejects closed crew-neck/tight shirts over masculine pecs where neither the inner chest core
+ * nor the torso-centered midriff band immediately below shows exposed skin.
+ */
+fun Bitmap.isClosedShirtOrMasculineClothedPec(
+    chestBox: BoundingBox,
+    faceBox: BoundingBox?,
+    torsoCenterX: Float,
+    torsoWidth: Float,
+    hasLowerOrMidriffCue: Boolean
+): Boolean {
+    if (hasLowerOrMidriffCue || this.isMonochromeRegion(chestBox)) return false
+    val coreX1 = chestBox.x1 + chestBox.width * 0.18f
+    val coreX2 = maxOf(chestBox.x2 - chestBox.width * 0.18f, coreX1 + 6f)
+    val coreY2 = maxOf(chestBox.y2 - chestBox.height * 0.12f, chestBox.y1 + 8f)
+    val rawCoreY1 = maxOf(
+        chestBox.y1 + chestBox.height * 0.22f,
+        if (faceBox != null) faceBox.y2 + faceBox.height * 0.65f else 0f
+    )
+    val coreY1 = rawCoreY1.coerceIn(chestBox.y1, maxOf(chestBox.y1, coreY2 - 8f))
+
+    val midHalfW = maxOf(minOf(torsoWidth * 0.24f, chestBox.width * 0.35f), 16f)
+    val midX1 = torsoCenterX - midHalfW
+    val midX2 = torsoCenterX + midHalfW
+    val midY1 = chestBox.y2
+    val midY2 = chestBox.y2 + chestBox.height * 0.45f
+
+    val ref = if (faceBox != null) this.calibrateWarmFaceSkin(faceBox) else null
+    val chestCoreSkinFrac = if (ref != null) {
+        this.calibratedWarmSkinFrac(coreX1.toInt(), coreY1.toInt(), coreX2.toInt(), coreY2.toInt(), ref)
+    } else {
+        this.getSkinFraction(BoundingBox(coreX1, coreY1, coreX2, coreY2))
+    }
+    val centerMidriffSkinFrac = if (ref != null) {
+        this.calibratedWarmSkinFrac(midX1.toInt(), midY1.toInt(), midX2.toInt(), midY2.toInt(), ref)
+    } else {
+        this.getSkinFraction(BoundingBox(midX1, midY1, midX2, midY2))
+    }
+    return ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+        chestCoreSkinFrac = chestCoreSkinFrac,
+        centerMidriffSkinFrac = centerMidriffSkinFrac,
+        hasLowerOrMidriffCue = false
+    )
+}
+
+/**
+ * Checks whether a bare chest detection matches flat masculine pectoral geometry and shading
+ * (continuous skin into abdomen, no deep inframammary under-fold or vertical cleavage shadow).
+ */
+fun Bitmap.isLikelyBareMasculineChest(
+    pecBox: BoundingBox,
+    partnerPecBox: BoundingBox?,
+    hasBareBellyBelow: Boolean,
+    hasMaleOrBellySupport: Boolean,
+    requireStrictFlat: Boolean = false
+): Boolean {
+    val w = pecBox.width
+    val h = pecBox.height
+    if (w < 28f || h < 24f || this.width < 8 || this.height < 8) return false
+    val isMono = this.isMonochromeRegion(pecBox)
+    var coreMid = 0
+    var coreLowChroma = 0
+    run {
+        val cl = (pecBox.x1 + w * 0.12f).toInt().coerceIn(0, width - 1)
+        val ct = (pecBox.y1 + h * 0.12f).toInt().coerceIn(0, height - 1)
+        val cr = (pecBox.x2 - w * 0.12f).toInt().coerceIn(cl, width)
+        val cb = (pecBox.y2 - h * 0.12f).toInt().coerceIn(ct, height)
+        val csx = maxOf(1, (cr - cl) / 10)
+        val csy = maxOf(1, (cb - ct) / 10)
+        var cy = ct
+        while (cy < cb) {
+            var cx = cl
+            while (cx < cr) {
+                val p = this.getPixel(cx, cy)
+                val pr = (p shr 16) and 0xFF
+                val pg = (p shr 8) and 0xFF
+                val pb = p and 0xFF
+                val luma = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                if (luma in 45f..238f) {
+                    coreMid++
+                    if (maxOf(pr, pg, pb) - minOf(pr, pg, pb) <= 18) coreLowChroma++
+                }
+                cx += csx
+            }
+            cy += csy
+        }
+    }
+    val isDesaturatedCore = isMono || (coreMid >= 8 && coreLowChroma.toFloat() / coreMid.toFloat() >= 0.72f)
+
+    fun sampleZone(x1: Float, y1: Float, x2: Float, y2: Float, stepDiv: Int = 14): Pair<Float, Float>? {
+        val l = x1.toInt().coerceIn(0, width - 1)
+        val t = y1.toInt().coerceIn(0, height - 1)
+        val r = x2.toInt().coerceIn(l, width)
+        val b = y2.toInt().coerceIn(t, height)
+        if (r - l < 4 || b - t < 4) return null
+        val sx = maxOf(1, (r - l) / stepDiv)
+        val sy = maxOf(1, (b - t) / stepDiv)
+        val lumas = ArrayList<Float>(stepDiv * stepDiv + 16)
+        var hits = 0
+        var total = 0
+        var yy = t
+        while (yy < b) {
+            var xx = l
+            while (xx < r) {
+                val p = this.getPixel(xx, yy)
+                val pr = (p shr 16) and 0xFF
+                val pg = (p shr 8) and 0xFF
+                val pb = p and 0xFF
+                val luma = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                lumas.add(luma)
+                val hit = if (isDesaturatedCore) {
+                    luma in 45f..238f && (maxOf(pr, pg, pb) - minOf(pr, pg, pb)) <= 22
+                } else {
+                    isHumanSkinPixel(pr, pg, pb)
+                }
+                if (hit) hits++
+                total++
+                xx += sx
+            }
+            yy += sy
+        }
+        if (total < 6 || lumas.isEmpty()) return null
+        lumas.sort()
+        return Pair(lumas[lumas.size / 2], hits.toFloat() / total.toFloat())
+    }
+
+    val coreSample = sampleZone(
+        pecBox.x1 + w * 0.12f,
+        pecBox.y1 + h * 0.12f,
+        pecBox.x2 - w * 0.12f,
+        pecBox.y2 - h * 0.12f
+    ) ?: return false
+    val pecMedY = coreSample.first
+    val pecSurfaceFrac = coreSample.second
+    if (pecMedY < 40f) return false
+
+    val underSample = sampleZone(
+        pecBox.x1 + w * 0.18f,
+        pecBox.y2 - h * 0.16f,
+        pecBox.x2 - w * 0.18f,
+        pecBox.y2 + h * 0.14f
+    )
+    val underFoldRatio = if (underSample != null) underSample.first / pecMedY else 0f
+
+    val abdX1 = if (partnerPecBox != null) minOf(pecBox.centerX, partnerPecBox.centerX) else pecBox.x1 + w * 0.10f
+    val abdX2 = if (partnerPecBox != null) maxOf(pecBox.centerX, partnerPecBox.centerX) else pecBox.x2 - w * 0.10f
+    val abdSample = sampleZone(abdX1, pecBox.y2 + 4f, abdX2, pecBox.y2 + h * 0.85f)
+    val abdomenSkinOrMonoFrac = abdSample?.second ?: 0f
+    val abdomenLumaDiff = if (abdSample != null) kotlin.math.abs(abdSample.first - pecMedY) else Float.MAX_VALUE
+    val hasAbdomenContinuity = hasBareBellyBelow || abdomenSkinOrMonoFrac >= 0.55f
+
+    val sternumRatio = if (partnerPecBox != null) {
+        val leftPec = if (pecBox.centerX <= partnerPecBox.centerX) pecBox else partnerPecBox
+        val rightPec = if (pecBox.centerX <= partnerPecBox.centerX) partnerPecBox else pecBox
+        val gapMid = (leftPec.x2 + rightPec.x1) / 2f
+        val rawStX1 = leftPec.x2 - leftPec.width * 0.22f
+        val rawStX2 = rightPec.x1 + rightPec.width * 0.22f
+        val stX1 = if (rawStX2 - rawStX1 < 8f) gapMid - 4f else rawStX1
+        val stX2 = if (rawStX2 - rawStX1 < 8f) gapMid + 4f else rawStX2
+        val stY1 = minOf(leftPec.y1, rightPec.y1) + h * 0.15f
+        val stY2 = maxOf(leftPec.y2, rightPec.y2) - h * 0.15f
+        sampleZone(stX1, stY1, stX2, stY2)?.let { it.first / pecMedY }
+    } else {
+        null
+    }
+
+    val adjacentChestFlat = if (partnerPecBox == null && !requireStrictFlat) {
+        val sL = sampleZone(pecBox.x1 - w * 0.45f, pecBox.y1 + h * 0.15f, pecBox.x1 + w * 0.10f, pecBox.y2 - h * 0.15f)
+        val sR = sampleZone(pecBox.x2 - w * 0.10f, pecBox.y1 + h * 0.15f, pecBox.x2 + w * 0.45f, pecBox.y2 - h * 0.15f)
+        listOfNotNull(sL, sR).any { (sideY, sideFrac) ->
+            sideFrac >= 0.82f && (sideY / pecMedY) >= 0.92f
+        }
+    } else {
+        false
+    }
+
+    return ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+        widthToHeight = w / maxOf(h, 1f),
+        pecSurfaceFrac = pecSurfaceFrac,
+        hasAbdomenContinuity = hasAbdomenContinuity,
+        underFoldRatio = underFoldRatio,
+        abdomenLumaDiff = abdomenLumaDiff,
+        sternumRatio = sternumRatio,
+        hasMaleOrBellySupport = hasMaleOrBellySupport,
+        requireStrictFlat = requireStrictFlat,
+        adjacentChestFlat = adjacentChestFlat
+    )
+}
+
+/**
  * Returns true for uniform yellowish sculpted/baked dough figures (e.g. gingerbread cookies)
  * where most of the body matches warm skin chrominance with unnaturally low Cr variance and R-G < G-B.
  */
@@ -1629,6 +2098,8 @@ fun Bitmap.findExposedArmExtent(
         val r = sx2.coerceIn(l, width)
         if (r - l < 4) return 0f
         var best = 0f
+        var stripHits = 0
+        var stripTotal = 0
         var wy = scanTop
         while (wy < scanBot) {
             val wyEnd = minOf(wy + winH, scanBot)
@@ -1647,13 +2118,25 @@ fun Bitmap.findExposedArmExtent(
                             val yLuma = 0.299f * pr + 0.587f * pg + 0.114f * pb
                             val cb = -0.1687f * pr - 0.3313f * pg + 0.5000f * pb + 128f
                             val cr = 0.5000f * pr - 0.4187f * pg - 0.0813f * pb + 128f
-                            if (kotlin.math.abs(cb - ref.refCb) + kotlin.math.abs(cr - ref.refCr) <= 34f &&
-                                (yLuma - ref.refY) in -65f..65f
+                            if (ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                                    yLuma = yLuma,
+                                    cb = cb,
+                                    cr = cr,
+                                    gMinusB = (pg - pb).toFloat(),
+                                    refY = ref.refY,
+                                    refCb = ref.refCb,
+                                    refCr = ref.refCr,
+                                    refGB = ref.refGB,
+                                    useStageLit = false,
+                                    faceIsWarmNatural = ref.faceIsWarmNatural
+                                )
                             ) {
                                 hits++
+                                stripHits++
                             }
                         }
                         total++
+                        stripTotal++
                         px += 4
                     }
                     py += 4
@@ -1665,6 +2148,9 @@ fun Bitmap.findExposedArmExtent(
             }
             wy += winStep
         }
+        if (stripTotal >= 16 && ExposureAndFacialHairRules.isArmStripBackgroundWall(stripHits.toFloat() / stripTotal.toFloat())) {
+            return 0f
+        }
         return best
     }
 
@@ -1674,10 +2160,10 @@ fun Bitmap.findExposedArmExtent(
     var leftMiss = 0
     while (lx - stripW >= leftLimit) {
         val frac = maxWindowSkinFrac(lx - stripW, lx)
-        if (frac >= 0.24f) {
+        if (frac >= 0.22f) {
             extLeft = (lx - stripW).toFloat()
             leftMiss = 0
-        } else if (frac >= 0.16f && leftMiss == 0) {
+        } else if (frac >= 0.12f && leftMiss == 0) {
             leftMiss = 1
         } else {
             break
@@ -1691,10 +2177,10 @@ fun Bitmap.findExposedArmExtent(
     var rightMiss = 0
     while (rx + stripW <= rightLimit) {
         val frac = maxWindowSkinFrac(rx, rx + stripW)
-        if (frac >= 0.24f) {
+        if (frac >= 0.22f) {
             extRight = (rx + stripW).toFloat()
             rightMiss = 0
-        } else if (frac >= 0.16f && rightMiss == 0) {
+        } else if (frac >= 0.12f && rightMiss == 0) {
             rightMiss = 1
         } else {
             break
@@ -1732,13 +2218,20 @@ fun Bitmap.findStrongBlueCastBand(): BoundingBox? {
     val bH = this.height
     if (bW < 64 || bH < 64) return null
     val probes = arrayOf(
-        Triple(0.08f, 0.88f, true),
-        Triple(0.42f, 0.76f, false),
-        Triple(0.08f, 0.46f, false)
+        floatArrayOf(0.05f, 0.95f, 0.08f, 0.88f, 1f),
+        floatArrayOf(0.05f, 0.95f, 0.42f, 0.76f, 0f),
+        floatArrayOf(0.05f, 0.95f, 0.08f, 0.46f, 0f),
+        floatArrayOf(0.04f, 0.48f, 0.40f, 0.58f, 0f),
+        floatArrayOf(0.52f, 0.96f, 0.40f, 0.58f, 0f),
+        floatArrayOf(0.04f, 0.48f, 0.30f, 0.72f, 0f),
+        floatArrayOf(0.52f, 0.96f, 0.30f, 0.72f, 0f)
     )
-    val x0 = (bW * 0.05f).toInt()
-    val x1 = (bW * 0.95f).toInt()
-    for ((y0f, y1f, isFull) in probes) {
+    for (probe in probes) {
+        val x0f = probe[0]; val x1f = probe[1]
+        val y0f = probe[2]; val y1f = probe[3]
+        val isFull = probe[4] > 0.5f
+        val x0 = (bW * x0f).toInt()
+        val x1 = (bW * x1f).toInt()
         val y0 = (bH * y0f).toInt()
         val y1 = (bH * y1f).toInt()
         var sumR = 0L; var sumG = 0L; var sumB = 0L
@@ -1765,14 +2258,15 @@ fun Bitmap.findStrongBlueCastBand(): BoundingBox? {
             )
         ) {
             return if (isFull) BoundingBox(0f, 0f, bW.toFloat(), bH.toFloat())
-            else BoundingBox(0f, bH * y0f, bW.toFloat(), bH * y1f)
+            else BoundingBox(bW * x0f, bH * y0f, bW * x1f, bH * y1f)
         }
     }
     return null
 }
 
 /**
- * Returns a mutable ARGB_8888 copy with Gray-World white balance applied inside [band].
+ * Returns a mutable ARGB_8888 copy with white balance (or cyan/blue club-light reflectance
+ * reconstruction when red is depleted) applied inside [band].
  */
 fun Bitmap.withWhiteBalancedBand(band: BoundingBox): Bitmap {
     val copy = this.copy(Bitmap.Config.ARGB_8888, true)
@@ -1797,17 +2291,35 @@ fun Bitmap.withWhiteBalancedBand(band: BoundingBox): Bitmap {
         val mR = sumR.toFloat() / count
         val mG = sumG.toFloat() / count
         val mB = sumB.toFloat() / count
-        val avg = (mR + mG + mB) / 3f
-        val sR = avg / maxOf(mR, 1f)
-        val sG = avg / maxOf(mG, 1f)
-        val sB = avg / maxOf(mB, 1f)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val a = p and -0x1000000
-            val nr = (((p shr 16) and 0xFF) * sR).toInt().coerceIn(0, 255)
-            val ng = (((p shr 8) and 0xFF) * sG).toInt().coerceIn(0, 255)
-            val nb = ((p and 0xFF) * sB).toInt().coerceIn(0, 255)
-            pixels[i] = a or (nr shl 16) or (ng shl 8) or nb
+        if (mR < mG * 0.78f && mB > mR * 1.35f) {
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val a = p and -0x1000000
+                val pr = (p shr 16) and 0xFF
+                val pg = (p shr 8) and 0xFF
+                val pb = p and 0xFF
+                val y = 0.20f * pr + 0.50f * pg + 0.30f * pb
+                val cyan = maxOf(0f, minOf(pg, pb).toFloat() - pr.toFloat())
+                // Weight color restoration by luminance and cyan cast so shadowed/warm skin stays intact.
+                val weight = ((y - 34f) / 34f).coerceIn(0f, 1f) * (cyan / 18f).coerceIn(0f, 1f)
+                val nr = (pr * (1f - weight) + (y + cyan * 0.42f) * weight).toInt().coerceIn(0, 255)
+                val ng = (pg * (1f - weight) + (y * 0.94f - cyan * 0.04f) * weight).toInt().coerceIn(0, 255)
+                val nb = (pb * (1f - weight) + (y * 0.86f - cyan * 0.18f) * weight).toInt().coerceIn(0, 255)
+                pixels[i] = a or (nr shl 16) or (ng shl 8) or nb
+            }
+        } else {
+            val avg = (mR + mG + mB) / 3f
+            val sR = avg / maxOf(mR, 1f)
+            val sG = avg / maxOf(mG, 1f)
+            val sB = avg / maxOf(mB, 1f)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val a = p and -0x1000000
+                val nr = (((p shr 16) and 0xFF) * sR).toInt().coerceIn(0, 255)
+                val ng = (((p shr 8) and 0xFF) * sG).toInt().coerceIn(0, 255)
+                val nb = ((p and 0xFF) * sB).toInt().coerceIn(0, 255)
+                pixels[i] = a or (nr shl 16) or (ng shl 8) or nb
+            }
         }
         copy.setPixels(pixels, 0, w, l, t, w, h)
     }
@@ -1835,8 +2347,9 @@ object SyntheticImageRules {
         }
         // 1. Flat 2D cartoons, vector graphics, icons, anime cel-shading
         if (insideFlatRatio >= 0.74f && insideUniqueColors <= 42) return true
-        // Backdrop-based 3D CGI rules must NOT reject real studio human photos with a confident real face
+        // Backdrop-based & smooth-shaded 3D CGI rules must NOT reject real studio human photos with a confident real face
         if (!hasConfidentRealFace) {
+            if (insideFlatRatio >= 0.76f && insideUniqueColors <= 72) return true
             // 2. Single-tone noiseless 3D CGI backdrop
             if (outerZeroDiffRatio >= 0.62f && outerDominantBgRatio >= 0.55f) return true
             // 3. Two-tone wall+floor 3D CGI studio backdrop (measured on left/right side strips at subject height)
@@ -1844,6 +2357,72 @@ object SyntheticImageRules {
         }
         return false
     }
+
+    fun isLikelyMedicalOrCellIllustration(
+        purpleFrac: Float,
+        yellowFrac: Float,
+        flatRatio: Float
+    ): Boolean = (purpleFrac >= 0.025f && yellowFrac >= 0.04f && flatRatio >= 0.50f) ||
+        (yellowFrac >= 0.24f && flatRatio >= 0.50f)
+}
+
+/**
+ * Returns true for smooth 3D medical/organ/cell illustrations (e.g., pink liver cells with
+ * purple nuclei and yellow lipid droplets) that NudeNet can mistake for exposed skin.
+ */
+fun Bitmap.isLikelyMedicalOrganOrCellAnimation(box: BoundingBox): Boolean {
+    val bW = this.width
+    val bH = this.height
+    if (bW < 32 || bH < 32) return false
+    val padX = box.width * 0.25f
+    val padY = box.height * 0.25f
+    val l = (box.x1 - padX).toInt().coerceIn(0, bW - 2)
+    val t = (box.y1 - padY).toInt().coerceIn(0, bH - 2)
+    val r = (box.x2 + padX).toInt().coerceIn(l + 2, bW)
+    val b = (box.y2 + padY).toInt().coerceIn(t + 2, bH)
+    val sx = maxOf(1, (r - l) / 14)
+    val sy = maxOf(1, (b - t) / 14)
+    var purple = 0
+    var yellow = 0
+    var flat = 0
+    var total = 0
+    var pairs = 0
+    var yy = t
+    while (yy < b - 1) {
+        var xx = l
+        while (xx < r - 1) {
+            val p = this.getPixel(xx, yy)
+            val pr = (p shr 16) and 0xFF
+            val pg = (p shr 8) and 0xFF
+            val pb = p and 0xFF
+            if (pb > pg + 22 && pr > pg + 16 && pr > 90) purple++
+            if (pr > 165 && pg > 140 && pg > pb + 38 && (pr - pg) < 48) yellow++
+            total++
+
+            val pR = this.getPixel(xx + 1, yy)
+            val dR = kotlin.math.abs(pr - ((pR shr 16) and 0xFF)) +
+                kotlin.math.abs(pg - ((pR shr 8) and 0xFF)) +
+                kotlin.math.abs(pb - (pR and 0xFF))
+            if (dR <= 2) flat++
+            pairs++
+
+            val pD = this.getPixel(xx, yy + 1)
+            val dD = kotlin.math.abs(pr - ((pD shr 16) and 0xFF)) +
+                kotlin.math.abs(pg - ((pD shr 8) and 0xFF)) +
+                kotlin.math.abs(pb - (pD and 0xFF))
+            if (dD <= 2) flat++
+            pairs++
+
+            xx += sx
+        }
+        yy += sy
+    }
+    if (total < 16 || pairs < 16) return false
+    return SyntheticImageRules.isLikelyMedicalOrCellIllustration(
+        purpleFrac = purple.toFloat() / total.toFloat(),
+        yellowFrac = yellow.toFloat() / total.toFloat(),
+        flatRatio = flat.toFloat() / pairs.toFloat()
+    )
 }
 
 /**

@@ -52,8 +52,10 @@ class BankingLockForegroundService : Service() {
 
     companion object {
         const val PREFS_NAME = "savegaze_banking_pause"
+        const val ACTION_START_BANKING_PAUSE = "com.savegaze.action.START_BANKING_PAUSE"
         const val ACTION_RESUME_SAVEGAZE = "com.savegaze.action.RESUME_FROM_BANKING"
         private const val KEY_BANKING_PAUSE_ACTIVE = "banking_pause_active"
+        private const val KEY_BANKING_PAUSE_STARTED_AT_MS = "banking_pause_started_at_ms"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -63,12 +65,22 @@ class BankingLockForegroundService : Service() {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(KEY_BANKING_PAUSE_ACTIVE, false)
 
-        fun setBankingPausePersistedActive(context: Context, active: Boolean) {
+        private fun bankingPauseStartedAtMs(context: Context): Long =
             context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_BANKING_PAUSE_STARTED_AT_MS, 0L)
+
+        fun setBankingPausePersistedActive(context: Context, active: Boolean) {
+            val editor = context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_BANKING_PAUSE_ACTIVE, active)
-                .apply()
+            if (active) {
+                editor.putLong(KEY_BANKING_PAUSE_STARTED_AT_MS, System.currentTimeMillis())
+            } else {
+                editor.remove(KEY_BANKING_PAUSE_STARTED_AT_MS)
+            }
+            editor.commit()
         }
 
         fun hasUsageAccess(context: Context): Boolean {
@@ -98,7 +110,9 @@ class BankingLockForegroundService : Service() {
         fun start(context: Context) {
             val appCtx = context.applicationContext
             setBankingPausePersistedActive(appCtx, true)
-            val intent = Intent(appCtx, BankingLockForegroundService::class.java)
+            val intent = Intent(appCtx, BankingLockForegroundService::class.java).apply {
+                action = ACTION_START_BANKING_PAUSE
+            }
             ContextCompat.startForegroundService(appCtx, intent)
         }
 
@@ -141,7 +155,8 @@ class BankingLockForegroundService : Service() {
             handleResumeAction()
             return START_NOT_STICKY
         }
-        if (!isBankingPausePersistedActive(this)) {
+        if (intent?.action != ACTION_START_BANKING_PAUSE || !isBankingPausePersistedActive(this)) {
+            setBankingPausePersistedActive(this, false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -151,12 +166,12 @@ class BankingLockForegroundService : Service() {
 
         if (pollJob?.isActive != true) {
             val now = System.currentTimeMillis()
-            lastQueryMs = now - 10_000L
+            lastQueryMs = now - 60_000L
             lastEventTimestampMs = 0L
             currentForegroundPkg = null
             pollJob = serviceScope.launch { pollForegroundLoop() }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startForegroundCompat() {
@@ -227,7 +242,15 @@ class BankingLockForegroundService : Service() {
         }
 
         while (serviceScope.isActive) {
-            if (!isBankingPausePersistedActive(this)) {
+            val now = System.currentTimeMillis()
+            val startedAtMs = bankingPauseStartedAtMs(this)
+            val a11yBackAfterGrace = startedAtMs > 0L && (now - startedAtMs) > 2_500L && SaveGazeAccessibilityService.isRunning
+            if (!isBankingPausePersistedActive(this) ||
+                !hasUsageAccess(this) ||
+                !hasOverlayPermission(this) ||
+                a11yBackAfterGrace
+            ) {
+                setBankingPausePersistedActive(this, false)
                 mainHandler.post { hideLockOverlay() }
                 stopSelf()
                 return
@@ -241,26 +264,40 @@ class BankingLockForegroundService : Service() {
                 continue
             }
 
-            val now = System.currentTimeMillis()
             val usm = usageStatsManager
             if (usm != null && hasUsageAccess(this)) {
                 val queryStart = maxOf(0L, lastQueryMs - 3_000L)
                 val event = UsageEvents.Event()
+                val batch = ArrayList<ContentGuardRules.BankingUsageEvent>()
                 runCatching {
                     val events = usm.queryEvents(queryStart, now)
                     while (events.hasNextEvent()) {
                         events.getNextEvent(event)
                         if (event.eventType == moveToForegroundType && event.timeStamp >= lastEventTimestampMs) {
                             lastEventTimestampMs = event.timeStamp
-                            currentForegroundPkg = event.packageName
+                            batch.add(
+                                ContentGuardRules.BankingUsageEvent(
+                                    packageName = event.packageName ?: "",
+                                    isResumed = true,
+                                    timestampMs = event.timeStamp
+                                )
+                            )
                         }
                     }
+                }
+                if (batch.isNotEmpty()) {
+                    currentForegroundPkg = ContentGuardRules.resolveBankingForegroundPackage(
+                        currentForegroundPkg = currentForegroundPkg,
+                        events = batch,
+                        ownPkg = packageName
+                    )
                 }
                 lastQueryMs = now
 
                 if (currentForegroundPkg == null) {
                     currentForegroundPkg = runCatching {
-                        usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 300_000L, now)
+                        usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - 600_000L, now)
+                            ?.filterNot { ContentGuardRules.isTransientBankingOverlayPackage(it.packageName) }
                             ?.maxByOrNull { it.lastTimeUsed }
                             ?.packageName
                     }.getOrNull()

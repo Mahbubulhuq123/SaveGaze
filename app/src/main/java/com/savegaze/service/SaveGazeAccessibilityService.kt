@@ -113,7 +113,19 @@ object BlurTrackerRules {
         var lastAnchorMs: Long = lastSeenMs
     )
 
-    data class ScreenChangeResult(val isStatic: Boolean, val isSceneCut: Boolean)
+    data class ConfirmedMaleRegion(
+        var box: BoundingBox,
+        var lastSeenMs: Long
+    )
+
+    private const val CONFIRMED_MALE_TTL_MS = 10_000L
+
+    data class ScreenChangeResult(
+        val isStatic: Boolean,
+        val isSceneCut: Boolean,
+        val topHalfCut: Boolean = false,
+        val bottomHalfCut: Boolean = false
+    )
 
     fun analyzeScreenChange(sig1: IntArray?, sig2: IntArray?): ScreenChangeResult {
         if (sig1 == null || sig2 == null || sig1.size != sig2.size) {
@@ -123,6 +135,11 @@ object BlurTrackerRules {
         var totalMatches = 0
         var activeValid = 0
         var activeMatches = 0
+        var topValid = 0
+        var topMatches = 0
+        var botValid = 0
+        var botMatches = 0
+        val halfIdx = sig1.size / 2
         for (i in sig1.indices) {
             val c1 = sig1[i]
             val c2 = sig2[i]
@@ -140,6 +157,13 @@ object BlurTrackerRules {
             if (maxOf(r1, g1, b1) > 26 || maxOf(r2, g2, b2) > 26) {
                 activeValid++
                 if (matched) activeMatches++
+                if (i < halfIdx) {
+                    topValid++
+                    if (matched) topMatches++
+                } else {
+                    botValid++
+                    if (matched) botMatches++
+                }
             }
         }
         if (totalValid < 8) return ScreenChangeResult(isStatic = true, isSceneCut = false)
@@ -148,7 +172,100 @@ object BlurTrackerRules {
         } else {
             totalMatches.toFloat() / totalValid.toFloat()
         }
-        return ScreenChangeResult(isStatic = rate >= 0.92f, isSceneCut = rate < 0.28f)
+        val topHalfCut = topValid >= 6 && (topMatches.toFloat() / topValid.toFloat()) < 0.28f
+        val botHalfCut = botValid >= 6 && (botMatches.toFloat() / botValid.toFloat()) < 0.28f
+        return ScreenChangeResult(
+            isStatic = rate >= 0.92f,
+            isSceneCut = rate < 0.28f,
+            topHalfCut = topHalfCut,
+            bottomHalfCut = botHalfCut
+        )
+    }
+
+    fun updateConfirmedMaleRegions(
+        regions: MutableList<ConfirmedMaleRegion>,
+        personBoxes: List<PersonGenderBox>,
+        faces: List<Detection>,
+        screenW: Float,
+        screenH: Float,
+        now: Long,
+        isSceneCut: Boolean,
+        topHalfCut: Boolean = false,
+        bottomHalfCut: Boolean = false
+    ) {
+        if (isSceneCut) {
+            regions.clear()
+        } else {
+            if (topHalfCut) regions.removeAll { it.box.centerY < screenH * 0.50f }
+            if (bottomHalfCut) regions.removeAll { it.box.centerY >= screenH * 0.50f }
+        }
+        regions.removeAll { now - it.lastSeenMs > CONFIRMED_MALE_TTL_MS }
+
+        val freshBoxes = mutableListOf<BoundingBox>()
+        for (pb in personBoxes) {
+            if (!pb.fromCroppedTile && pb.gender == PersonGender.MALE && pb.confidence >= 0.70f && pb.oppositeConfidence < 0.08f) {
+                freshBoxes.add(pb.box)
+            }
+        }
+        for (f in faces) {
+            if (f.label == com.savegaze.ml.NudeLabel.FACE_MALE && f.confidence >= 0.55f) {
+                val fw = f.box.width
+                val fh = f.box.height
+                val rawBottom = (f.box.y2 + fh * 2.2f).coerceIn(0f, screenH)
+                val clampedBottom = if (f.box.centerY < screenH * 0.50f) minOf(rawBottom, screenH * 0.50f) else rawBottom
+                freshBoxes.add(
+                    BoundingBox(
+                        (f.box.centerX - fw * 1.35f).coerceIn(0f, screenW),
+                        (f.box.y1 - fh * 0.35f).coerceIn(0f, screenH),
+                        (f.box.centerX + fw * 1.35f).coerceIn(0f, screenW),
+                        clampedBottom
+                    )
+                )
+            }
+        }
+        for (b in freshBoxes) {
+            val idx = regions.indexOfFirst { r ->
+                r.box.iou(b) >= 0.30f ||
+                    (abs(r.box.centerX - b.centerX) <= maxOf(r.box.width, b.width) * 0.45f &&
+                        abs(r.box.centerY - b.centerY) <= maxOf(r.box.height, b.height) * 0.45f)
+            }
+            if (idx >= 0) {
+                regions[idx].box = b
+                regions[idx].lastSeenMs = now
+            } else {
+                regions.add(ConfirmedMaleRegion(b, now))
+            }
+        }
+    }
+
+    fun filterCandidatesAgainstConfirmedMales(
+        candidates: List<BoundingBox>,
+        explicitFemaleParts: List<Detection>,
+        confirmedMales: List<ConfirmedMaleRegion>,
+        genderFilter: GenderFilter,
+        now: Long
+    ): List<BoundingBox> {
+        if (genderFilter != GenderFilter.FEMALE_ONLY || candidates.isEmpty() || confirmedMales.isEmpty()) {
+            return candidates
+        }
+        val activeMales = confirmedMales.filter { now - it.lastSeenMs <= CONFIRMED_MALE_TTL_MS }
+        if (activeMales.isEmpty()) return candidates
+        return candidates.filterNot { cand ->
+            val hasExplicitFemaleInside = explicitFemaleParts.any { det ->
+                (det.label == com.savegaze.ml.NudeLabel.FEMALE_BREAST_EXPOSED ||
+                    det.label == com.savegaze.ml.NudeLabel.FEMALE_GENITALIA_EXPOSED) &&
+                    det.box.centerX in cand.x1..cand.x2 &&
+                    det.box.centerY in cand.y1..cand.y2
+            }
+            if (hasExplicitFemaleInside) return@filterNot false
+            activeMales.any { m ->
+                val iou = cand.iou(m.box)
+                val centerIn = cand.centerX in m.box.x1..m.box.x2 && cand.centerY in m.box.y1..m.box.y2
+                val comparable = cand.width >= m.box.width * 0.40f && cand.height >= m.box.height * 0.35f &&
+                    cand.width <= m.box.width * 1.65f && cand.height <= m.box.height * 1.65f
+                iou >= 0.45f || (centerIn && comparable)
+            }
+        }
     }
 
     fun updateTrackedBoxes(
@@ -163,18 +280,26 @@ object BlurTrackerRules {
         isSceneCut: Boolean,
         didScroll: Boolean,
         isCleanWindowCapture: Boolean = false,
-        matchingPersons: List<BoundingBox> = emptyList()
+        matchingPersons: List<BoundingBox> = emptyList(),
+        topHalfCut: Boolean = false,
+        bottomHalfCut: Boolean = false
     ): List<BoundingBox> {
-        val confidentOpposite = oppositeFaces.filter { it.confidence >= 0.55f }
+        if (!isSceneCut) {
+            if (topHalfCut) trackedBoxes.removeAll { it.box.centerY < screenH * 0.50f }
+            if (bottomHalfCut) trackedBoxes.removeAll { it.box.centerY >= screenH * 0.50f }
+        }
+        val confidentOpposite = oppositeFaces.filter { it.confidence >= 0.45f }
         if (confidentOpposite.isNotEmpty()) {
             trackedBoxes.removeAll { tracked ->
                 confidentOpposite.any { opp ->
-                    val touchesFace = tracked.box.iou(opp.box) > 0.08f
+                    val touchesFace = tracked.box.iou(opp.box) > 0.08f ||
+                        (opp.box.centerX in tracked.box.x1..tracked.box.x2 && opp.box.centerY in tracked.box.y1..tracked.box.y2)
                     val bodyTop = opp.box.y1
                     val bodyBottom = opp.box.y2 + opp.box.height * 5.0f
                     val colLeft = opp.box.centerX - opp.box.width * 1.0f
                     val colRight = opp.box.centerX + opp.box.width * 1.0f
-                    val underOpp = tracked.box.centerY in bodyTop..bodyBottom && tracked.box.centerX in colLeft..colRight
+                    val crossSplitPanel = opp.box.y2 < screenH * 0.45f && tracked.box.y1 > screenH * 0.50f
+                    val underOpp = !crossSplitPanel && tracked.box.centerY in bodyTop..bodyBottom && tracked.box.centerX in colLeft..colRight
                     val hasCloserSame = matchingFaces.any { mf ->
                         hypot(mf.box.centerX - tracked.box.centerX, (mf.box.y2 - tracked.box.y1).coerceAtLeast(0f)) <
                             hypot(opp.box.centerX - tracked.box.centerX, (opp.box.y2 - tracked.box.y1).coerceAtLeast(0f))
@@ -205,7 +330,7 @@ object BlurTrackerRules {
                 when {
                     didScroll || isSceneCut -> 0L
                     isStaticScreen -> 350L
-                    else -> 850L
+                    else -> 1_450L
                 }
             } else {
                 when {
@@ -325,7 +450,7 @@ object BlurTrackerRules {
                         t.lastSeenMs = now
                         t.lastAnchorMs = now
                     }
-                } else if (!isStaticScreen && now - t.lastSeenMs <= 1_800L) {
+                } else if (!isStaticScreen && now - t.lastSeenMs <= 2_400L) {
                     if (!refreshPersonAnchor(t, matchingPersons, screenW, screenH, now)) {
                         refreshOccludedFaceAnchor(t, matchingFaces, screenW, screenH, now, updateLastSeen = false)
                     }
@@ -344,7 +469,7 @@ object BlurTrackerRules {
                 else -> trackedBoxes.removeAll { t ->
                     val sinceSeen = now - t.lastSeenMs
                     val sinceAnchor = now - t.lastAnchorMs
-                    !(sinceSeen <= 850L || (sinceAnchor <= 450L && sinceSeen <= 1_800L))
+                    !(sinceSeen <= 1_450L || (sinceAnchor <= 700L && sinceSeen <= 2_400L))
                 }
             }
         } else if (isSceneCut) {
@@ -466,6 +591,22 @@ object BlurTrackerRules {
         if (cls.contains("horizontalscrollview") || cls.contains("textview")) return false
         if (sourceHeightPx > 0 && screenHeightPx > 0 && sourceHeightPx < (screenHeightPx * 0.22f).toInt()) return false
         return cls.contains("viewpager") || (abs(scrollDeltaX) > 30 && abs(scrollDeltaX) >= abs(scrollDeltaY))
+    }
+
+    fun shouldPreserveReelIntimateHit(
+        isFullScreenReel: Boolean,
+        currentHits: Int,
+        msSinceLastHit: Long,
+        hasFreshClip: Boolean,
+        freshClipProb: Float,
+        freshClipMargin: Float,
+        waitingForNewClip: Boolean,
+        hasClearSoloFace: Boolean = false
+    ): Boolean {
+        if (!isFullScreenReel || currentHits <= 0) return false
+        if (waitingForNewClip) return true
+        if (hasClearSoloFace) return false
+        return hasFreshClip && msSinceLastHit in 0L..4_500L && freshClipProb >= 0.64f && freshClipMargin >= 0.005f
     }
 }
 
@@ -684,6 +825,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastTreeHints: Set<String> = emptySet()
     @Volatile private var lastHasSeekBarOrPlayer = false
     @Volatile private var lastSceneSafety: SceneSafetyScores? = null
+    @Volatile private var lastSceneSafetyMs = 0L
+    @Volatile private var inSocialMediaDetail: Boolean = false
+    @Volatile private var socialBrowseStreak: Int = 0
+    private var lastIntimateHitMs: Long = 0L
     @Volatile private var lastClipScore: ClipIntimateScore? = null
     @Volatile private var lastClipScoredMs = 0L
     private var lastEvaluatedClipMs = 0L
@@ -696,6 +841,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     @Volatile private var lastAudioScoredMs = 0L
     private var lastFullInferenceMs = 0L
     private var changedFrameCounter = 0
+    private var fastPassDone = false
     private var settledTilePassDone = false
     @Volatile private var staticCleanConfirmed = false
     private var consecutiveIntimateHits = 0
@@ -725,6 +871,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private var cachedAudioManager: AudioManager? = null
 
     private val trackedBoxes = mutableListOf<BlurTrackerRules.TrackedBox>()
+    private val confirmedMaleRegions = mutableListOf<BlurTrackerRules.ConfirmedMaleRegion>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -848,6 +995,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 if (filter != lastGenderFilter) {
                     lastGenderFilter = filter
                     trackedBoxes.clear()
+                    confirmedMaleRegions.clear()
                     activeBlurBoxes = emptyList()
                     overlayManager?.clearBlurRegions()
                     if (pm.getIsEnabled() && detector != null) performScan()
@@ -985,6 +1133,35 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             if (ContentGuardRules.isLauncherFinanceIconClick(pkg, clickedLabel)) {
                 preemptivelyPauseVpnForFinanceLaunch()
             }
+            val clickedLower = clickedLabel.lowercase()
+            val isSocialNavOrActionTap = clickedLower.isNotEmpty() && (
+                isReelRailActionLabel(clickedLower) ||
+                    clickedLower == "follow" ||
+                    clickedLower == "following" ||
+                    clickedLower == "close" ||
+                    clickedLower == "back" ||
+                    clickedLower == "navigate up"
+                )
+            if (!isSocialNavOrActionTap &&
+                IntimateExitRules.isSocialFeedApp(pkg) &&
+                IntimateExitRules.classifyContext(
+                    pkg,
+                    lastTreeHints,
+                    lastHasSeekBarOrPlayer,
+                    resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                ) == MediaAppContext.BROWSER_OR_GENERAL
+            ) {
+                scanGeneration.incrementAndGet()
+                trackedBoxes.clear()
+                confirmedMaleRegions.clear()
+                activeBlurBoxes = emptyList()
+                lastScreenSignature = null
+                fastPassDone = false
+                settledTilePassDone = false
+                staticCleanConfirmed = false
+                resetIntimateVideoState()
+                overlayManager?.clearBlurRegionsNow()
+            }
         }
         if (pkg.isNotBlank()) {
             syncFinanceVpnState(pkg, event.className?.toString(), event.eventType)
@@ -1042,7 +1219,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 lastWindowClassName = ""
             }
             val winCls = event.className?.toString()?.lowercase() ?: ""
-            if (winCls.isNotBlank() && !winCls.startsWith("android.widget.")) {
+            val isTopLevelWindowClass = winCls.contains("activity") ||
+                winCls.contains("dialog") ||
+                winCls.contains("bottomsheet") ||
+                winCls.contains("alert")
+            if (winCls.isNotBlank() && !winCls.startsWith("android.widget.") && isTopLevelWindowClass) {
                 lastWindowClassName = winCls
                 if (pkg == lastForegroundPackage &&
                     prevWindowCls.isNotBlank() &&
@@ -1056,6 +1237,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     trackedBoxes.clear()
                     activeBlurBoxes = emptyList()
                     lastScreenSignature = null
+                    fastPassDone = false
                     settledTilePassDone = false
                     staticCleanConfirmed = false
                     overlayManager?.clearBlurRegionsNow()
@@ -1097,9 +1279,13 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 if (switchedApp) {
                     scanGeneration.incrementAndGet()
                     windowShotFallbackUntilByPkg.remove(pkg)
+                    inSocialMediaDetail = false
+                    socialBrowseStreak = 0
                     trackedBoxes.clear()
+                    confirmedMaleRegions.clear()
                     activeBlurBoxes = emptyList()
                     lastScreenSignature = null
+                    fastPassDone = false
                     settledTilePassDone = false
                     staticCleanConfirmed = false
                     consecutiveIntimateHits = 0
@@ -1163,16 +1349,18 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         sourceHeightPx = srcH,
                         screenHeightPx = screenH
                     )
-                    if (isHorizontalGallerySwipe || abs(deltaY) > 40 || (event.fromIndex >= 0 && event.toIndex >= 0)) {
+                    if (isHorizontalGallerySwipe || abs(deltaY) > 40 || abs(deltaX) > 40) {
                         scanGeneration.incrementAndGet()
                     }
                     if (pkg.isNotBlank()) windowShotFallbackUntilByPkg.remove(pkg)
                     userJustScrolled = true
                     lastScrollTimestamp = now
+                    fastPassDone = false
                     settledTilePassDone = false
                     staticCleanConfirmed = false
                     if (isHorizontalGallerySwipe) {
                         trackedBoxes.clear()
+                        confirmedMaleRegions.clear()
                         activeBlurBoxes = emptyList()
                         lastScreenSignature = null
                         overlayManager?.clearBlurRegionsNow()
@@ -1285,6 +1473,40 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             collectNodeInfo(root, urls, searchTexts, visibleLines, texts, treeHints, hasPlayerFlag, rightEdgeActionCats, tmpRect, depth = 0, visited = intArrayOf(0))
             if (rightEdgeActionCats.size >= 3 && "post_comment_composer" !in treeHints) {
                 treeHints.add("reel_right_action_stack")
+            }
+            if (IntimateExitRules.isSocialFeedApp(effectivePkg)) {
+                val ctxNow = IntimateExitRules.classifyContext(
+                    effectivePkg,
+                    treeHints,
+                    hasPlayerFlag[0],
+                    resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                )
+                val hasPostComposer = "post_comment_composer" in treeHints
+                val isDetailNow = (ctxNow == MediaAppContext.REELS_SHORT) || hasPostComposer
+                if (isDetailNow) {
+                    socialBrowseStreak = 0
+                    if (!inSocialMediaDetail) {
+                        inSocialMediaDetail = true
+                        scanGeneration.incrementAndGet()
+                        trackedBoxes.clear()
+                        activeBlurBoxes = emptyList()
+                        lastScreenSignature = null
+                        fastPassDone = false
+                        settledTilePassDone = false
+                        staticCleanConfirmed = false
+                        resetIntimateVideoState()
+                        overlayManager?.clearBlurRegionsNow()
+                    }
+                } else if (inSocialMediaDetail) {
+                    socialBrowseStreak++
+                    if (socialBrowseStreak < 2 && "reel_right_action_stack" in lastTreeHints) {
+                        // Transient 1-frame AccessibilityNodeInfo drop during Reel UI animation: keep Reel context sticky!
+                        treeHints.add("reel_right_action_stack")
+                    } else if (socialBrowseStreak >= 2) {
+                        inSocialMediaDetail = false
+                        socialBrowseStreak = 0
+                    }
+                }
             }
             lastTreeHints = treeHints
             lastHasSeekBarOrPlayer = hasPlayerFlag[0]
@@ -1490,9 +1712,11 @@ class SaveGazeAccessibilityService : AccessibilityService() {
 
     private fun isReelRailActionLabel(l: String): Boolean {
         return l == "like" || l == "comment" || l == "share" || l == "send" ||
-            l == "save" || l == "remix" || l == "more" || l == "more options" ||
+            l == "save" || l == "bookmark" || l == "save video" || l == "remix" ||
+            l == "more" || l == "more options" ||
             l == "audio" || l == "mute" || l == "unmute" || l == "pause" ||
-            l.startsWith("like ") || l.startsWith("comment") || l.startsWith("share") ||
+            l.startsWith("like ") || l.startsWith("comment") || l.contains("comment") ||
+            l.contains("view comment") || l.startsWith("share") ||
             l.contains("like button") || l.contains("comment button") || l.contains("share button") ||
             l.contains("audio page") || l.contains("original audio")
     }
@@ -1500,9 +1724,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
     private fun reelRailActionCategory(l: String): String? = when {
         !isReelRailActionLabel(l) -> null
         l == "like" || l.startsWith("like ") || l.contains("like button") -> "like"
-        l == "comment" || l.startsWith("comment") || l.contains("comment button") -> "comment"
+        l == "comment" || l.startsWith("comment") || l.contains("comment") -> "comment"
         l == "share" || l.startsWith("share") || l.contains("share button") || l == "send" -> "share"
-        l == "save" || l == "remix" -> "save"
+        l == "save" || l == "bookmark" || l == "save video" || l == "remix" -> "save"
         l == "more" || l == "more options" -> "more"
         else -> "audio"
     }
@@ -1520,7 +1744,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         depth: Int,
         visited: IntArray
     ) {
-        if (node == null || depth > 22 || visited[0] >= 400 || texts.length > 20_000) return
+        if (node == null || depth > 26 || visited[0] >= 600 || texts.length > 20_000) return
         visited[0]++
         val text = node.text?.toString()
         val desc = node.contentDescription?.toString()
@@ -1762,6 +1986,24 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 ) {
                     scheduleFinanceAppRelaunch(pkg, now)
                 }
+            }
+            return
+        }
+        if (ContentGuardRules.isLocalNetworkVpnExemptPackage(pkg)) {
+            preemptiveFinanceLaunchUntilMs = 0L
+            financeVpnResumeJob?.cancel()
+            financeVpnResumeJob = null
+            if (SaveGazeVpnService.isRunningFlow.value) {
+                lastFinanceVpnPausedAtMs = System.currentTimeMillis()
+                SaveGazeVpnService.pauseForFinanceApp(applicationContext)
+            }
+            if (activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty()) {
+                scanGeneration.incrementAndGet()
+                trackedBoxes.clear()
+                confirmedMaleRegions.clear()
+                activeBlurBoxes = emptyList()
+                lastScreenSignature = null
+                overlayManager?.clearBlurRegionsNow()
             }
             return
         }
@@ -2091,27 +2333,31 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun performScan() {
+    private fun performScan(): Boolean {
         if (activeWindowPackage() == packageName) {
             if (!projectionPromptOpen) lastForegroundPackage = packageName
             if (activeBlurBoxes.isNotEmpty()) {
                 trackedBoxes.clear()
+                confirmedMaleRegions.clear()
                 activeBlurBoxes = emptyList()
                 overlayManager?.clearBlurRegionsNow()
             }
-            return
+            return false
         }
-        if (!isScreenAwakeAndUnlocked() || isIdleOrSystemPackage(lastForegroundPackage) || intimateActionInProgress.get()) return
+        if (!isScreenAwakeAndUnlocked() || isIdleOrSystemPackage(lastForegroundPackage) || intimateActionInProgress.get()) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Respect Android's 333ms AccessibilityService screenshot throttle to avoid dropped cycles
             val now = System.currentTimeMillis()
-            if (now - lastNativeShotMs < 335L) return
-            if (!scanning.compareAndSet(false, true)) return
+            if (now - lastNativeShotMs < 335L) return false
+            if (!scanning.compareAndSet(false, true)) return false
             lastNativeShotMs = now
             performNativeScreenshot()
+            return true
         } else if (virtualDisplay == null) {
             setupMediaProjection()
+            return true
         }
+        return false
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -2256,7 +2502,9 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         lastClipScoredMs = 0L
         lastEvaluatedClipMs = 0L
         lastSceneSafety = null
+        lastSceneSafetyMs = 0L
         consecutiveIntimateHits = 0
+        lastIntimateHitMs = 0L
         staticClipEvaluated = false
     }
 
@@ -2292,12 +2540,24 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             }
                             return@launch
                         }
-                        val offsetX = winBounds?.left?.toFloat() ?: 0f
-                        val offsetY = winBounds?.top?.toFloat() ?: 0f
-                        val scaleX = if (winBounds != null && softBitmap.width > 0) {
+                        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                        val metrics = DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        wm.defaultDisplay.getRealMetrics(metrics)
+                        val dispW = metrics.widthPixels.coerceAtLeast(1)
+                        val dispH = metrics.heightPixels.coerceAtLeast(1)
+                        // takeScreenshotOfWindow can report transient mid-animation winBounds while returning the full surface buffer.
+                        val isFullScreenCapture = softBitmap.width >= dispW * 0.92f && softBitmap.height >= dispH * 0.90f
+                        val offsetX = if (isFullScreenCapture) 0f else (winBounds?.left?.toFloat() ?: 0f)
+                        val offsetY = if (isFullScreenCapture) 0f else (winBounds?.top?.toFloat() ?: 0f)
+                        val scaleX = if (isFullScreenCapture) {
+                            1f
+                        } else if (winBounds != null && softBitmap.width > 0) {
                             winBounds.width().toFloat() / softBitmap.width.toFloat()
                         } else 1f
-                        val scaleY = if (winBounds != null && softBitmap.height > 0) {
+                        val scaleY = if (isFullScreenCapture) {
+                            1f
+                        } else if (winBounds != null && softBitmap.height > 0) {
                             winBounds.height().toFloat() / softBitmap.height.toFloat()
                         } else 1f
                         processBitmap(softBitmap, isCleanWindowCapture, offsetX, offsetY, scaleX, scaleY)
@@ -2308,6 +2568,17 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             } finally {
                 if (!handedOffToDisplay) {
                     scanning.set(false)
+                    if (isProtectionEnabled &&
+                        !lastScreenIsStatic &&
+                        (System.currentTimeMillis() - lastNativeShotMs >= 335L) &&
+                        !isIdleOrSystemPackage(lastForegroundPackage)
+                    ) {
+                        serviceScope.launch(Dispatchers.Main) {
+                            if (isProtectionEnabled && !isIdleOrSystemPackage(lastForegroundPackage)) {
+                                performScan()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2522,25 +2793,42 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val isActiveVideoPlayback = activeContext == MediaAppContext.MOVIE_SERIES_PLAYER ||
                 activeContext == MediaAppContext.REELS_SHORT
 
+            val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
             // Compute screen change BEFORE running heavy ONNX networks; clean window capture sees real video pixels everywhere
             val allExcluded = if (isCleanWindowCapture) emptyList() else (activeBlurBoxes + trackedBoxes.map { it.box })
             val currentSignature = computeScreenSignature(bitmap, allExcluded)
             val screenChange = BlurTrackerRules.analyzeScreenChange(lastScreenSignature, currentSignature)
             lastScreenIsStatic = screenChange.isStatic
+            if (screenChange.isSceneCut && (!isFullScreenReel || didScrollRecently)) {
+                trackedBoxes.clear()
+                confirmedMaleRegions.clear()
+                activeBlurBoxes = emptyList()
+                overlayManager?.clearBlurRegionsNow()
+            }
+            if (didScrollRecently) {
+                confirmedMaleRegions.clear()
+            }
             if (!screenChange.isStatic || screenChange.isSceneCut || didScrollRecently) {
                 staticClipEvaluated = false
                 staticCleanConfirmed = false
                 if (screenChange.isSceneCut || (activeBlurBoxes.isEmpty() && trackedBoxes.isEmpty())) {
+                    fastPassDone = false
                     settledTilePassDone = false
                 }
             }
             var scanGen = clipGeneration.get()
-            if (screenChange.isSceneCut && activeContext == MediaAppContext.REELS_SHORT) {
-                resetIntimateVideoState()
-                scanGen = clipGeneration.get()
+            if (screenChange.isSceneCut && isFullScreenReel) {
+                if (didScrollRecently) {
+                    resetIntimateVideoState()
+                    scanGen = clipGeneration.get()
+                } else {
+                    lastSceneSafety = null
+                    lastSceneSafetyMs = 0L
+                    staticClipEvaluated = false
+                }
             }
 
-            if (staticCleanConfirmed && screenChange.isStatic && (!isActiveVideoPlayback || screenChange.isStatic) && !didScrollRecently && (now - lastFullInferenceMs < 2_500L)) {
+            if (staticCleanConfirmed && screenChange.isStatic && !isActiveVideoPlayback && !didScrollRecently && (now - lastFullInferenceMs < 5_000L)) {
                 publishHealth {
                     it.copy(
                         lastFrameAtMillis = now,
@@ -2549,7 +2837,6 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            lastFullInferenceMs = now
 
             val bWidth = bitmap.width.toFloat()
             val bHeight = bitmap.height.toFloat()
@@ -2557,10 +2844,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             currentDetector.confidenceThreshold = sensitivity
             genderPersonDetector?.confidenceThreshold = (sensitivity + 0.02f).coerceIn(0.22f, 0.45f)
 
-            val isFullScreenReel = activeContext == MediaAppContext.REELS_SHORT
-            val allowStaticReelTiles = isFullScreenReel && screenChange.isStatic
-            val runQuadrantTiles = (!isFullScreenReel || allowStaticReelTiles) && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
-            val markSettled = runQuadrantTiles && !didScrollRecently && !screenChange.isSceneCut
+            val includePordaTiles = !isFullScreenReel
+            val includePordaSubBands = !isFullScreenReel && fastPassDone && !didScrollRecently && !screenChange.isSceneCut
+            val runQuadrantTiles = !isFullScreenReel && (didScrollRecently || screenChange.isSceneCut || activeBlurBoxes.isNotEmpty() || trackedBoxes.isNotEmpty() || !settledTilePassDone || !staticCleanConfirmed || (changedFrameCounter++ % 4 == 0))
+            val markSettled = !isFullScreenReel && includePordaSubBands && !didScrollRecently && !screenChange.isSceneCut
             val recentAudioActive = now - lastAudioScoredMs < 2_000L && lastAudioResult.score >= 0.25f
 
             val blueCastBand = bitmap.findStrongBlueCastBand()
@@ -2573,7 +2860,13 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             val filtered: com.savegaze.ml.FilteredDetections
             try {
                 // Run NudeNet + PordaV4x3 + SwiftFormer concurrently on Dispatchers.Default
-                val runSceneClassifier = intimateGuardEnabled && (!screenChange.isStatic || isActiveVideoPlayback || recentAudioActive)
+                val runSceneClassifier = intimateGuardEnabled && (
+                    if (isFullScreenReel) {
+                        lastSceneSafety == null || (now - lastSceneSafetyMs >= 1_600L) || recentAudioActive
+                    } else {
+                        !screenChange.isStatic || isActiveVideoPlayback || recentAudioActive
+                    }
+                )
                 val (baseDetections: List<Detection>, detectedPersonBoxes: List<PersonGenderBox>, detectedSceneSafety: SceneSafetyScores?) = withContext(Dispatchers.Default) {
                     val nudeJob = async {
                         currentDetector.detect(
@@ -2584,8 +2877,10 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     }
                     val genderJob = async {
                         genderPersonDetector?.detect(
-                            inferenceBitmap,
-                            includeTiles = !isFullScreenReel || allowStaticReelTiles
+                            bitmap,
+                            includeTiles = includePordaTiles,
+                            extraFocusBand = blueCastBand,
+                            includeSubBands = includePordaSubBands
                         ) ?: emptyList()
                     }
                     val safetyJob = async { if (runSceneClassifier) intimateSceneDetector?.classify(bitmap) else null }
@@ -2595,6 +2890,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 sceneSafety = detectedSceneSafety
                 if (sceneSafety != null && clipGeneration.get() == scanGen) {
                     lastSceneSafety = sceneSafety
+                    lastSceneSafetyMs = System.currentTimeMillis()
                 }
 
                 genderFilter = preferencesManager?.getGenderFilter() ?: GenderFilter.NONE
@@ -2606,8 +2902,8 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 lastGenderFilter = genderFilter
 
                 // Zoom-scan small collage/grid target-gender portraits that fall below NudeNet's 320px full-frame floor
-                detections = if (runQuadrantTiles && (!didScrollRecently || screenChange.isStatic) && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
-                    val cropBoxes = personBoxes
+                detections = if (((!isFullScreenReel && runQuadrantTiles) || blueCastBand != null) && (!didScrollRecently || screenChange.isStatic) && genderFilter != GenderFilter.NONE && personBoxes.isNotEmpty()) {
+                    val candidatePersons = personBoxes
                         .asSequence()
                         .filter { pb ->
                             val matchesGender = when (genderFilter) {
@@ -2618,14 +2914,18 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                             }
                             val hasOppositeFaceInside = when (genderFilter) {
                                 GenderFilter.FEMALE_ONLY -> baseDetections.any { d ->
-                                    d.label == com.savegaze.ml.NudeLabel.FACE_MALE && (
+                                    d.label == com.savegaze.ml.NudeLabel.FACE_MALE &&
+                                        (d.confidence >= 0.58f || pb.confidence < 0.70f || pb.oppositeConfidence >= 0.08f) &&
+                                        baseDetections.none { same -> same.label.isFace && same.label != d.label && same.box.iou(d.box) > 0.35f } && (
                                         d.box.iou(pb.box) > 0.05f ||
                                             (d.box.centerX in pb.box.x1..pb.box.x2 &&
                                                 d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
                                         )
                                 }
                                 GenderFilter.MALE_ONLY -> baseDetections.any { d ->
-                                    d.label == com.savegaze.ml.NudeLabel.FACE_FEMALE && (
+                                    d.label == com.savegaze.ml.NudeLabel.FACE_FEMALE &&
+                                        (d.confidence >= 0.58f || pb.confidence < 0.70f || pb.oppositeConfidence >= 0.08f) &&
+                                        baseDetections.none { same -> same.label.isFace && same.label != d.label && same.box.iou(d.box) > 0.35f } && (
                                         d.box.iou(pb.box) > 0.05f ||
                                             (d.box.centerX in pb.box.x1..pb.box.x2 &&
                                                 d.box.centerY in (pb.box.y1 - pb.box.height * 0.15f)..pb.box.y2)
@@ -2637,33 +2937,49 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                                 !hasOppositeFaceInside &&
                                 pb.confidence >= 0.25f &&
                                 pb.confidence > pb.oppositeConfidence * 2.0f &&
-                                pb.box.width in 70f..(bWidth * 0.38f) &&
-                                pb.box.height in 90f..(bHeight * 0.28f) &&
+                                pb.box.width in 42f..(bWidth * 0.90f) &&
+                                pb.box.height in 68f..(bHeight * 0.70f) &&
+                                !(pb.box.width > bWidth * 0.82f && pb.box.height > bHeight * 0.62f) &&
                                 baseDetections.none { d ->
-                                    !d.label.isFace &&
+                                    ((d.label.isExposed && d.confidence >= 0.28f) || (!d.label.isFace && d.confidence >= 0.50f)) &&
                                         d.box.centerX in pb.box.x1..pb.box.x2 &&
                                         d.box.centerY in pb.box.y1..pb.box.y2
                                 }
                         }
                         .sortedByDescending { it.confidence }
-                        .take(6)
-                        .map { pb ->
-                            val padX = pb.box.width * 0.12f
-                            val padY = pb.box.height * 0.12f
-                            BoundingBox(
-                                (pb.box.x1 - padX).coerceIn(0f, bWidth),
-                                (pb.box.y1 - padY).coerceIn(0f, bHeight),
-                                (pb.box.x2 + padX).coerceIn(0f, bWidth),
-                                (pb.box.y2 + padY).coerceIn(0f, bHeight)
-                            )
-                        }
                         .toList()
+                    val dedupedPersons = mutableListOf<com.savegaze.ml.PersonGenderBox>()
+                    for (pb in candidatePersons) {
+                        if (dedupedPersons.none { it.box.iou(pb.box) > 0.30f }) {
+                            dedupedPersons.add(pb)
+                            if (dedupedPersons.size >= (if (includePordaSubBands) 5 else 3)) break
+                        }
+                    }
+                    val cropBoxes = dedupedPersons.map { pb ->
+                        val padX = maxOf(pb.box.width * 0.14f, 22f)
+                        val padTop = if (pb.box.height < bHeight * 0.22f) {
+                            maxOf(pb.box.height * 0.28f, 32f)
+                        } else {
+                            maxOf(pb.box.height * 0.12f, 16f)
+                        }
+                        val padBottom = if (pb.box.height < bHeight * 0.22f) {
+                            maxOf(pb.box.height * 0.48f, 36f)
+                        } else {
+                            maxOf(pb.box.height * 0.14f, 20f)
+                        }
+                        BoundingBox(
+                            (pb.box.x1 - padX).coerceIn(0f, bWidth),
+                            (pb.box.y1 - padTop).coerceIn(0f, bHeight),
+                            (pb.box.x2 + padX).coerceIn(0f, bWidth),
+                            (pb.box.y2 + padBottom).coerceIn(0f, bHeight)
+                        )
+                    }
                     if (cropBoxes.isNotEmpty()) {
                         currentDetector.detectInRegions(
                             bitmap = inferenceBitmap,
                             regions = cropBoxes,
                             existingDetections = baseDetections,
-                            minCoveredConfidence = 0.39f
+                            minCoveredConfidence = 0.28f
                         )
                     } else {
                         baseDetections
@@ -2711,21 +3027,44 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 winOffsetX + b.x2 * winScaleX,
                 winOffsetY + b.y2 * winScaleY
             )
-            val screenCandidates = if (needsTransform) filtered.mergedBlurBoxes.map(::mapBox) else filtered.mergedBlurBoxes
+            val screenCandidatesRaw = if (needsTransform) filtered.mergedBlurBoxes.map(::mapBox) else filtered.mergedBlurBoxes
             val screenProtected = if (needsTransform) filtered.protectedFaces.map(::mapBox) else filtered.protectedFaces
             val screenMatchingFaces = if (needsTransform) matchingFaces.map { it.copy(box = mapBox(it.box)) } else matchingFaces
             val screenOppositeFaces = if (needsTransform) oppositeFaces.map { it.copy(box = mapBox(it.box)) } else oppositeFaces
             val screenMatchingPersons = if (needsTransform) matchingPersons.map(::mapBox) else matchingPersons
+            val screenPersonBoxes = if (needsTransform) personBoxes.map { it.copy(box = mapBox(it.box)) } else personBoxes
+            val screenAllFaces = if (needsTransform) filtered.faces.map { it.copy(box = mapBox(it.box)) } else filtered.faces
+            val screenToBlur = if (needsTransform) filtered.toBlur.map { it.copy(box = mapBox(it.box)) } else filtered.toBlur
             val trackScreenW = if (needsTransform) maxOf(winOffsetX + bWidth * winScaleX, resources.displayMetrics.widthPixels.toFloat()) else bWidth
             val trackScreenH = if (needsTransform) maxOf(winOffsetY + bHeight * winScaleY, resources.displayMetrics.heightPixels.toFloat()) else bHeight
 
             // Abort painting stale ONNX results if the user swiped, scrolled, or switched apps mid-scan
             if (scanGeneration.get() != myScanGen) return
+            BlurTrackerRules.updateConfirmedMaleRegions(
+                regions = confirmedMaleRegions,
+                personBoxes = screenPersonBoxes,
+                faces = screenAllFaces,
+                screenW = trackScreenW,
+                screenH = trackScreenH,
+                now = now,
+                isSceneCut = screenChange.isSceneCut,
+                topHalfCut = screenChange.topHalfCut,
+                bottomHalfCut = screenChange.bottomHalfCut
+            )
+            val screenCandidates = BlurTrackerRules.filterCandidatesAgainstConfirmedMales(
+                candidates = screenCandidatesRaw,
+                explicitFemaleParts = screenToBlur,
+                confirmedMales = confirmedMaleRegions,
+                genderFilter = genderFilter,
+                now = now
+            )
+            lastFullInferenceMs = System.currentTimeMillis()
+            if (!isFullScreenReel && !includePordaSubBands) {
+                fastPassDone = true
+            }
             if (markSettled) {
+                fastPassDone = true
                 settledTilePassDone = true
-                if (screenChange.isStatic) {
-                    staticCleanConfirmed = true
-                }
             }
 
             val boxesToApply = BlurTrackerRules.updateTrackedBoxes(
@@ -2740,8 +3079,14 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 isSceneCut = screenChange.isSceneCut,
                 didScroll = didScrollRecently && !screenChange.isStatic,
                 isCleanWindowCapture = isCleanWindowCapture,
-                matchingPersons = screenMatchingPersons
+                matchingPersons = screenMatchingPersons,
+                topHalfCut = screenChange.topHalfCut,
+                bottomHalfCut = screenChange.bottomHalfCut
             )
+
+            if (markSettled && screenChange.isStatic && boxesToApply.isEmpty() && trackedBoxes.isEmpty() && screenCandidatesRaw.isEmpty()) {
+                staticCleanConfirmed = true
+            }
 
             if (preferencesManager?.getIsEnabled() != true || isIdleOrSystemPackage(lastForegroundPackage)) {
                 trackedBoxes.clear()
@@ -2791,7 +3136,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                     (!screenChange.isStatic || (isActiveVideoPlayback && !staticClipEvaluated)) &&
                     !isSocialFeedBrowse &&
                     (activeContext != MediaAppContext.BROWSER_OR_GENERAL || lastHasSeekBarOrPlayer || isLandscapeFrame) &&
-                    now - lastClipLaunchMs >= 400L &&
+                    now - lastClipLaunchMs >= (if (activeContext == MediaAppContext.REELS_SHORT) 300L else 400L) &&
                     clipInferenceInFlight.compareAndSet(false, true)
                 ) {
                     if (screenChange.isStatic) {
@@ -2836,12 +3181,13 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                         (intimateAudioEnabled || (autoMovieAudioCastEnabled && mediaProjection != null))
                     val freshAudioScore = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.score else 0f
                     val freshAudioLabel = if (now - lastAudioScoredMs < 2_000L && audioActive) lastAudioResult.topLabel else ""
-                    val evalSafety = sceneSafety ?: if (!lastScreenIsStatic && !isActiveVideoPlayback) null else lastSceneSafety
-                    val freshClip = if (!isSocialFeedBrowse) lastClipScore?.takeIf { now - lastClipScoredMs < 2_200L } else null
+                    val evalNow = System.currentTimeMillis()
+                    val evalSafety = sceneSafety ?: if (!lastScreenIsStatic && !isActiveVideoPlayback) null else lastSceneSafety?.takeIf { evalNow - lastSceneSafetyMs < 3_000L }
+                    val freshClip = if (!isSocialFeedBrowse) lastClipScore?.takeIf { evalNow - lastClipScoredMs < 2_200L } else null
                     val hasFreshVisual = (evalSafety != null) || (freshClip != null)
                     val continuingIntimateScene = (activeContext == MediaAppContext.MOVIE_SERIES_PLAYER) &&
                         consecutiveSkipsOnSameVideo in 1..15 &&
-                        (now - lastIntimateActionMs <= 7_500L)
+                        (evalNow - lastIntimateActionMs <= 7_500L)
                     val rawSignals = IntimateSceneRules.evaluate(
                         detections = nonSyntheticDetections,
                         personBoxes = personBoxes,
@@ -2874,22 +3220,43 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                                 lastEvaluatedClipMs = lastClipScoredMs
                             }
                             consecutiveIntimateHits++
+                            lastIntimateHitMs = evalNow
                             val neededHits = if (signals.instant) 1 else 2
-                            if (consecutiveIntimateHits >= neededHits && (now - lastIntimateActionMs >= 1_400L)) {
+                            if (consecutiveIntimateHits >= neededHits && (evalNow - lastIntimateActionMs >= 1_400L)) {
                                 Log.i(TAG, "Triggering intimate action: ${signals.reason} (conf=${signals.confidence}, pkg=$activePkg)")
                                 consecutiveIntimateHits = 0
+                                lastIntimateHitMs = 0L
                                 cleanFramesSinceSkip = 0
                                 serviceScope.launch(Dispatchers.Main) {
                                     triggerIntimateAction(signals)
                                 }
+                            } else if (consecutiveIntimateHits < neededHits) {
+                                Log.i(TAG, "Intimate hit $consecutiveIntimateHits/$neededHits: ${signals.reason} (prob=${freshClip?.intimateProb}, margin=${freshClip?.margin}, pkg=$activePkg)")
                             }
                         }
                     } else {
-                        consecutiveIntimateHits = (consecutiveIntimateHits - 1).coerceAtLeast(0)
+                        val waitingForNewReelClip = isFullScreenReel && freshClip != null && lastClipScoredMs == lastEvaluatedClipMs
+                        val soloFaceCount = nonSyntheticDetections.count { it.label.isFace }
+                        val hasClearSoloFaceNow = soloFaceCount == 1 && personBoxes.size < 2 &&
+                            !rawSignals.isKissOrBedCue &&
+                            nonSyntheticDetections.any { it.label.isFace && it.confidence >= 0.45f }
+                        val preserveHit = BlurTrackerRules.shouldPreserveReelIntimateHit(
+                            isFullScreenReel = isFullScreenReel,
+                            currentHits = consecutiveIntimateHits,
+                            msSinceLastHit = evalNow - lastIntimateHitMs,
+                            hasFreshClip = freshClip != null,
+                            freshClipProb = freshClip?.intimateProb ?: 0f,
+                            freshClipMargin = freshClip?.margin ?: -1f,
+                            waitingForNewClip = waitingForNewReelClip,
+                            hasClearSoloFace = hasClearSoloFaceNow
+                        )
+                        if (!preserveHit) {
+                            consecutiveIntimateHits = (consecutiveIntimateHits - 1).coerceAtLeast(0)
+                        }
                         if (consecutiveSkipsOnSameVideo > 0 && (freshClip != null || (!isActiveVideoPlayback && sceneSafety != null))) {
                             cleanFramesSinceSkip++
                         }
-                        if ((cleanFramesSinceSkip >= 2 && (now - lastIntimateActionMs >= 1_800L)) || (now - lastIntimateActionMs >= 8_000L)) {
+                        if ((cleanFramesSinceSkip >= 2 && (evalNow - lastIntimateActionMs >= 1_800L)) || (evalNow - lastIntimateActionMs >= 8_000L)) {
                             consecutiveSkipsOnSameVideo = 0
                             cleanFramesSinceSkip = 0
                         }
@@ -2928,19 +3295,84 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         return sig
     }
 
+    private fun findActiveVideoBandY(source: Bitmap): Pair<Int, Int>? {
+        val w = source.width
+        val h = source.height
+        if (w < 100 || h < 200) return null
+        val yStart = (h * 0.10f).toInt()
+        val yEnd = (h * 0.82f).toInt()
+        val yStep = maxOf(12, h / 120)
+        val xStart = (w * 0.08f).toInt()
+        val xEnd = (w * 0.92f).toInt()
+        val xSamples = 24
+        val xStep = maxOf(1, (xEnd - xStart) / xSamples)
+
+        var bestStart = -1
+        var bestEnd = -1
+        var currStart = -1
+        var y = yStart
+        while (y < yEnd) {
+            var sum = 0f
+            var sumSq = 0f
+            var count = 0
+            var x = xStart
+            while (x < xEnd) {
+                val px = source.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                sum += luma
+                sumSq += luma * luma
+                count++
+                x += xStep
+            }
+            val mean = if (count > 0) sum / count else 0f
+            val variance = if (count > 0) (sumSq / count - mean * mean).coerceAtLeast(0f) else 0f
+            val std = kotlin.math.sqrt(variance)
+            val isBanner = (mean < 18f && std < 15f) || (mean > 138f && std < 24f)
+            if (!isBanner) {
+                if (currStart < 0) currStart = y
+                if (y - currStart > bestEnd - bestStart) {
+                    bestStart = currStart
+                    bestEnd = y
+                }
+            } else {
+                currStart = -1
+            }
+            y += yStep
+        }
+        val bandH = bestEnd - bestStart
+        return if (bestStart >= 0 && bandH >= (h * 0.24f).toInt() && bandH < (h * 0.90f).toInt()) {
+            bestStart to bestEnd
+        } else {
+            null
+        }
+    }
+
     private fun createCenterSquareClipCrop(source: Bitmap, faceBoxes: List<BoundingBox> = emptyList()): Bitmap? {
         return try {
             val w = source.width
             val h = source.height
-            // On widescreen cinema (e.g. 21:9 movies), trim horizontal top/bottom letterbox bars before cropping
-            val activeTop = if (w >= h * 1.45f) (h * 0.10f).toInt() else 0
-            val activeH = (h - activeTop * 2).coerceAtLeast(1)
-            val cropSize = minOf(w, activeH).coerceAtLeast(1)
-            val primaryBoxes = if (faceBoxes.size > 2) {
-                faceBoxes.sortedByDescending { it.width * it.height }.take(2)
-            } else {
-                faceBoxes
+            val (activeTop, activeBottom) = when {
+                // On widescreen cinema (e.g. 21:9 movies), trim horizontal top/bottom letterbox bars before cropping
+                w >= h * 1.45f -> {
+                    val pad = (h * 0.10f).toInt()
+                    pad to (h - pad)
+                }
+                // On portrait Reels, trim solid black letterbox bars and uniform bright/gray meme header/footer banners
+                h > w * 1.25f -> findActiveVideoBandY(source) ?: (0 to h)
+                else -> 0 to h
             }
+            val activeH = (activeBottom - activeTop).coerceAtLeast(1)
+            val activeBoxes = faceBoxes.filter { it.centerY in activeTop.toFloat()..activeBottom.toFloat() }
+                .ifEmpty { faceBoxes }
+            val primaryBoxes = if (activeBoxes.size > 2) {
+                activeBoxes.sortedByDescending { it.width * it.height }.take(2)
+            } else {
+                activeBoxes
+            }
+            val cropSize = minOf(w, activeH).coerceAtLeast(1)
             val cropX = if (primaryBoxes.isNotEmpty() && w > cropSize) {
                 val centerFocus = primaryBoxes.map { it.centerX }.average().toFloat()
                 (centerFocus - cropSize / 2f).toInt().coerceIn(0, w - cropSize)
@@ -2949,7 +3381,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
             }
             val cropY = if (primaryBoxes.isNotEmpty() && activeH > cropSize) {
                 val centerFocusY = primaryBoxes.map { it.centerY }.average().toFloat()
-                (centerFocusY - cropSize / 2f).toInt().coerceIn(activeTop, (h - cropSize).coerceAtLeast(activeTop))
+                (centerFocusY - cropSize / 2f).toInt().coerceIn(activeTop, (activeBottom - cropSize).coerceAtLeast(activeTop))
             } else {
                 (activeTop + (activeH - cropSize) / 2).coerceIn(0, (h - cropSize).coerceAtLeast(0))
             }
@@ -3099,6 +3531,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 lastEvaluatedClipMs = 0L
                 lastClipLaunchMs = 0L
                 lastSceneSafety = null
+                lastSceneSafetyMs = 0L
                 lastAudioScoredMs = 0L
                 consecutiveIntimateHits = 0
                 consecutiveAudioHits = 0
@@ -3190,6 +3623,7 @@ class SaveGazeAccessibilityService : AccessibilityService() {
                 lastEvaluatedClipMs = 0L
                 lastClipLaunchMs = 0L
                 lastSceneSafety = null
+                lastSceneSafetyMs = 0L
                 lastAudioScoredMs = 0L
                 consecutiveIntimateHits = 0
                 consecutiveAudioHits = 0
@@ -3425,8 +3859,14 @@ class SaveGazeAccessibilityService : AccessibilityService() {
         }
         scanGeneration.incrementAndGet()
         trackedBoxes.clear()
+        confirmedMaleRegions.clear()
         activeBlurBoxes = emptyList()
         lastScreenSignature = null
+        inSocialMediaDetail = false
+        socialBrowseStreak = 0
+        lastIntimateHitMs = 0L
+        fastPassDone = false
+        settledTilePassDone = false
         staticCleanConfirmed = false
         windowShotFallbackUntilByPkg.clear()
         windowShotFailStreakByPkg.clear()

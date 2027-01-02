@@ -363,6 +363,52 @@ object ContentGuardRules {
         return if (cls.startsWith(".")) "$pkg/$pkg$cls" else "$pkg/$cls"
     }
 
+    data class BankingUsageEvent(
+        val packageName: String,
+        val isResumed: Boolean,
+        val timestampMs: Long
+    )
+
+    fun isTransientBankingOverlayPackage(pkg: String?): Boolean {
+        val lower = pkg?.trim()?.lowercase().orEmpty()
+        if (lower.isEmpty()) return false
+        return lower == "com.android.systemui" ||
+            lower.contains("permissioncontroller") ||
+            lower.contains("inputmethod") ||
+            lower.contains("keyboard") ||
+            lower.contains("gboard") ||
+            lower.contains("honeyboard") ||
+            lower.contains("biometrics") ||
+            lower == "com.google.android.gms" ||
+            lower == "com.android.intentresolver" ||
+            lower == "android"
+    }
+
+    fun resolveBankingForegroundPackage(
+        currentForegroundPkg: String?,
+        events: List<BankingUsageEvent>,
+        ownPkg: String
+    ): String? {
+        var active = currentForegroundPkg
+        for (ev in events) {
+            if (!ev.isResumed || ev.packageName.isBlank()) continue
+            if (!isTransientBankingOverlayPackage(ev.packageName)) {
+                active = ev.packageName
+            } else if (active == null || isAllowedDuringBankingPause(active, ownPkg)) {
+                active = ev.packageName
+            }
+        }
+        return active
+    }
+
+    fun isLocalNetworkVpnExemptPackage(pkg: String?): Boolean {
+        val p = pkg?.trim()?.lowercase().orEmpty()
+        if (p.isEmpty()) return false
+        return ContentGuardLists.LOCAL_NETWORK_EXEMPT_PACKAGES.any { it.equals(p, ignoreCase = true) } ||
+            p == "zank.remote" ||
+            p.startsWith("zank.remote.")
+    }
+
     fun isAllowedDuringBankingPause(pkg: String?, ownPkg: String): Boolean {
         if (pkg.isNullOrBlank()) return true
         val p = pkg.trim()
@@ -418,14 +464,17 @@ object ContentGuardRules {
         return ContentGuardLists.TRUSTED_FINANCE_PACKAGES.any { it.equals(p, ignoreCase = true) }
     }
 
+    fun isVpnTemporaryPausePackage(pkg: String?): Boolean =
+        isTrustedFinanceApp(pkg) || isLocalNetworkVpnExemptPackage(pkg)
+
     /**
      * Keeps the temporary VPN pause active while transient payment overlays (IME keyboard,
-     * biometric prompt, permission dialog, SMS OTP autofill) appear over a banking app.
+     * biometric prompt, permission dialog, SMS OTP autofill) appear over a banking or LAN app.
      */
     fun shouldKeepFinanceVpnPause(pkg: String?): Boolean {
         val p = pkg?.trim().orEmpty()
         if (p.isEmpty()) return true
-        if (isTrustedFinanceApp(p)) return true
+        if (isVpnTemporaryPausePackage(p)) return true
         val lower = p.lowercase()
         return lower == "com.android.systemui" ||
             lower.contains("inputmethod") ||
@@ -447,6 +496,8 @@ object ContentGuardRules {
         if (raw.isEmpty() || raw.length > 64) return false
         val primary = raw.substringBefore(',').substringBefore('\n').trim()
         return ContentGuardLists.TRUSTED_FINANCE_APP_LABELS.any { lbl ->
+            primary == lbl || primary.startsWith("$lbl (") || primary.startsWith("$lbl:")
+        } || ContentGuardLists.LOCAL_NETWORK_EXEMPT_APP_LABELS.any { lbl ->
             primary == lbl || primary.startsWith("$lbl (") || primary.startsWith("$lbl:")
         }
     }

@@ -336,13 +336,12 @@ fun HomeScreen(
                 hasUsageAccess = BankingLockForegroundService.hasUsageAccess(context)
                 hasOverlayPerm = BankingLockForegroundService.hasOverlayPermission(context)
                 canAutoResume = SaveGazeAccessibilityService.canAutoResumeAccessibility(context)
-                if (BankingLockForegroundService.isBankingPausePersistedActive(context) &&
-                    !enabledNow &&
-                    !BankingLockForegroundService.isRunningFlow.value &&
-                    hasUsageAccess &&
-                    hasOverlayPerm
+                if (enabledNow && (
+                    BankingLockForegroundService.isBankingPausePersistedActive(context) ||
+                        BankingLockForegroundService.isRunningFlow.value
+                    )
                 ) {
-                    BankingLockForegroundService.start(context)
+                    BankingLockForegroundService.stop(context)
                 }
             }
         }

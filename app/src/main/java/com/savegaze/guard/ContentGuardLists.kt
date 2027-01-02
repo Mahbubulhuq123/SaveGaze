@@ -233,7 +233,33 @@ object ContentGuardLists {
         "nagad", "নগদ",
         "upay", "উপায়",
         "cellfin", "citytouch", "city touch",
-        "astha", "skybanking", "ok wallet", "mcash", "myprime", "tap",
+        "astha", "skybanking", "ok wallet", "mcash", "myprime", "tap wallet", "trust axiata pay",
         "google wallet", "gpay", "paypal", "paytm", "phonepe"
+    )
+
+    val LOCAL_NETWORK_EXEMPT_PACKAGES: Set<String> = setOf(
+        "zank.remote",
+        "zank.remote.plugin",
+        "zank.remote.plugin.test",
+        "com.yablio.sendfilestotv",
+        "com.google.android.tv.remote",
+        "com.google.android.tv.remote.service",
+        "com.samsung.android.oneconnect",
+        "com.xiaomi.mitv.phone.tvassistant",
+        "com.lge.app1",
+        "com.roku.remote",
+        "com.amazon.storm.lightning.client.aosp",
+        "com.sony.tvsideview.phone",
+        "codematics.universal.tv.remote.control",
+        "com.cetusplay.remotephone"
+    )
+
+    val LOCAL_NETWORK_EXEMPT_APP_LABELS: Set<String> = setOf(
+        "zank remote",
+        "zank",
+        "send files to tv",
+        "google tv",
+        "smartthings",
+        "tv remote"
     )
 }

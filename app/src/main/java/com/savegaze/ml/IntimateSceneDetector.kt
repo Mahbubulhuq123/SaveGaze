@@ -56,6 +56,22 @@ object IntimateSceneRules {
         NudeLabel.MALE_BREAST_EXPOSED
     )
 
+    private fun deduplicateOverlappingFaces(faces: List<Detection>): List<Detection> {
+        if (faces.size <= 1) return faces
+        val kept = mutableListOf<Detection>()
+        for (cand in faces.sortedByDescending { it.confidence }) {
+            val isDuplicate = kept.any { ex ->
+                val avgW = (ex.box.width + cand.box.width) / 2f
+                val maxH = max(ex.box.height, cand.box.height)
+                val vDiff = abs(ex.box.centerY - cand.box.centerY)
+                val dist = hypot(ex.box.centerX - cand.box.centerX, ex.box.centerY - cand.box.centerY)
+                cand.box.iou(ex.box) > 0.35f || (avgW > 1f && dist < avgW * 0.30f && vDiff < maxH * 0.30f)
+            }
+            if (!isDuplicate) kept.add(cand)
+        }
+        return kept
+    }
+
     fun hasCloseUpKissingOrEmbrace(
         faces: List<Detection>,
         personBoxes: List<PersonGenderBox>,
@@ -79,6 +95,7 @@ object IntimateSceneRules {
                     val vDiff = abs(f1.box.centerY - f2.box.centerY)
                     val maxH = max(f1.box.height, f2.box.height)
                     val dist = hypot(f1.box.centerX - f2.box.centerX, f1.box.centerY - f2.box.centerY)
+                    if (f1.box.iou(f2.box) > 0.35f || dist < avgW * 0.30f) continue
 
                     // Direct kissing / touching cheeks proximity (tight overlap/gap to prevent false triggers on distant talking heads)
                     if (hGap <= avgW * 0.08f && vDiff <= maxH * 0.55f && dist <= avgW * 1.15f) {
@@ -263,7 +280,7 @@ object IntimateSceneRules {
         clipNakedCoupleMargin: Float = -1f
     ): IntimateSignals {
         val explicitThresh = sensitivity.coerceIn(0.26f, 0.45f)
-        val faces = detections.filter { it.label.isFace }
+        val faces = deduplicateOverlappingFaces(detections.filter { it.label.isFace })
         val bodyDetections = detections.filter { det ->
             !det.label.isFace && faces.none { f -> det.box.iou(f.box) > 0.35f }
         }
@@ -339,11 +356,17 @@ object IntimateSceneRules {
         val hasHumanCue = faces.isNotEmpty() || personBoxes.isNotEmpty() || hasSemiNude || nsfwProb >= 0.16f
         if (isSocialReel) {
             val twoOrMorePeople = faces.size >= 2 || personBoxes.size >= 2
-            val reelClosePairClip = kissOrBedCue && clipKissProb >= 0.82f && clipMargin >= 0.035f
-            val reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.86f && clipMargin >= 0.042f
+            val hasSoloMaleOnlyCue = !twoOrMorePeople && !kissOrBedCue &&
+                personBoxes.none { it.gender == PersonGender.FEMALE && it.confidence >= 0.35f } &&
+                (faces.any { it.label == NudeLabel.FACE_MALE && it.confidence >= 0.24f } ||
+                    personBoxes.any { it.gender == PersonGender.MALE && it.confidence >= 0.25f })
+            val hasClearSoloUprightFace = (!twoOrMorePeople && faces.any { it.confidence >= 0.30f }) || hasSoloMaleOnlyCue
+            val reelClosePairClip = kissOrBedCue && clipKissProb >= 0.74f && clipMargin >= 0.010f
+            val reelTwoPersonClip = twoOrMorePeople && clipKissProb >= 0.75f && clipMargin >= 0.011f
+            val reelOccludedKissClip = !hasClearSoloUprightFace && clipKissProb >= 0.74f && clipMargin >= 0.011f
             val reelMergedPairKiss = !twoOrMorePeople && faces.isNotEmpty() && personBoxes.isNotEmpty() &&
                 nsfwProb >= 0.30f && clipKissProb >= 0.90f && clipMargin >= 0.050f
-            if (reelClosePairClip || reelTwoPersonClip || reelMergedPairKiss) {
+            if (reelClosePairClip || reelTwoPersonClip || reelOccludedKissClip || reelMergedPairKiss) {
                 return IntimateSignals(
                     triggered = true,
                     instant = false,

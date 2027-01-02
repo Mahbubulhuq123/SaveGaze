@@ -18,6 +18,7 @@ class SaveGazePackageReplacedReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                BankingLockForegroundService.stop(context.applicationContext)
                 val prefs = PreferencesManager(context.applicationContext)
                 if (prefs.getWebsiteBlockerEnabled() && VpnService.prepare(context) == null) {
                     runCatching { SaveGazeVpnService.start(context.applicationContext) }

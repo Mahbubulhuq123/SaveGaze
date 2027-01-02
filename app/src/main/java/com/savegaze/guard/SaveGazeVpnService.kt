@@ -291,6 +291,7 @@ class SaveGazeVpnService : VpnService() {
         val builder = Builder()
             .setSession("SaveGaze DNS Shield")
             .setBlocking(true)
+            .allowBypass()
             .setMtu(1500)
             .addAddress(VPN_ADDR, 24)
             .addDnsServer(VPN_DNS)
@@ -315,6 +316,21 @@ class SaveGazeVpnService : VpnService() {
         for (finPkg in ContentGuardLists.TRUSTED_FINANCE_PACKAGES) {
             try {
                 builder.addDisallowedApplication(finPkg)
+            } catch (_: Exception) {
+                // App not installed on this device
+            }
+        }
+        val localExemptPkgs = ContentGuardLists.LOCAL_NETWORK_EXEMPT_PACKAGES.toMutableSet()
+        runCatching {
+            packageManager.getInstalledApplications(0).forEach { app ->
+                if (ContentGuardRules.isLocalNetworkVpnExemptPackage(app.packageName)) {
+                    localExemptPkgs.add(app.packageName)
+                }
+            }
+        }
+        for (localPkg in localExemptPkgs) {
+            try {
+                builder.addDisallowedApplication(localPkg)
             } catch (_: Exception) {
                 // App not installed on this device
             }

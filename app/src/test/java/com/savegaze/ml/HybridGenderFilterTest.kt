@@ -1391,6 +1391,36 @@ class HybridGenderFilterTest {
                 faceIsWarmNatural = true
             )
         )
+        // Qazi shaded cream trousers (yellowish beige cloth: G-B jumps above refGB while Cr drops below refCr)
+        assertFalse(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 143f,
+                cb = 113f,
+                cr = 142f,
+                gMinusB = 22f,
+                refY = 165f,
+                refCb = 117f,
+                refCr = 147f,
+                refGB = 9f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+        // Real bare legs matching face tone
+        assertTrue(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 77f,
+                cb = 109f,
+                cr = 148f,
+                gMinusB = 26f,
+                refY = 77f,
+                refCb = 109f,
+                refCr = 148f,
+                refGB = 26f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
     }
 
     @Test
@@ -1583,5 +1613,832 @@ class HybridGenderFilterTest {
             blurFaces = false
         )
         assertFalse("Weak ambiguous Porda FEMALE 0.27/0.12 gym man must NOT flicker blur in FEMALE_ONLY", resGym.hasNsfwContent)
+    }
+
+    @Test
+    fun v540MultiWomanLegsBacksideAndSeamFaceFixes() {
+        // 1. FullPersonBox unions shorter upper-torso + full-body Porda FEMALE boxes so bare legs stay covered
+        val leftUpper = PersonGenderBox(PersonGender.FEMALE, 0.96f, BoundingBox(92f, 940f, 314f, 1304f), 0.007f)
+        val leftFull = PersonGenderBox(PersonGender.FEMALE, 0.62f, BoundingBox(102f, 1016f, 318f, 1624f), 0.007f)
+        val leftFace = Detection(NudeLabel.FACE_FEMALE, 0.72f, BoundingBox(195f, 978f, 286f, 1062f))
+        val leftBreast = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.42f, BoundingBox(184f, 1104f, 340f, 1270f))
+
+        // 2. Adjacent second woman + man on right
+        val midWoman = PersonGenderBox(PersonGender.FEMALE, 0.85f, BoundingBox(348f, 1026f, 611f, 1756f), 0.001f)
+        val midFace = Detection(NudeLabel.FACE_FEMALE, 0.64f, BoundingBox(415f, 1048f, 502f, 1126f))
+        val midBreast = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.48f, BoundingBox(343f, 1135f, 503f, 1303f))
+        val rightMan = PersonGenderBox(PersonGender.MALE, 0.95f, BoundingBox(701f, 874f, 1049f, 1295f), 0.001f)
+        val rightMaleFace = Detection(NudeLabel.FACE_MALE, 0.60f, BoundingBox(746f, 923f, 856f, 1023f))
+
+        val multi = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(leftFace, leftBreast, midFace, midBreast, rightMaleFace),
+            personDetections = listOf(leftUpper, leftFull, midWoman, rightMan),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Both women should trigger blur", multi.hasNsfwContent)
+        assertTrue("Left woman leg region must be covered by unioned fullPersonBox", multi.mergedBlurBoxes.any { it.centerX < 340f && it.y2 >= 1620f })
+        assertTrue("Middle woman must also be covered", multi.mergedBlurBoxes.any { it.x2 >= 500f && it.y2 >= 1700f })
+        assertFalse("Man on right must NOT be covered by blur", multi.mergedBlurBoxes.any { it.x2 > 760f })
+
+        // 3. Headless confirmed female with low-confidence BUTTOCKS_EXPOSED (0.22f) triggers blur; isolated feet stay unblurred
+        val backWoman = PersonGenderBox(PersonGender.FEMALE, 0.48f, BoundingBox(60f, 1060f, 390f, 1650f), 0.01f)
+        val backButtocks = Detection(NudeLabel.BUTTOCKS_EXPOSED, 0.22f, BoundingBox(158f, 1290f, 300f, 1417f))
+        val backRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(backButtocks),
+            personDetections = listOf(backWoman),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Headless confirmed female with BUTTOCKS_EXPOSED 0.22 must blur", backRes.hasNsfwContent)
+        assertTrue(backRes.mergedBlurBoxes.first().let { it.y1 <= 1250f && it.y2 >= 1650f })
+
+        val isolatedFeet = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(Detection(NudeLabel.FEET_EXPOSED, 0.30f, BoundingBox(200f, 1700f, 320f, 1820f))),
+            personDetections = emptyList(),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Isolated FEET_EXPOSED without confirmed female must NOT blur", isolatedFeet.hasNsfwContent)
+
+        // 4. suppressOverlappingOppositeFaces prefers FACE_FEMALE 0.32 over FACE_MALE 0.61 when decisive Porda FEMALE + chest cue exists
+        val sareePBox = PersonGenderBox(PersonGender.FEMALE, 0.31f, BoundingBox(300f, 813f, 672f, 1301f), 0.004f)
+        val sareeMale = Detection(NudeLabel.FACE_MALE, 0.61f, BoundingBox(470f, 941f, 596f, 1050f))
+        val sareeFemale = Detection(NudeLabel.FACE_FEMALE, 0.32f, BoundingBox(478f, 955f, 585f, 1063f))
+        val sareeChest = Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.27f, BoundingBox(317f, 1080f, 550f, 1308f))
+        val resolvedFaces = NudeNetDetector.suppressOverlappingOppositeFaces(
+            faces = listOf(sareeMale, sareeFemale),
+            personDetections = listOf(sareePBox),
+            rawNsfwParts = listOf(sareeChest)
+        )
+        assertEquals(1, resolvedFaces.size)
+        assertEquals(NudeLabel.FACE_FEMALE, resolvedFaces.first().label)
+
+        // 5. applyNms keeps uncropped full-body FEMALE (0.562, y2=2019) over overlapping cropped middle tile (0.755, y2=1757)
+        val uncroppedFull = PersonGenderBox(PersonGender.FEMALE, 0.562f, BoundingBox(320f, 1120f, 680f, 2019f), 0.002f, fromCroppedTile = false)
+        val croppedMid = PersonGenderBox(PersonGender.FEMALE, 0.755f, BoundingBox(320f, 1120f, 680f, 1757f), 0.002f, fromCroppedTile = true)
+        val keptPersons = GenderPersonDetector.applyNms(listOf(croppedMid, uncroppedFull))
+        assertEquals(1, keptPersons.size)
+        assertEquals(2019f, keptPersons.first().box.y2, 0.5f)
+        assertFalse(keptPersons.first().fromCroppedTile)
+
+        // 6. isVerticalTileSeamSliver drops midR 68px edge sliver while keeping real interior person
+        assertTrue(
+            GenderPersonDetector.isVerticalTileSeamSliver(
+                box = BoundingBox(453f, 1586f, 521f, 1774f),
+                tileX = 453,
+                tileRight = 1080,
+                overlapMinX = 453.6f,
+                overlapMaxX = 626.4f
+            )
+        )
+        assertFalse(
+            GenderPersonDetector.isVerticalTileSeamSliver(
+                box = BoundingBox(603f, 1349f, 782f, 1579f),
+                tileX = 453,
+                tileRight = 1080,
+                overlapMinX = 453.6f,
+                overlapMaxX = 626.4f
+            )
+        )
+
+        // 7. updateTrackedBoxes evicts stale B&W box when FACE_MALE 0.50f appears inside it (IoU < 0.08)
+        val staleTracked = mutableListOf(
+            com.savegaze.service.BlurTrackerRules.TrackedBox(
+                box = BoundingBox(450f, 1104f, 1127f, 1979f),
+                lastSeenMs = 1_000L
+            )
+        )
+        val maleFaceInside = Detection(NudeLabel.FACE_MALE, 0.50f, BoundingBox(746f, 1120f, 856f, 1220f))
+        val afterEvict = com.savegaze.service.BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = staleTracked,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = listOf(maleFaceInside),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_200L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertTrue("Stale B&W box containing FACE_MALE 0.50 must be evicted", afterEvict.isEmpty())
+
+        // 8. Ponytail-split bare back passes isHeadlessFemaleBackOrBodyExposed while high-skin background rejects
+        assertTrue(
+            com.savegaze.util.ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.13f,
+                lowerBackFrac = 0.22f,
+                shoulderSpanFrac = 0.37f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.05f,
+                centerCoreFrac = 0.15f
+            )
+        )
+        assertFalse(
+            com.savegaze.util.ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.13f,
+                lowerBackFrac = 0.22f,
+                shoulderSpanFrac = 0.37f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.50f,
+                centerCoreFrac = 0.15f
+            )
+        )
+
+        // 9. Multi-woman filterDetectionsPure with 4 female clusters emits 4 separate blur boxes
+        val fourWomenPersons = listOf(
+            PersonGenderBox(PersonGender.FEMALE, 0.90f, BoundingBox(50f, 100f, 220f, 450f), 0.01f),
+            PersonGenderBox(PersonGender.FEMALE, 0.92f, BoundingBox(280f, 100f, 450f, 450f), 0.01f),
+            PersonGenderBox(PersonGender.FEMALE, 0.88f, BoundingBox(520f, 100f, 690f, 450f), 0.01f),
+            PersonGenderBox(PersonGender.FEMALE, 0.85f, BoundingBox(760f, 100f, 940f, 450f), 0.01f)
+        )
+        val fourWomenDets = listOf(
+            Detection(NudeLabel.FACE_FEMALE, 0.80f, BoundingBox(100f, 110f, 170f, 180f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.55f, BoundingBox(90f, 210f, 180f, 290f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.82f, BoundingBox(330f, 110f, 400f, 180f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.52f, BoundingBox(320f, 210f, 410f, 290f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.78f, BoundingBox(570f, 110f, 640f, 180f)),
+            Detection(NudeLabel.FEET_EXPOSED, 0.40f, BoundingBox(570f, 380f, 640f, 440f)),
+            Detection(NudeLabel.FACE_FEMALE, 0.76f, BoundingBox(810f, 110f, 880f, 180f)),
+            Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.48f, BoundingBox(800f, 210f, 890f, 290f))
+        )
+        val fourWomenResult = NudeNetDetector.filterDetectionsPure(
+            detections = fourWomenDets,
+            personDetections = fourWomenPersons,
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertEquals(4, fourWomenResult.mergedBlurBoxes.size)
+    }
+
+    @Test
+    fun v546WoodWallDiscountAndDuplicateFaceCutoutSuppression() {
+        // 1. Background-matched wood wall shoulder zeroes Qazi's false shoulder match while keeping Kashish's real bare shoulder
+        assertEquals(
+            0f,
+            com.savegaze.util.ExposureAndFacialHairRules.discountBackgroundMatchedShoulder(0.493f, 0.616f),
+            0.0001f
+        )
+        assertEquals(
+            0.478f,
+            com.savegaze.util.ExposureAndFacialHairRules.discountBackgroundMatchedShoulder(0.478f, 0.0f),
+            0.0001f
+        )
+
+        // 2. Cream/beige jacket against high-skin wood wall background (bg=0.831) must not trigger headless bare-back blur
+        assertFalse(
+            com.savegaze.util.ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.43f,
+                lowerBackFrac = 0.537f,
+                shoulderSpanFrac = 0.525f,
+                legsFrac = 0.879f,
+                bgSkinFrac = 0.831f,
+                centerCoreFrac = 0.432f
+            )
+        )
+
+        // 3. Kashish Kapoor duplicate shifted global face (0.21) is dropped in favor of sharp crop face (0.80)
+        val sharpFace = Detection(NudeLabel.FACE_FEMALE, 0.80f, BoundingBox(229f, 1382f, 289f, 1438f))
+        val shiftedLowConfFace = Detection(NudeLabel.FACE_FEMALE, 0.21f, BoundingBox(219f, 1404f, 304f, 1498f))
+        val deduped = NudeNetDetector.suppressContainedSameGenderFaces(listOf(shiftedLowConfFace, sharpFace))
+        assertEquals(1, deduped.size)
+        assertEquals(sharpFace.box, deduped.first().box)
+
+        // Protected face cutout in filterDetectionsPure uses only sharp jawline face, never covering upper chest
+        val filtered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                sharpFace,
+                shiftedLowConfFace,
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.72f, BoundingBox(208f, 1479f, 274f, 1540f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.83f, BoundingBox(131f, 1335f, 367f, 1747f), 0.0f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertEquals(1, filtered.protectedFaces.size)
+        assertTrue("Protected face bottom must stop at jawline (<= 1430), got ${filtered.protectedFaces.first()}", filtered.protectedFaces.first().y2 <= 1430f)
+    }
+
+    @Test
+    fun v551LockupIpCollegeAndQaziFixes() {
+        // 1. Weak cropped-tile M (0.29/0.20) must not poison decisive uncropped F (0.84/0.01) (Nehal Chudasama)
+        val nehalUncropped = PersonGenderBox(PersonGender.FEMALE, 0.84f, BoundingBox(666f, 1063f, 928f, 1445f), 0.01f, fromCroppedTile = false)
+        val weakCroppedMale = PersonGenderBox(PersonGender.MALE, 0.29f, BoundingBox(736f, 1064f, 932f, 1313f), 0.20f, fromCroppedTile = true)
+        val nehalNms = GenderPersonDetector.applyNms(listOf(nehalUncropped, weakCroppedMale))
+        assertEquals(1, nehalNms.size)
+        assertEquals(PersonGender.FEMALE, nehalNms[0].gender)
+        assertEquals(0.01f, nehalNms[0].oppositeConfidence, 0.0001f)
+
+        // 2. Kashish chest-shifted weak global ghost face dropped & never emits a chest protectedFaces hole
+        val kashishSharp = Detection(NudeLabel.FACE_FEMALE, 0.81f, BoundingBox(228f, 425f, 287f, 480f))
+        val kashishChestGhost = Detection(NudeLabel.FACE_FEMALE, 0.19f, BoundingBox(216f, 466f, 308f, 563f))
+        val kashishDedup = NudeNetDetector.suppressContainedSameGenderFaces(listOf(kashishChestGhost, kashishSharp))
+        assertEquals(1, kashishDedup.size)
+        assertEquals(kashishSharp.box, kashishDedup[0].box)
+
+        // Even if ghost flipped to opposite gender (FACE_MALE), protectedFaces must not cut a hole on her chest
+        val kashishMaleGhost = Detection(NudeLabel.FACE_MALE, 0.19f, BoundingBox(216f, 466f, 308f, 563f))
+        val kashishFiltered = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                kashishSharp,
+                kashishMaleGhost,
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.70f, BoundingBox(207f, 522f, 274f, 585f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.93f, BoundingBox(127f, 379f, 349f, 803f), 0.0f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Weak chest ghost must not emit a protectedFaces cutout hole", kashishFiltered.protectedFaces.none { it.y2 > 500f })
+
+        // 3. Giant background sunglasses man floating far above Qazi rejected by anatomy & Step 2.5 merge
+        val bgGiantFace = BoundingBox(655f, 387f, 1013f, 733f)
+        val qaziBody = BoundingBox(542f, 954f, 925f, 1773f)
+        assertFalse(ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(bgGiantFace, qaziBody))
+        val mergedGiantRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.35f, bgGiantFace),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.50f, BoundingBox(620f, 1180f, 790f, 1340f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.78f, qaziBody, 0.05f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Giant background face floating 221px above Qazi must not merge into his torso", mergedGiantRes.hasNsfwContent)
+
+        // 4. Close-tie overridden MALE:0.44/0.55 Porda box with single weak FEMALE_BREAST_COVERED stays unblurred
+        val closeTieMale = PersonGenderBox(PersonGender.MALE, 0.44f, BoundingBox(558f, 939f, 897f, 1807f), 0.55f)
+        val qaziTieRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.80f, BoundingBox(649f, 1023f, 746f, 1119f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.42f, BoundingBox(620f, 1180f, 790f, 1340f))
+            ),
+            personDetections = listOf(closeTieMale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Close-tie MALE:0.44/0.55 with single weak jacket fold must stay unblurred", qaziTieRes.hasNsfwContent)
+
+        // 5. Shaded cream trousers, wood-wall arm strip, and hair-draped deep V-neck rules
+        assertFalse(
+            ExposureAndFacialHairRules.matchesFaceCalibratedColorSkin(
+                yLuma = 124f,
+                cb = 106.4f,
+                cr = 146.7f,
+                gMinusB = 32f,
+                refY = 150.8f,
+                refCb = 113.2f,
+                refCr = 150.2f,
+                refGB = 16f,
+                useStageLit = false,
+                faceIsWarmNatural = true
+            )
+        )
+        assertTrue(ExposureAndFacialHairRules.isArmStripBackgroundWall(0.32f))
+        assertFalse(ExposureAndFacialHairRules.isArmStripBackgroundWall(0.18f))
+        assertTrue(ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.143f, 0.656f, 0.730f, 0.009f, 0.007f))
+
+        // 6. Wide portrait Reel without split boundary (IP College) extends past torso pBox; split-screen clamps
+        assertFalse(
+            NudeNetDetector.shouldClampWideTorsoOnly(
+                isWideSplitScreenSubject = true,
+                hasFullPersonWidth = true,
+                hasBitmap = true,
+                hasSplitBoundaryBelowPBox = false
+            )
+        )
+        assertTrue(
+            NudeNetDetector.shouldClampWideTorsoOnly(
+                isWideSplitScreenSubject = true,
+                hasFullPersonWidth = true,
+                hasBitmap = true,
+                hasSplitBoundaryBelowPBox = true
+            )
+        )
+    }
+
+    @Test
+    fun v552ZankSplitScreenArmorAndCgiFixes() {
+        // 1. Uncropped Porda MALE 0.40/0.00 must NOT be overridden by covered-only FEMALE_BREAST_COVERED (US Agent)
+        val usAgentMale = PersonGenderBox(PersonGender.MALE, 0.40f, BoundingBox(360f, 890f, 770f, 1780f), 0.00f, fromCroppedTile = false)
+        val usAgentRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.61f, BoundingBox(534f, 927f, 655f, 1041f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.53f, BoundingBox(475f, 1100f, 603f, 1200f))
+            ),
+            personDetections = listOf(usAgentMale),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Uncropped Porda MALE 0.40/0.00 with covered-only chest box must stay unblurred", usAgentRes.hasNsfwContent)
+
+        // 2. Shadowed-chin off-shoulder woman (p1_t8) blurs; modest embroidered kurti (p1_end2) stays unblurred
+        assertTrue(ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.044f, 0.343f, 0.516f, 0.186f, 0f))
+        assertFalse(ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(0.013f, 0.451f, 0.626f, 0.108f, 0f))
+
+        // 3. Smooth 3D shirtless male CGI torso & 3D medical pink liver cells are rejected while real photos pass
+        assertTrue(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.882f,
+                insideUniqueColors = 48,
+                outerZeroDiffRatio = 0.25f,
+                outerDominantBgRatio = 0.20f,
+                hasConfidentRealFace = false
+            )
+        )
+        assertFalse(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.547f,
+                insideUniqueColors = 81,
+                outerZeroDiffRatio = 0.25f,
+                outerDominantBgRatio = 0.20f,
+                hasConfidentRealFace = false
+            )
+        )
+        assertTrue(SyntheticImageRules.isLikelyMedicalOrCellIllustration(0.053f, 0.156f, 0.593f))
+        assertFalse(SyntheticImageRules.isLikelyMedicalOrCellIllustration(0.016f, 0.001f, 0.547f))
+
+        // 4. Orphan UNKNOWN BUTTOCKS_EXPOSED 0.28 stays unblurred (sitting tan dog); headless confirmed FEMALE 0.22 blurs
+        val orphanDogRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(Detection(NudeLabel.BUTTOCKS_EXPOSED, 0.28f, BoundingBox(129f, 1335f, 241f, 1549f))),
+            personDetections = emptyList(),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Orphan UNKNOWN BUTTOCKS_EXPOSED 0.28 must stay unblurred", orphanDogRes.hasNsfwContent)
+        val confirmedFemaleBackRes = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(Detection(NudeLabel.BUTTOCKS_EXPOSED, 0.22f, BoundingBox(158f, 1290f, 300f, 1417f))),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.78f, BoundingBox(120f, 960f, 340f, 1650f), 0.01f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertTrue("Headless confirmed FEMALE BUTTOCKS_EXPOSED 0.22 must still blur", confirmedFemaleBackRes.hasNsfwContent)
+
+        // 5. Split-screen half-panel cut detects bottomHalfCut while top half stays static
+        val sig1 = IntArray(196) { 0xFF606060.toInt() }
+        val sig2 = sig1.copyOf()
+        for (i in 98 until 196) sig2[i] = 0xFF2080E0.toInt()
+        val halfCut = com.savegaze.service.BlurTrackerRules.analyzeScreenChange(sig1, sig2)
+        assertFalse(halfCut.isSceneCut)
+        assertFalse(halfCut.topHalfCut)
+        assertTrue(halfCut.bottomHalfCut)
+
+        // 6. Confirmed-male temporal memory suppresses top reactor man wobble while preserving bottom Rakhi blur
+        val confirmedMales = mutableListOf<com.savegaze.service.BlurTrackerRules.ConfirmedMaleRegion>()
+        val topManBox = BoundingBox(81f, 189f, 973f, 902f)
+        val rakhiBox = BoundingBox(102f, 954f, 953f, 1701f)
+        com.savegaze.service.BlurTrackerRules.updateConfirmedMaleRegions(
+            regions = confirmedMales,
+            personBoxes = listOf(PersonGenderBox(PersonGender.MALE, 0.95f, topManBox, 0.00f)),
+            faces = emptyList(),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_000L,
+            isSceneCut = false
+        )
+        val keptAfterMaleMem = com.savegaze.service.BlurTrackerRules.filterCandidatesAgainstConfirmedMales(
+            candidates = listOf(topManBox, rakhiBox),
+            explicitFemaleParts = emptyList(),
+            confirmedMales = confirmedMales,
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            now = 2_500L
+        )
+        assertEquals(listOf(rakhiBox), keptAfterMaleMem)
+
+        // 7. clampAwayFromOppositeGender must NOT slice bottom-panel Rakhi at x=540 due to top-panel bearded man
+        val clampedRakhi = NudeNetDetector.clampAwayFromOppositeGender(
+            box = BoundingBox(25f, 1353f, 1016f, 1997f),
+            subjectCenterX = 520f,
+            protectedMinX = 250f,
+            protectedMaxX = 760f,
+            oppositeClusters = listOf(NudeNetDetector.PersonCluster().apply {
+                personBoxes.add(PersonGenderBox(PersonGender.MALE, 0.95f, BoundingBox(81f, 189f, 973f, 902f), 0.00f))
+            }),
+            oppositeFaces = listOf(Detection(NudeLabel.FACE_MALE, 0.85f, BoundingBox(373f, 299f, 686f, 559f))),
+            splitSeamY = 939f
+        )
+        assertEquals(25f, clampedRakhi.x1, 0.5f)
+        assertEquals(1016f, clampedRakhi.x2, 0.5f)
+
+        // 8. Yellow 3D fat globules illustration caught even without purple nuclei & 3D side male caught
+        assertTrue(SyntheticImageRules.isLikelyMedicalOrCellIllustration(0f, 0.556f, 0.601f))
+        assertTrue(SyntheticImageRules.isLikelyMedicalOrCellIllustration(0f, 0.284f, 0.528f))
+        assertTrue(
+            SyntheticImageRules.isLikelySynthetic(
+                insideFlatRatio = 0.784f,
+                insideUniqueColors = 66,
+                outerZeroDiffRatio = 0.25f,
+                outerDominantBgRatio = 0.20f,
+                hasConfidentRealFace = false
+            )
+        )
+
+        // 9. Top-panel FACE_MALE ConfirmedMaleRegion clamps y2 <= screenH*0.50f, and updateTrackedBoxes keeps bottom Rakhi
+        val splitMales = mutableListOf<com.savegaze.service.BlurTrackerRules.ConfirmedMaleRegion>()
+        com.savegaze.service.BlurTrackerRules.updateConfirmedMaleRegions(
+            regions = splitMales,
+            personBoxes = emptyList(),
+            faces = listOf(Detection(NudeLabel.FACE_MALE, 0.85f, BoundingBox(373f, 299f, 686f, 559f))),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_000L,
+            isSceneCut = false
+        )
+        assertTrue("Top-panel male region must clamp to top half, got ${splitMales.first().box}", splitMales.first().box.y2 <= 1170f)
+
+        val trackedSplit = mutableListOf(
+            com.savegaze.service.BlurTrackerRules.TrackedBox(
+                box = BoundingBox(25f, 1350f, 1016f, 1990f),
+                lastSeenMs = 1_000L
+            )
+        )
+        val afterOppCheck = com.savegaze.service.BlurTrackerRules.updateTrackedBoxes(
+            trackedBoxes = trackedSplit,
+            candidateBoxes = emptyList(),
+            matchingFaces = emptyList(),
+            oppositeFaces = listOf(Detection(NudeLabel.FACE_MALE, 0.85f, BoundingBox(373f, 299f, 686f, 559f))),
+            screenW = 1080f,
+            screenH = 2340f,
+            now = 1_200L,
+            isStaticScreen = false,
+            isSceneCut = false,
+            didScroll = false,
+            isCleanWindowCapture = true
+        )
+        assertEquals("Top-panel male face must not delete bottom-panel Rakhi tracked box", 1, afterOppCheck.size)
+    }
+
+    @Test
+    fun v553CleanShavedMaleChestDifferentiationAndStaticFreezeFix() {
+        // 1. Bare masculine pec metrics: vikas.h hustle grid, color, and B&W pass; deep under-fold or cleavage shadow fails
+        assertTrue(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.10f,
+                pecSurfaceFrac = 0.968f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 1.055f,
+                abdomenLumaDiff = 8.7f,
+                sternumRatio = 1.055f,
+                hasMaleOrBellySupport = true
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.13f,
+                pecSurfaceFrac = 0.90f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.982f,
+                abdomenLumaDiff = 34.0f,
+                sternumRatio = 0.918f,
+                hasMaleOrBellySupport = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.05f,
+                pecSurfaceFrac = 0.92f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.72f,
+                abdomenLumaDiff = 10f,
+                sternumRatio = 0.96f,
+                hasMaleOrBellySupport = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.05f,
+                pecSurfaceFrac = 0.92f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.92f,
+                abdomenLumaDiff = 10f,
+                sternumRatio = 0.79f,
+                hasMaleOrBellySupport = true
+            )
+        )
+
+        // 2. Closed crew-neck shirt metrics: Jefferyzang rejected; Harry Khalifa bikini and crop-top kept
+        assertTrue(
+            ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+                chestCoreSkinFrac = 0.0f,
+                centerMidriffSkinFrac = 0.0f,
+                hasLowerOrMidriffCue = false
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+                chestCoreSkinFrac = 0.03f,
+                centerMidriffSkinFrac = 0.093f,
+                hasLowerOrMidriffCue = false
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+                chestCoreSkinFrac = 0.206f,
+                centerMidriffSkinFrac = 0.549f,
+                hasLowerOrMidriffCue = false
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+                chestCoreSkinFrac = 0.08f,
+                centerMidriffSkinFrac = 0.005f,
+                hasLowerOrMidriffCue = false
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isClosedShirtOrMasculineClothedPecMetrics(
+                chestCoreSkinFrac = 0.0f,
+                centerMidriffSkinFrac = 0.0f,
+                hasLowerOrMidriffCue = true
+            )
+        )
+
+        // 3. Clean-shaved FACE_MALE + Porda MALE resolves close face ties (0.409 vs 0.457 and 0.314 vs 0.427)
+        val vhPorda = PersonGenderBox(PersonGender.MALE, 0.66f, BoundingBox(299f, 125f, 764f, 879f), 0.01f)
+        val vhResolved = NudeNetDetector.suppressOverlappingOppositeFaces(
+            faces = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.457f, BoundingBox(447f, 206f, 619f, 362f)),
+                Detection(NudeLabel.FACE_MALE, 0.409f, BoundingBox(447f, 208f, 619f, 362f))
+            ),
+            personDetections = listOf(vhPorda)
+        )
+        assertEquals(1, vhResolved.size)
+        assertEquals(NudeLabel.FACE_MALE, vhResolved.first().label)
+
+        val jzPorda = PersonGenderBox(PersonGender.MALE, 0.37f, BoundingBox(355f, 560f, 877f, 1815f), 0.164f)
+        val jzResolved = NudeNetDetector.suppressOverlappingOppositeFaces(
+            faces = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.427f, BoundingBox(477f, 675f, 665f, 820f)),
+                Detection(NudeLabel.FACE_MALE, 0.314f, BoundingBox(478f, 672f, 676f, 821f))
+            ),
+            personDetections = listOf(jzPorda)
+        )
+        assertEquals(1, jzResolved.size)
+        assertEquals(NudeLabel.FACE_MALE, jzResolved.first().label)
+
+        // 4. Dual left+right FEMALE_BREAST_COVERED boxes must not count as 2 distinct cues on headless/ambiguous torso
+        val dualCovOnlyHeadless = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.48f, BoundingBox(300f, 900f, 520f, 1140f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.45f, BoundingBox(530f, 900f, 760f, 1140f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.FEMALE, 0.45f, BoundingBox(260f, 620f, 820f, 1750f), 0.10f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Dual FEMALE_BREAST_COVERED < 0.60 without a distinct second cue must not blur headless torso", dualCovOnlyHeadless.hasNsfwContent)
+
+        val dualCovOnlyUnknown = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.48f, BoundingBox(300f, 900f, 520f, 1140f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.45f, BoundingBox(530f, 900f, 760f, 1140f))
+            ),
+            personDetections = emptyList(),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Dual FEMALE_BREAST_COVERED < 0.68 without a distinct second cue must not blur unknown cluster", dualCovOnlyUnknown.hasNsfwContent)
+
+        // 5. Master Oogway olive-amber 3D CGI rejected by extended isUniformYellowishDoughBody rule
+        assertTrue(
+            ExposureAndFacialHairRules.isUniformYellowishDoughBody(
+                warmSkinFrac = 0.977f,
+                medCr = 134.3f,
+                crStd = 7.96f,
+                medRG = 11f,
+                medGB = 14f
+            )
+        )
+        // Normal warm human skin must NOT match dough/olive CGI rule
+        assertFalse(
+            ExposureAndFacialHairRules.isUniformYellowishDoughBody(
+                warmSkinFrac = 0.90f,
+                medCr = 148.5f,
+                crStd = 6.2f,
+                medRG = 22f,
+                medGB = 14f
+            )
+        )
+
+        // 6. Headless shirtless Porda MALE with BELLY_EXPOSED >= 0.40 stays MALE despite FEMALE_BREAST_EXPOSED
+        val headlessShirtlessMale = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FEMALE_BREAST_EXPOSED, 0.49f, BoundingBox(360f, 380f, 520f, 520f)),
+                Detection(NudeLabel.BELLY_EXPOSED, 0.63f, BoundingBox(420f, 580f, 640f, 800f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.MALE, 0.36f, BoundingBox(276f, 160f, 753f, 891f), 0.12f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Headless shirtless Porda MALE (0.36/0.12) with bare belly must stay unblurred", headlessShirtlessMale.hasNsfwContent)
+    }
+
+    @Test
+    fun v554AntigravityFalseBlurFixes() {
+        // 1. Strict flat-pec check passes clean-shaved shirtless male (vikas.h hustle) even with Porda+FACE_FEMALE,
+        //    while rejecting female under-fold shadow, cleavage shadow, or single pec without partner
+        assertTrue(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 0.98f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.934f,
+                abdomenLumaDiff = 4.3f,
+                sternumRatio = 1.010f,
+                hasMaleOrBellySupport = true,
+                requireStrictFlat = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 0.98f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.80f,
+                abdomenLumaDiff = 4.3f,
+                sternumRatio = 1.010f,
+                hasMaleOrBellySupport = true,
+                requireStrictFlat = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 0.98f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.934f,
+                abdomenLumaDiff = 4.3f,
+                sternumRatio = 0.84f,
+                hasMaleOrBellySupport = true,
+                requireStrictFlat = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 0.98f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.934f,
+                abdomenLumaDiff = 4.3f,
+                sternumRatio = null,
+                hasMaleOrBellySupport = true,
+                requireStrictFlat = true
+            )
+        )
+
+        // 2. Facial hair rules catch laughing bearded reactor & hand-over-mustache reactor without flipping women
+        assertTrue(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.783f, 0.49f, 0.25f))
+        assertTrue(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.60f, 0.07f, 0.40f))
+        assertFalse(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.255f, 0.009f, 0.411f))
+        assertFalse(ExposureAndFacialHairRules.hasLikelyMaleFacialHair(0.70f, 0.0f, 0.06f))
+
+        // 3. Master Oogway olive-amber 3D CGI rejected without rejecting real human warm skin
+        assertTrue(ExposureAndFacialHairRules.isUniformYellowishDoughBody(0.903f, 142.86f, 9.57f, 25f, 27f))
+        assertFalse(ExposureAndFacialHairRules.isUniformYellowishDoughBody(0.75f, 142.5f, 13.86f, 25f, 31f))
+
+        // 4. Side-hand BELLY_EXPOSED beside lying face with no person box (Gullu in bed) must not blur
+        val gulluSideHand = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FACE_FEMALE, 0.60f, BoundingBox(617f, 805f, 898f, 1081f)),
+                Detection(NudeLabel.BELLY_EXPOSED, 0.30f, BoundingBox(107f, 970f, 300f, 1184f))
+            ),
+            personDetections = emptyList(),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Side-hand BELLY_EXPOSED beside lying face without pBox must not blur", gulluSideHand.hasNsfwContent)
+
+        // 5. Single-pec fallback when adjacent sternum/chest strip is flat bare skin (motion-blurred vikas.h hustle frame)
+        assertTrue(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 1.00f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.939f,
+                abdomenLumaDiff = 12.1f,
+                sternumRatio = null,
+                hasMaleOrBellySupport = false,
+                adjacentChestFlat = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 1.00f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.84f,
+                abdomenLumaDiff = 12.1f,
+                sternumRatio = null,
+                hasMaleOrBellySupport = false,
+                adjacentChestFlat = true
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.12f,
+                pecSurfaceFrac = 1.00f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.939f,
+                abdomenLumaDiff = 12.1f,
+                sternumRatio = null,
+                hasMaleOrBellySupport = false,
+                adjacentChestFlat = false
+            )
+        )
+
+        // 6. Master Oogway shifted frame dough check & headless clear Porda MALE dual covered-chest hallucinations
+        assertTrue(ExposureAndFacialHairRules.isUniformYellowishDoughBody(0.91f, 146.0f, 10.2f, 28f, 29f))
+        val headlessClearMaleDualCov = NudeNetDetector.filterDetectionsPure(
+            detections = listOf(
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.64f, BoundingBox(552f, 909f, 837f, 1163f)),
+                Detection(NudeLabel.FEMALE_BREAST_COVERED, 0.56f, BoundingBox(325f, 932f, 588f, 1164f))
+            ),
+            personDetections = listOf(PersonGenderBox(PersonGender.MALE, 0.41f, BoundingBox(365f, 588f, 891f, 1758f), 0.09f)),
+            genderFilter = GenderFilter.FEMALE_ONLY,
+            blurFaces = false
+        )
+        assertFalse("Headless clear Porda MALE (0.41/0.09) with dual covered-chest hallucinations must stay unblurred", headlessClearMaleDualCov.hasNsfwContent)
+
+        // 7. Flat clean-shaved male pec (underFold=0.842, sternum=1.012, surf=1.00, abdDiff=1.9) passes strict flat check
+        assertTrue(
+            ExposureAndFacialHairRules.isBareMasculinePecMetrics(
+                widthToHeight = 1.13f,
+                pecSurfaceFrac = 1.00f,
+                hasAbdomenContinuity = true,
+                underFoldRatio = 0.842f,
+                abdomenLumaDiff = 1.9f,
+                sternumRatio = 1.012f,
+                hasMaleOrBellySupport = true,
+                requireStrictFlat = true
+            )
+        )
+
+        // 8. Closed crew-neck shirt with weak face ignores collar-only throat/hand skin unless bare shoulder/legs exist
+        assertFalse(
+            ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(
+                neckRatio = 0.93f,
+                vneckRatio = 0.36f,
+                deepVneckRatio = 0.16f,
+                shoulderRatio = 0.097f,
+                legsRatio = 0f,
+                ignoreCollarOnly = true
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isFemaleExposedNeckToAnkle(
+                neckRatio = 0.93f,
+                vneckRatio = 0.36f,
+                deepVneckRatio = 0.16f,
+                shoulderRatio = 0.38f,
+                legsRatio = 0f,
+                ignoreCollarOnly = true
+            )
+        )
+
+        // 9. Waist-up split-screen clothed gingham-apron torso (low lowerBackFrac) must not trigger headless bare back
+        assertFalse(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.388f,
+                lowerBackFrac = 0.076f,
+                shoulderSpanFrac = 0.375f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.05f,
+                centerCoreFrac = 0.375f,
+                isWaistUpBox = true
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isHeadlessFemaleBackOrBodyExposed(
+                upperBackFrac = 0.13f,
+                lowerBackFrac = 0.22f,
+                shoulderSpanFrac = 0.37f,
+                legsFrac = 0f,
+                bgSkinFrac = 0.05f,
+                centerCoreFrac = 0.15f,
+                isWaistUpBox = true
+            )
+        )
+
+        // 10. Wide split-screen portrait (Rakhi Sawant head-turn) passes anatomy while Qazi pocket remains rejected
+        assertTrue(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(310f, 1156f, 558f, 1420f),
+                BoundingBox(67f, 935f, 925f, 1656f),
+                splitSeamY = 935f
+            )
+        )
+        assertTrue(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(361f, 1126f, 628f, 1396f),
+                BoundingBox(92f, 932f, 948f, 1670f)
+            )
+        )
+        assertFalse(
+            ExposureAndFacialHairRules.isValidFaceToPersonAnatomy(
+                BoundingBox(237f, 738f, 508f, 1013f),
+                BoundingBox(17f, 519f, 610f, 1257f)
+            )
+        )
     }
 }

@@ -658,4 +658,55 @@ class ContentGuardRulesTest {
             assertFalse("Expected blocked in banking mode: $pkg", ContentGuardRules.isAllowedDuringBankingPause(pkg, own))
         }
     }
+
+    @Test
+    fun bankingForegroundKeepsBlockedAppAcrossTransientOverlaysAndExemptsZankRemote() {
+        val own = "com.savegaze"
+        val afterTransientOverFb = ContentGuardRules.resolveBankingForegroundPackage(
+            currentForegroundPkg = "com.facebook.katana",
+            events = listOf(
+                ContentGuardRules.BankingUsageEvent("com.android.systemui", isResumed = true, timestampMs = 1_000L),
+                ContentGuardRules.BankingUsageEvent("com.samsung.android.honeyboard", isResumed = true, timestampMs = 1_100L),
+                ContentGuardRules.BankingUsageEvent("com.google.android.gms", isResumed = true, timestampMs = 1_200L)
+            ),
+            ownPkg = own
+        )
+        assertEquals("com.facebook.katana", afterTransientOverFb)
+
+        val afterSwitchToBank = ContentGuardRules.resolveBankingForegroundPackage(
+            currentForegroundPkg = afterTransientOverFb,
+            events = listOf(
+                ContentGuardRules.BankingUsageEvent("com.dbbl.nexus.pay", isResumed = true, timestampMs = 1_500L)
+            ),
+            ownPkg = own
+        )
+        assertEquals("com.dbbl.nexus.pay", afterSwitchToBank)
+
+        val afterSwitchToLauncher = ContentGuardRules.resolveBankingForegroundPackage(
+            currentForegroundPkg = "com.android.chrome",
+            events = listOf(
+                ContentGuardRules.BankingUsageEvent("com.sec.android.app.launcher", isResumed = true, timestampMs = 1_800L)
+            ),
+            ownPkg = own
+        )
+        assertEquals("com.sec.android.app.launcher", afterSwitchToLauncher)
+
+        assertTrue(ContentGuardRules.isLocalNetworkVpnExemptPackage("zank.remote"))
+        assertTrue(ContentGuardRules.isLocalNetworkVpnExemptPackage("zank.remote.plugin"))
+        assertTrue(ContentGuardRules.isLocalNetworkVpnExemptPackage("zank.remote.plugin.test"))
+        assertTrue(ContentGuardRules.isLocalNetworkVpnExemptPackage("com.yablio.sendfilestotv"))
+        assertFalse(ContentGuardRules.isLocalNetworkVpnExemptPackage("com.android.chrome"))
+        assertFalse(ContentGuardRules.isLocalNetworkVpnExemptPackage("com.facebook.katana"))
+
+        assertFalse(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Tap"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Tap Wallet"))
+        assertTrue(ContentGuardRules.isVpnTemporaryPausePackage("zank.remote"))
+        assertTrue(ContentGuardRules.isVpnTemporaryPausePackage("com.dbbl.nexus.pay"))
+        assertFalse(ContentGuardRules.isVpnTemporaryPausePackage("com.android.chrome"))
+        assertTrue(ContentGuardRules.shouldKeepFinanceVpnPause("zank.remote"))
+        assertTrue(ContentGuardRules.shouldKeepFinanceVpnPause("zank.remote.plugin"))
+        assertFalse(ContentGuardRules.shouldKeepFinanceVpnPause("com.facebook.katana"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Zank Remote"))
+        assertTrue(ContentGuardRules.isLauncherFinanceIconClick("com.sec.android.app.launcher", "Send Files to TV"))
+    }
 }
